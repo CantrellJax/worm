@@ -146,3 +146,27 @@ test('other ElevenLabs failures do not fall back to Cloudflare', async (t) => {
   await assert.rejects(transcription.transcribeWords(audio, { transcriber: 'elevenlabs' }, { log: () => {} }), /ElevenLabs 401/);
   assert.deepEqual(urls.filter((u) => u.includes('cloudflare')), []);
 });
+
+test('a failed Cloudflare fallback is not retried and ElevenLabs is not asked a second time', async (t) => {
+  const audio = silentAudio(t, 5);
+  withEnv(t, { ELEVENLABS_API_KEY: 'synthetic-el', CLOUDFLARE_API_TOKEN: 'synthetic-cf' });
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    urls.push(String(url));
+    return String(url).includes('elevenlabs') ? new Response(QUOTA, { status: 401 }) : new Response('boom', { status: 500 });
+  });
+  await assert.rejects(transcription.transcribe(audio, { transcriber: 'elevenlabs' }, { log: () => {} }), /Cloudflare 500/);
+  assert.equal(urls.filter((u) => u.includes('elevenlabs')).length, 1);
+  assert.equal(urls.filter((u) => u.includes('cloudflare')).length, 1);
+});
+
+test('transcribe() writes the provider that answered after a quota fallback', async (t) => {
+  const audio = silentAudio(t, 5);
+  withEnv(t, { ELEVENLABS_API_KEY: 'synthetic-el', CLOUDFLARE_API_TOKEN: 'synthetic-cf' });
+  t.mock.method(globalThis, 'fetch', async (url) => (String(url).includes('elevenlabs')
+    ? new Response(QUOTA, { status: 401 })
+    : new Response(JSON.stringify({ success: true, result: { segments: [{ start: 0, end: 1, text: 'hello world' }] } }))));
+  const srt = await transcription.transcribe(audio, { transcriber: 'elevenlabs' }, { log: () => {} });
+  assert.match(fs.readFileSync(srt, 'utf8'), /hello world/);
+  assert.equal(fs.readFileSync(path.join(path.dirname(audio), 'transcriber'), 'utf8').trim(), 'cloudflare');
+});

@@ -77,7 +77,7 @@ export function isQuotaError(status, body) {
 
 const CF_ACCOUNT = '246355770c9ff4630b40496b282a7b46';
 const CF_CHUNK_S = 300;
-const run = (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, { maxBuffer: 1 << 24 }, (e, out, err) => (e ? reject(new Error(`${cmd}: ${String(err || e.message).slice(0, 300)}`)) : resolve(out))));
+const run = (cmd, args, signal) => new Promise((resolve, reject) => execFile(cmd, args, { maxBuffer: 1 << 24, timeout: 600000, ...(signal ? { signal } : {}) }, (e, out, err) => (e ? reject(new Error(`${cmd}: ${String(err || e.message).slice(0, 300)}`)) : resolve(out))));
 
 // One Whisper result -> words [{ text, start, end }] (seconds, plus the chunk's offset). A segment without
 // word times gets its words spread evenly over the segment.
@@ -100,7 +100,7 @@ async function cloudflare(audio, { key, terms, cfg, log, signal }) {
   const prompt = hints(terms, 5).join(', ').slice(0, 600);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uxw-cf-'));
   try {
-    await run('ffmpeg', ['-v', 'error', '-y', '-i', audio, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'segment', '-segment_time', String(CF_CHUNK_S), '-reset_timestamps', '1', path.join(dir, 'chunk%04d.mp3')]);
+    await run('ffmpeg', ['-v', 'error', '-y', '-i', audio, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'segment', '-segment_time', String(CF_CHUNK_S), '-reset_timestamps', '1', path.join(dir, 'chunk%04d.mp3')], signal);
     const chunks = fs.readdirSync(dir).filter((f) => f.endsWith('.mp3')).sort();
     log(`transcribing with Cloudflare Workers AI (${chunks.length} chunk${chunks.length === 1 ? '' : 's'})`);
     const all = [];
@@ -175,24 +175,23 @@ async function words(audio, cfg, { terms, log, retry = true, signal }) {
   if (!fn) throw new Error(`${PROVIDERS[id]?.name || id} has no word transcription`);
   // provider/model ride on the array without being enumerable, so the words compare and serialize as before.
   const done = (w, provider) => Object.defineProperties(w, { provider: { value: provider, configurable: true }, ...(provider === 'cloudflare' ? { model: { value: 'whisper-large-v3-turbo', configurable: true } } : {}) });
-  const attempt = async () => {
-    try { return done(await fn(audio, { key, terms, cfg, log, signal }), id); }
+  // One retry: a dropped connection on a long upload is the usual failure.
+  const withRetry = async (f) => {
+    if (!retry) return f();
+    try { return await f(); }
     catch (e) {
-      if (id === 'elevenlabs' && e.quota && providerKeyPresent(cfg, 'cloudflare')) {
-        log('ElevenLabs is out of credits; transcribing with Cloudflare Workers AI instead');
-        return done(await cloudflare(audio, { key: providerKey(cfg, 'cloudflare'), terms, cfg, log, signal }), 'cloudflare');
-      }
-      throw e;
+      if (/\b4\d\d:/.test(e.message)) throw e; // a bad key or request (or no credits) fails the same way twice
+      log(`${PROVIDERS[id].name} failed (${e.message}); retrying once`);
+      await sleep(5000);
+      return f();
     }
   };
-  if (!retry) return attempt();
-  // One retry: a dropped connection on a long upload is the usual failure.
-  try { return await attempt(); }
+  try { return done(await withRetry(() => fn(audio, { key, terms, cfg, log, signal })), id); }
   catch (e) {
-    if (/\b4\d\d:/.test(e.message)) throw e; // a bad key or request fails the same way twice
-    log(`${PROVIDERS[id].name} failed (${e.message}); retrying once`);
-    await sleep(5000);
-    return attempt();
+    if (!(id === 'elevenlabs' && e.quota && providerKeyPresent(cfg, 'cloudflare'))) throw e;
+    // One attempt, outside the retry above: no second ElevenLabs request, no repeated Cloudflare chunks.
+    log('ElevenLabs is out of credits; transcribing with Cloudflare Workers AI instead (speaker labels are not available)');
+    return done(await cloudflare(audio, { key: providerKey(cfg, 'cloudflare'), terms, cfg, log, signal }), 'cloudflare');
   }
 }
 
@@ -235,7 +234,7 @@ export async function transcribeSplit(micAudio, callAudio, cfg, { terms = [], lo
   const out = path.join(dir, 'transcript.srt');
   fs.writeFileSync(out, srt);
   fs.writeFileSync(path.join(dir, 'transcript.json'), JSON.stringify(meta, null, 2));
-  fs.writeFileSync(path.join(dir, 'transcriber'), `${mic.provider || cfg.transcriber} (split tracks)\n`);
+  fs.writeFileSync(path.join(dir, 'transcriber'), `${[...new Set([mic.provider, call.provider].filter(Boolean))].join(' + ') || cfg.transcriber} (split tracks)\n`);
   log(`transcribed the tracks apart: ${meta.mic.length} voice(s) at this Mac, ${meta.call.length} on the call${meta.echoDropped ? `, ${meta.echoDropped} echoed words dropped` : ''}`);
   return out;
 }

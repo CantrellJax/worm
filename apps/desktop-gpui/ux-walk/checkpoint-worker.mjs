@@ -387,6 +387,8 @@ export class CheckpointWorker {
 				continue;
 			}
 			const hash = sha256(bytes);
+			// A quota fallback answers with a different provider than the job was prepared for.
+			const answered = JSON.parse(bytes.toString("utf8"));
 			if (!this.transcriptObjects.has(hash))
 				objects.push(
 					this.store.put("transcriptWords", bytes, {
@@ -396,8 +398,8 @@ export class CheckpointWorker {
 						activeStartMs: 0,
 						activeEndMs: 0,
 						jobId: job.jobId,
-						provider: job.provider,
-						model: job.model,
+						provider: answered.provider ?? job.provider,
+						model: answered.model ?? job.model,
 						optionsHash: job.optionsHash,
 					}),
 				);
