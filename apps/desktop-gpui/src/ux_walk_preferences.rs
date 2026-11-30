@@ -141,10 +141,14 @@ fn validate(key: &str, value: &Value) -> Result<(), String> {
             .is_some_and(|id| HANDOFFS.iter().any(|(value, _)| *value == id)),
         "askSpeakers" | "brief" | "screenNames" | "trace" | "liveTranscription"
         | RECORDING_NOTES => value.is_boolean(),
-        "me" | "url" | "outDir" | "sourceRoot" | "speakers" | "glossary" | "language"
-        | "cloudflareAccountId" => {
-            value.as_str().is_some_and(|text| !text.contains('\0'))
-        }
+        "me"
+        | "url"
+        | "outDir"
+        | "sourceRoot"
+        | "speakers"
+        | "glossary"
+        | "language"
+        | "cloudflareAccountId" => value.as_str().is_some_and(|text| !text.contains('\0')),
         // The default project's id, or empty for none.
         "project" => value
             .as_str()
