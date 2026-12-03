@@ -31,7 +31,7 @@ const INK: Rgb = [0x19, 0x23, 0x37];
 const MUTED: Rgb = [0x52, 0x60, 0x78];
 const ACCENT: Rgb = [0x24, 0x5d, 0xe8];
 
-let atlas: Promise<Atlas> | undefined;
+let atlas: Atlas | undefined;
 
 async function inflate(bytes: ArrayBuffer): Promise<Uint8Array> {
 	const stream = new Response(bytes).body?.pipeThrough(
@@ -47,21 +47,26 @@ async function deflate(bytes: Uint8Array): Promise<Uint8Array> {
 	return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-function loadAtlas(assets: Fetcher): Promise<Atlas> {
-	atlas ??= (async () => {
-		const response = await assets.fetch("https://assets/card-font.bin");
-		if (!response.ok) throw new Error("card font missing");
-		const raw = await inflate(await response.arrayBuffer());
-		const length = new DataView(raw.buffer).getUint32(0, true);
-		const header = JSON.parse(
-			new TextDecoder().decode(raw.subarray(4, 4 + length)),
-		);
-		return { ...header, bitmaps: raw.subarray(4 + length) };
-	})().catch((error) => {
-		atlas = undefined;
-		throw error;
-	});
-	return atlas;
+// Only the loaded value is cached: a pending promise belongs to the request
+// that started it and never settles if that request is cancelled.
+async function loadAtlas(assets: Fetcher): Promise<Atlas> {
+	if (atlas) return atlas;
+	const response = await assets.fetch("https://assets/card-font.bin");
+	if (!response.ok) throw new Error("card font missing");
+	const raw = await inflate(await response.arrayBuffer());
+	const length = new DataView(raw.buffer).getUint32(0, true);
+	const header = JSON.parse(
+		new TextDecoder().decode(raw.subarray(4, 4 + length)),
+	);
+	atlas = { ...header, bitmaps: raw.subarray(4 + length) };
+	return atlas as Atlas;
+}
+
+function drawable(face: Face, text: string): boolean {
+	for (const char of text)
+		if (!/\s/.test(char) && !face.glyphs[`${char.codePointAt(0)}`])
+			return false;
+	return true;
 }
 
 function glyphFor(face: Face, char: string): Glyph | undefined {
@@ -97,7 +102,7 @@ export function wrap(
 			line = next;
 			continue;
 		}
-		if (line) lines.push(line);
+		if (line) lines.push(fit(face, line, width));
 		line = word;
 		if (lines.length === maxLines - 1) {
 			lines.push(fit(face, words.slice(index).join(" "), width));
@@ -116,9 +121,15 @@ class Canvas {
 	}
 
 	fill(x: number, y: number, width: number, height: number, color: Rgb) {
-		for (let row = y; row < y + height; row += 1)
-			for (let col = x; col < x + width; col += 1)
-				this.pixels.set(color, (row * CARD_WIDTH + col) * 3);
+		const start = (y * CARD_WIDTH + x) * 3;
+		for (let col = 0; col < width; col += 1)
+			this.pixels.set(color, start + col * 3);
+		for (let row = 1; row < height; row += 1)
+			this.pixels.copyWithin(
+				start + row * CARD_WIDTH * 3,
+				start,
+				start + width * 3,
+			);
 	}
 
 	blend(x: number, y: number, color: Rgb, alpha: number) {
@@ -226,9 +237,15 @@ export async function renderCard(
 	brand: string,
 	title: string,
 	description: string,
-): Promise<Uint8Array> {
+): Promise<Uint8Array | undefined> {
 	const font = await loadAtlas(assets);
 	const { brand: brandFace, title: titleFace, body } = font.fonts;
+	if (
+		!drawable(brandFace, brand) ||
+		!drawable(titleFace, title) ||
+		!drawable(body, description)
+	)
+		return;
 	const canvas = new Canvas(BACKGROUND);
 	canvas.image(font, MARGIN, 72);
 	canvas.text(font, brandFace, brand, MARGIN + 84, 72 + 43, INK);

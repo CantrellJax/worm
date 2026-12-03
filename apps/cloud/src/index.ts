@@ -233,6 +233,7 @@ async function create(request: Request, env: RuntimeEnv): Promise<Response> {
 	const questions =
 		body.questions === undefined ? undefined : parseQuestions(body.questions);
 	const description = parseDescription(body.description, contentType);
+	const origin = shareOrigin(request, env);
 	const id = crypto.randomUUID();
 	const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
 		byte.toString(16).padStart(2, "0"),
@@ -255,14 +256,15 @@ async function create(request: Request, env: RuntimeEnv): Promise<Response> {
 			? { questions, answerHash: await hash(await answerToken(token)) }
 			: {}),
 	};
-	await env.MEDIA.put(`shares/${id}.json`, JSON.stringify(share));
 	const sharePath = `/s/${id}#${token}`;
+	const shareUrl = `${origin}${sharePath}`;
+	await env.MEDIA.put(`shares/${id}.json`, JSON.stringify(share));
 	return response(
 		{
 			id,
 			partSize: PART_SIZE,
 			sharePath,
-			shareUrl: `${shareOrigin(request, env)}${sharePath}`,
+			shareUrl,
 			expiresAt: share.expiresAt,
 		},
 		201,
@@ -447,8 +449,13 @@ function cardType(bytes: Uint8Array): string | undefined {
 
 function pngSize(bytes: Uint8Array): { width: number; height: number } {
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-	return bytes.length >= 24
-		? { width: view.getUint32(16), height: view.getUint32(20) }
+	const ihdr =
+		bytes.length >= 24 &&
+		new TextDecoder().decode(bytes.subarray(12, 16)) === "IHDR";
+	const width = ihdr ? view.getUint32(16) : 0;
+	const height = ihdr ? view.getUint32(20) : 0;
+	return width > 0 && width <= 10000 && height > 0 && height <= 10000
+		? { width, height }
 		: { width: 0, height: 0 };
 }
 
@@ -531,6 +538,26 @@ async function livePreview(
 	}
 }
 
+async function generatedCard(
+	env: RuntimeEnv,
+	share: Share,
+): Promise<Uint8Array | undefined> {
+	const key = `generated-cards/${share.id}`;
+	const cached = await env.MEDIA.get(key);
+	if (cached) return new Uint8Array(await cached.arrayBuffer());
+	const image = await renderCard(
+		env.ASSETS,
+		brand.display_name,
+		share.title,
+		share.description ?? PAGE_DESCRIPTION,
+	);
+	if (image)
+		await env.MEDIA.put(key, image, {
+			httpMetadata: { contentType: "image/png" },
+		});
+	return image;
+}
+
 async function cardImage(
 	request: Request,
 	env: RuntimeEnv,
@@ -539,16 +566,15 @@ async function cardImage(
 	const preview = await livePreview(env, id);
 	if (!preview) throw new HttpError(404, "Share unavailable.");
 	if (preview.generated) {
-		const image = await renderCard(
-			env.ASSETS,
-			brand.display_name,
-			preview.share.title,
-			preview.share.description ?? PAGE_DESCRIPTION,
-		);
+		const image = await generatedCard(env, preview.share);
+		if (!image) {
+			const fallback = new URL("/card.png", request.url);
+			return env.ASSETS.fetch(new Request(fallback, request));
+		}
 		return new Response(request.method === "HEAD" ? null : image, {
 			headers: {
 				"Content-Type": "image/png",
-				"Content-Length": `${image.length}`,
+				"Content-Length": `${image.byteLength}`,
 			},
 		});
 	}
@@ -712,7 +738,12 @@ async function route(request: Request, env: RuntimeEnv): Promise<Response> {
 					`media/${id}`,
 					share.uploadId,
 				).abort();
-			await env.MEDIA.delete([`media/${id}`, `captions/${id}`, `cards/${id}`]);
+			await env.MEDIA.delete([
+				`media/${id}`,
+				`captions/${id}`,
+				`cards/${id}`,
+				`generated-cards/${id}`,
+			]);
 			return new Response(null, { status: 204 });
 		}
 		if (request.method === "PUT" && action === "captions")

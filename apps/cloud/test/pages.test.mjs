@@ -394,6 +394,36 @@ test("page: the link preview names the page and shows a drawn card without any u
 	assert.doesNotMatch(revoked, /Synthetic program/);
 });
 
+test("page: a drawn card is kept until revocation, and a title the card font cannot draw gets the generic card", async () => {
+	const bucket = await runtime.getR2Bucket("MEDIA");
+	const share = await upload("<p>x</p>", { title: "Synthetic cached" });
+	const first = new Uint8Array(
+		await (await request(`/s/${share.id}/card`)).arrayBuffer(),
+	);
+	const stored = await bucket.get(`generated-cards/${share.id}`);
+	assert.deepEqual([...new Uint8Array(await stored.arrayBuffer())], [...first]);
+	const second = new Uint8Array(
+		await (await request(`/s/${share.id}/card`)).arrayBuffer(),
+	);
+	assert.deepEqual([...second], [...first]);
+	assert.equal(
+		(await request(share.path, { method: "DELETE", headers })).status,
+		204,
+	);
+	assert.equal(await bucket.head(`generated-cards/${share.id}`), null);
+
+	const foreign = await upload("<p>x</p>", { title: "Синтетика 日本語" });
+	const card = await request(`/s/${foreign.id}/card`);
+	assert.equal(card.status, 200);
+	assert.equal(card.headers.get("Content-Type"), "image/png");
+	const generic = await (await request("/card.png")).arrayBuffer();
+	assert.deepEqual(
+		[...new Uint8Array(await card.arrayBuffer())],
+		[...new Uint8Array(generic)],
+	);
+	assert.equal(await bucket.head(`generated-cards/${foreign.id}`), null);
+});
+
 test("page: an uploaded preview must be a PNG of at most 1 MiB, and is served without the key", async () => {
 	const created = await prepare({
 		contentType: "text/html",
