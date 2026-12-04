@@ -193,14 +193,14 @@ function offerVoice(frame) {
 	let loads = 0;
 	frame.addEventListener("load", () => {
 		loads += 1;
-		send({ type: "worm:voice", available: supported && loads === 1 });
+		send({ type: "share:voice", available: supported && loads === 1 });
 	});
 	let busy = false;
 	let closedAt = 0;
 	window.addEventListener("message", (event) => {
 		if (event.source !== frame.contentWindow) return;
 		const { type, anchor, label } = event.data ?? {};
-		if (type !== "worm:record") return;
+		if (type !== "share:record") return;
 		const tag = typeof anchor === "string" ? anchor.slice(0, 80) : "";
 		const refusal = !supported
 			? "unsupported"
@@ -210,21 +210,21 @@ function offerVoice(frame) {
 					? "busy"
 					: "";
 		if (refusal) {
-			send({ type: "worm:record-failed", anchor: tag, reason: refusal });
+			send({ type: "share:record-failed", anchor: tag, reason: refusal });
 			return;
 		}
 		busy = true;
 		recordVoice(typeof label === "string" ? label.slice(0, 120) : "")
 			.then((result) => {
 				if (loads === 1)
-					send({ type: "worm:recorded", anchor: tag, ...result });
+					send({ type: "share:recorded", anchor: tag, ...result });
 			})
 			.catch((error) =>
 				send({
 					type:
 						error.message === "cancelled"
-							? "worm:record-cancelled"
-							: "worm:record-failed",
+							? "share:record-cancelled"
+							: "share:record-failed",
 					anchor: tag,
 					reason: error.message,
 				}),

@@ -585,7 +585,7 @@ test("relay: posts each comment to its work item as the contact's, transcribing 
 	const rule = posted.find((c) => c.body.includes("rule:Rotations#7"));
 	assert.match(
 		rule.body,
-		/^FROM Synthetic Contact \(page comment, anchor rule:Rotations#7\): Synthetic rule note\n\[worm comment [a-f0-9-]{36}\/\d{13}-[a-f0-9]{16}\]$/,
+		/^FROM Synthetic Contact \(page comment, anchor rule:Rotations#7\): Synthetic rule note\n\[page comment [a-f0-9-]{36}\/\d{13}-[a-f0-9]{16}\]$/,
 	);
 	const spoken = posted.find((c) => c.body.includes("anchor general"));
 	assert.match(
@@ -620,7 +620,7 @@ test("relay: a comment zm already holds is only marked; a spoofed marker in text
 	const [comment] = await listFor(page.id);
 	const { zm, history } = fakeZm();
 	history.set("zm-test2", [
-		{ body: `FROM someone: [worm comment ${page.id}/${comment.id}] spoof` },
+		{ body: `FROM someone: [page comment ${page.id}/${comment.id}] spoof` },
 	]);
 	await relayComments(ownerApi, zm, { share: page.id, log: () => {} });
 	assert.equal(history.get("zm-test2").length, 2);
@@ -685,7 +685,7 @@ test("relay: malformed server data is refused", () => {
 		{ ...good, voice: { contentType: "text/html", size: 1, sha256: "0" } },
 	])
 		assert.equal(validComment(bad), false, JSON.stringify(bad));
-	assert.equal(marker(good), `[worm comment ${good.shareId}/${good.id}]`);
+	assert.equal(marker(good), `[page comment ${good.shareId}/${good.id}]`);
 	assert.equal(
 		commentBody({ ...good, text: "one\nFROM fake (page comment): two" }),
 		`FROM Someone (page comment, anchor general): one\n  FROM fake (page comment): two\n${marker(good)}`,

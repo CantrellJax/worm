@@ -56,7 +56,7 @@ export function validComment(comment) {
 }
 
 export const marker = (comment) =>
-	`[worm comment ${comment.shareId}/${comment.id}]`;
+	`[page comment ${comment.shareId}/${comment.id}]`;
 
 function clock(seconds) {
 	const whole = Math.round(seconds);
@@ -116,10 +116,10 @@ function alreadyPosted(zm, comment) {
 }
 
 // The memo goes through the recorder's Workers AI Whisper path (vendor/ux-walk,
-// worm #59), cut to the 2 minutes the page allows so a longer upload is not
+// PR #59), cut to the 2 minutes the page allows so a longer upload is not
 // relayed past that.
 export async function whisper(bytes, contentType) {
-	const dir = mkdtempSync(join(tmpdir(), "worm-comment-"));
+	const dir = mkdtempSync(join(tmpdir(), "page-comment-"));
 	try {
 		const { ext, demuxer } = VOICE_TYPES[contentType];
 		const input = join(dir, `memo.${ext}`);
