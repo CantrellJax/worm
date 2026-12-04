@@ -560,8 +560,8 @@ export async function attachVersion(
 	if (!version) throw new HttpError(500, "The version was not recorded.");
 	// The version is already live; a storage error while extending comment
 	// retention must not fail the publish and leave the client revoking it.
-	await refreshWaiting(env, space).catch(() => undefined);
 	await refreshCard(env, space).catch(() => undefined);
+	await refreshWaiting(env, space).catch(() => undefined);
 	return { space, version };
 }
 

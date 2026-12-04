@@ -236,8 +236,7 @@ export async function publishSpace(api, origin, slug, html, options = {}) {
 	const { preview, ...rest } = options;
 	if (preview) checkPreview(preview);
 	const space = await api(spacePath(slug));
-	if (preview) await putSpacePreview(api, slug, preview);
-	return shareHtml(api, origin, html, {
+	const shared = await shareHtml(api, origin, html, {
 		...rest,
 		title: rest.title ?? space.title,
 		description: rest.description ?? space.description ?? undefined,
@@ -245,6 +244,14 @@ export async function publishSpace(api, origin, slug, html, options = {}) {
 		card: undefined,
 		space: slug,
 	});
+	// The image is public at once, so it changes only after its page is live.
+	if (!preview) return shared;
+	try {
+		await putSpacePreview(api, slug, preview);
+	} catch (error) {
+		return { ...shared, previewError: error.message };
+	}
+	return shared;
 }
 
 export const spaceReader = (api, slug, name) =>
@@ -400,6 +407,12 @@ async function main() {
 				...(comments ? { comments } : {}),
 			},
 		);
+		if (shared.previewError) {
+			console.error(
+				`The version is live but its preview image was not stored (${shared.previewError}).`,
+			);
+			process.exitCode = 1;
+		}
 		console.log(
 			`version: ${shared.version}\nexpires: ${shared.expiresAt}\nlink: ${shared.link} (open it with the key you were given)`,
 		);

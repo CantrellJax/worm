@@ -963,3 +963,14 @@ test("spaces: a preview image is owner-only, a PNG of at most 1 MiB, and can be 
 	);
 	assert.deepEqual((await imageOf(slug)).bytes, pngOf(1200, 630));
 });
+
+test("spaces: a publish that fails leaves the public image as it was", async () => {
+	const { slug } = await newSpace({ preview: pngOf(600, 315) });
+	await assert.rejects(
+		publishSpace(api, ORIGIN, slug, new Uint8Array([0xff, 0xfe, 0xfd]), {
+			preview: pngOf(1200, 630),
+		}),
+		(error) => error.status === 415,
+	);
+	assert.deepEqual((await imageOf(slug)).bytes, pngOf(600, 315));
+});
