@@ -322,6 +322,13 @@ test("comments: origin, token, share and content checks", async () => {
 		[
 			{
 				anchor: "general",
+				voice: new File([], "m.webm", { type: "audio/webm" }),
+			},
+			400,
+		],
+		[
+			{
+				anchor: "general",
 				voice: new File([new Uint8Array([1, 2, 3, 4])], "m.webm", {
 					type: "audio/webm",
 				}),
@@ -398,6 +405,60 @@ test("comments: rate limited per share and address", async () => {
 		(await page.send({ anchor: "general", text: "other" })).status,
 		201,
 	);
+});
+
+test("comments: reading back does not use up the sending limit", async () => {
+	const page = await share();
+	const address = freshIp();
+	for (let i = 0; i < 8; i += 1)
+		await request(`${page.path}/comments`, {
+			headers: {
+				Origin: "null",
+				"CF-Connecting-IP": address,
+				Authorization: `Bearer ${page.token}`,
+			},
+		});
+	assert.equal(
+		(await page.send({ anchor: "general", text: "x" }, { address })).status,
+		201,
+	);
+});
+
+test("comments: the owner list pages past 40 and skips recorded ones; the relay follows every page", async () => {
+	const page = await share({ comments: { ...BINDING, workItem: "zm-test4" } });
+	for (let i = 0; i < 45; i += 1)
+		assert.equal(
+			(await page.send({ anchor: "general", text: `n${i}` })).status,
+			201,
+		);
+	const all = (await ownerApi(`/api/v1/comments?share=${page.id}&state=all`))
+		.comments;
+	for (const comment of [all[0], all[10], all[39]])
+		await ownerApi(`/api/v1/comments/${page.id}/${comment.id}/recorded`, {
+			method: "POST",
+		});
+	const first = await ownerApi(`/api/v1/comments?share=${page.id}`);
+	assert.equal(first.comments.length, 40);
+	assert.equal(first.more, true);
+	assert.match(first.next, /^comments\//);
+	const second = await ownerApi(
+		`/api/v1/comments?share=${page.id}&after=${encodeURIComponent(first.next)}`,
+	);
+	assert.equal(second.comments.length, 2);
+	assert.equal(second.more, false);
+	assert.equal(second.next, null);
+	const ids = new Set([...first.comments, ...second.comments].map((c) => c.id));
+	assert.equal(ids.size, 42);
+	for (const comment of [all[0], all[10], all[39]])
+		assert.equal(ids.has(comment.id), false);
+	const { zm, history } = fakeZm();
+	const summary = await relayComments(ownerApi, zm, {
+		share: page.id,
+		log: () => {},
+	});
+	assert.deepEqual(summary, { recorded: 42, failed: 0, more: false });
+	assert.equal(history.get("zm-test4").length, 42);
+	assert.equal((await listFor(page.id)).length, 0);
 });
 
 test("comments: revoking ends commenting; the owner still reads and records what was sent", async () => {
@@ -625,6 +686,10 @@ test("relay: malformed server data is refused", () => {
 	])
 		assert.equal(validComment(bad), false, JSON.stringify(bad));
 	assert.equal(marker(good), `[worm comment ${good.shareId}/${good.id}]`);
+	assert.equal(
+		commentBody({ ...good, text: "one\nFROM fake (page comment): two" }),
+		`FROM Someone (page comment, anchor general): one\n  FROM fake (page comment): two\n${marker(good)}`,
+	);
 	assert.equal(
 		commentBody({ ...good, text: null }, { text: "", seconds: 150 }),
 		`FROM Someone (page comment, anchor general): (voice memo only)\nVoice memo, 2:00, first 2 minutes (Whisper transcript): (no speech heard)\n${marker(good)}`,

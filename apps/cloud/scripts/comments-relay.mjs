@@ -15,11 +15,11 @@ const PROJECT = /^[a-z0-9][a-z0-9_-]{0,31}(?:\/[a-z0-9][a-z0-9_-]{0,31})?$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point
 const CONTROL = /[\u0000-\u001f\u007f-\u009f‪-‮⁦-⁩]/;
 const VOICE_TYPES = {
-	"audio/webm": "webm",
-	"audio/mp4": "m4a",
-	"audio/ogg": "ogg",
-	"audio/aac": "aac",
-	"audio/mpeg": "mp3",
+	"audio/webm": { ext: "webm", demuxer: "matroska" },
+	"audio/mp4": { ext: "m4a", demuxer: "mov" },
+	"audio/ogg": { ext: "ogg", demuxer: "ogg" },
+	"audio/aac": { ext: "aac", demuxer: "aac" },
+	"audio/mpeg": { ext: "mp3", demuxer: "mp3" },
 };
 const MAX_SECONDS = 120;
 const PAGE_LIMIT = 50;
@@ -63,16 +63,18 @@ function clock(seconds) {
 	return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
+const indented = (text) => text.replace(/\n/g, "\n  ");
+
 export function commentBody(comment, heard) {
 	const lines = [
-		`FROM ${comment.contact} (page comment, anchor ${comment.anchor}): ${comment.text ?? "(voice memo only)"}`,
+		`FROM ${comment.contact} (page comment, anchor ${comment.anchor}): ${comment.text ? indented(comment.text) : "(voice memo only)"}`,
 	];
 	if (heard) {
 		const length = Number.isFinite(heard.seconds)
 			? `, ${clock(Math.min(heard.seconds, MAX_SECONDS))}${heard.seconds > MAX_SECONDS ? ", first 2 minutes" : ""}`
 			: "";
 		lines.push(
-			`Voice memo${length} (Whisper transcript): ${heard.text || "(no speech heard)"}`,
+			`Voice memo${length} (Whisper transcript): ${heard.text ? indented(heard.text) : "(no speech heard)"}`,
 		);
 	}
 	lines.push(marker(comment));
@@ -119,7 +121,11 @@ function alreadyPosted(zm, comment) {
 export async function whisper(bytes, contentType) {
 	const dir = mkdtempSync(join(tmpdir(), "worm-comment-"));
 	try {
-		const input = join(dir, `memo.${VOICE_TYPES[contentType]}`);
+		const { ext, demuxer } = VOICE_TYPES[contentType];
+		const input = join(dir, `memo.${ext}`);
+		// The bytes are the recipient's: read them only as the declared format,
+		// from this one file, so no playlist or other container can pull more in.
+		const reader = ["-protocol_whitelist", "file", "-f", demuxer];
 		const audio = join(dir, "memo.wav");
 		writeFileSync(input, bytes);
 		const probe = await run(
@@ -131,6 +137,7 @@ export async function whisper(bytes, contentType) {
 				"format=duration",
 				"-of",
 				"default=nw=1:nk=1",
+				...reader,
 				input,
 			],
 			{ timeout: 60_000 },
@@ -142,6 +149,7 @@ export async function whisper(bytes, contentType) {
 				"-v",
 				"error",
 				"-y",
+				...reader,
 				"-i",
 				input,
 				"-t",

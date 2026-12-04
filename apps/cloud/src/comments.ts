@@ -151,7 +151,8 @@ async function voicePart(
 	const contentType = value.type.split(";")[0]?.trim().toLowerCase() ?? "";
 	const check = VOICE_TYPES[contentType];
 	if (!check) throw new HttpError(415, "Unsupported voice memo format.");
-	if (!value.size || value.size > COMMENT_LIMITS.voice)
+	if (!value.size) throw new HttpError(400, "The voice memo is empty.");
+	if (value.size > COMMENT_LIMITS.voice)
 		throw new HttpError(
 			413,
 			"The voice memo is too large. Keep it to 2 minutes.",
@@ -270,7 +271,9 @@ export async function recipientComments(
 		if (request.method !== "GET" && request.method !== "POST")
 			throw new HttpError(405, "Method not allowed.");
 		const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
-		const limit = await env.COMMENT_LIMIT?.limit({ key: `${shareId} ${ip}` });
+		const limit = await env.COMMENT_LIMIT?.limit({
+			key: `${shareId} ${ip} ${request.method}`,
+		});
 		if (limit?.success === false)
 			throw new HttpError(429, "Too many comments at once. Wait a minute.");
 		const share = await load();

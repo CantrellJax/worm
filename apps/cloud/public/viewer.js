@@ -66,8 +66,9 @@ function button(text, className) {
 }
 
 // Browsers refuse the microphone to a sandboxed page's opaque origin, so this
-// viewer records on the page's behalf behind its own consent panel, which the
-// page cannot draw over or click, and hands the clip back to the page.
+// viewer records on the page's behalf behind its own panel, which the page
+// cannot draw over or press. The page only asks; the person starts, stops and
+// then chooses to use the clip before the viewer hands it to the page.
 function recordVoice(label) {
 	return new Promise((resolve, reject) => {
 		const panel = document.createElement("div");
@@ -80,7 +81,8 @@ function recordVoice(label) {
 			: "Record a voice note";
 		const note = document.createElement("p");
 		note.className = "voice-note";
-		note.textContent = "Up to 2 minutes. Nothing is sent until you press Send.";
+		note.textContent =
+			"Up to 2 minutes. You choose whether to use it after you stop.";
 		const start = button("Start recording", "voice-primary");
 		const cancel = button("Cancel", "voice-secondary");
 		const actions = document.createElement("div");
@@ -88,24 +90,38 @@ function recordVoice(label) {
 		actions.append(start, cancel);
 		panel.append(text, note, actions);
 		document.body.append(panel);
-		start.focus();
 		let stream;
 		let recorder;
 		let timer;
-		const finish = (error, result) => {
+		let settled = false;
+		const release = () => {
 			clearInterval(timer);
 			for (const track of stream?.getTracks() ?? []) track.stop();
-			panel.remove();
-			if (error) reject(error);
-			else resolve(result);
 		};
-		cancel.addEventListener("click", () => {
+		const finish = (error, result) => {
+			if (settled) return;
+			settled = true;
 			if (recorder?.state === "recording") {
 				recorder.onstop = null;
 				recorder.stop();
 			}
-			finish(new Error("cancelled"));
-		});
+			release();
+			panel.remove();
+			if (error) reject(error);
+			else resolve(result);
+		};
+		cancel.addEventListener("click", () => finish(new Error("cancelled")));
+		const review = (result) => {
+			release();
+			if (settled) return;
+			text.textContent = `Voice note recorded (${clock(result.durationMs)})`;
+			note.textContent = "Use it for your comment, or discard it.";
+			const use = button("Use this recording", "voice-primary");
+			const discard = button("Discard", "voice-secondary");
+			use.addEventListener("click", () => finish(null, result));
+			discard.addEventListener("click", () => finish(new Error("cancelled")));
+			actions.replaceChildren(use, discard);
+		};
 		start.addEventListener("click", async () => {
 			start.disabled = true;
 			try {
@@ -114,32 +130,47 @@ function recordVoice(label) {
 				finish(new Error("microphone unavailable"));
 				return;
 			}
+			if (settled) {
+				release();
+				return;
+			}
 			const mimeType = VOICE_TYPES.find((type) =>
 				MediaRecorder.isTypeSupported(type),
 			);
-			recorder = new MediaRecorder(stream, mimeType ? { mimeType } : {});
 			const parts = [];
 			const began = Date.now();
-			recorder.ondataavailable = (event) => {
-				if (event.data.size) parts.push(event.data);
-			};
-			recorder.onstop = () => {
-				const contentType = (recorder.mimeType || mimeType || "audio/webm")
-					.split(";")[0]
-					.replace(/^video\//, "audio/");
-				finish(null, {
-					blob: new Blob(parts, { type: contentType }),
-					contentType,
-					durationMs: Math.min(Date.now() - began, VOICE_LIMIT_MS),
-				});
-			};
-			recorder.start(1000);
+			try {
+				recorder = new MediaRecorder(stream, mimeType ? { mimeType } : {});
+				recorder.ondataavailable = (event) => {
+					if (event.data.size) parts.push(event.data);
+				};
+				recorder.onstop = () => {
+					const contentType = (recorder.mimeType || mimeType || "audio/webm")
+						.split(";")[0]
+						.replace(/^video\//, "audio/");
+					const blob = new Blob(parts, { type: contentType });
+					if (!blob.size) {
+						finish(new Error("nothing was recorded"));
+						return;
+					}
+					review({
+						blob,
+						contentType,
+						durationMs: Math.min(Date.now() - began, VOICE_LIMIT_MS),
+					});
+				};
+				recorder.start(1000);
+			} catch {
+				finish(new Error("recording failed"));
+				return;
+			}
 			text.textContent = "Recording…";
 			note.textContent = `0:00 of ${clock(VOICE_LIMIT_MS)}`;
 			const stop = button("Stop", "voice-primary");
 			actions.replaceChildren(stop, cancel);
-			stop.focus();
-			stop.addEventListener("click", () => recorder.stop());
+			stop.addEventListener("click", () => {
+				if (recorder.state === "recording") recorder.stop();
+			});
 			timer = setInterval(() => {
 				const elapsed = Date.now() - began;
 				note.textContent = `${clock(elapsed)} of ${clock(VOICE_LIMIT_MS)}`;
@@ -150,29 +181,44 @@ function recordVoice(label) {
 	});
 }
 
+const VOICE_COOLDOWN_MS = 1500;
+
+// Only the page the viewer loaded may ask: the sandbox lets the frame navigate
+// itself, and any later document in it is no longer the shared page.
 function offerVoice(frame) {
-	const available =
+	const supported =
 		!!navigator.mediaDevices?.getUserMedia &&
 		typeof MediaRecorder !== "undefined";
 	const send = (message) => frame.contentWindow?.postMessage(message, "*");
-	frame.addEventListener("load", () => send({ type: "worm:voice", available }));
+	let loads = 0;
+	frame.addEventListener("load", () => {
+		loads += 1;
+		send({ type: "worm:voice", available: supported && loads === 1 });
+	});
 	let busy = false;
+	let closedAt = 0;
 	window.addEventListener("message", (event) => {
 		if (event.source !== frame.contentWindow) return;
 		const { type, anchor, label } = event.data ?? {};
 		if (type !== "worm:record") return;
 		const tag = typeof anchor === "string" ? anchor.slice(0, 80) : "";
-		if (!available || busy) {
-			send({
-				type: "worm:record-failed",
-				anchor: tag,
-				reason: available ? "busy" : "unsupported",
-			});
+		const refusal = !supported
+			? "unsupported"
+			: loads !== 1
+				? "unavailable"
+				: busy || Date.now() - closedAt < VOICE_COOLDOWN_MS
+					? "busy"
+					: "";
+		if (refusal) {
+			send({ type: "worm:record-failed", anchor: tag, reason: refusal });
 			return;
 		}
 		busy = true;
 		recordVoice(typeof label === "string" ? label.slice(0, 120) : "")
-			.then((result) => send({ type: "worm:recorded", anchor: tag, ...result }))
+			.then((result) => {
+				if (loads === 1)
+					send({ type: "worm:recorded", anchor: tag, ...result });
+			})
 			.catch((error) =>
 				send({
 					type:
@@ -185,6 +231,7 @@ function offerVoice(frame) {
 			)
 			.finally(() => {
 				busy = false;
+				closedAt = Date.now();
 			});
 	});
 }
