@@ -154,10 +154,7 @@ test("multipart bytes survive upload, public reads require a capability, video s
 		).status,
 		416,
 	);
-	assert.equal(
-		response.headers.get("Cache-Control"),
-		"private, no-store, no-transform",
-	);
+	assert.equal(response.headers.get("Cache-Control"), "private, no-store");
 });
 
 test("media plays from a query token for a cross-origin video element and honors revocation and expiry", async () => {

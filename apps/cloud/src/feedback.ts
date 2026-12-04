@@ -73,6 +73,7 @@ const PROJECT = /^[a-z0-9][a-z0-9_-]{0,31}(?:\/[a-z0-9][a-z0-9_-]{0,31})?$/;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
 export const ID = /^\d{13}-[a-f0-9]{16}$/;
 const LIST = "feedback-index/v1/";
+const PENDING = "feedback-pending/v1/";
 const prefix = (id: string) => `feedback/v1/${id}/`;
 const tombstone = (id: string) => `feedback-tombstones/v1/${id}`;
 const SCREENSHOT_TYPES: Record<string, (bytes: Uint8Array) => boolean> = {
@@ -136,11 +137,12 @@ export function parseSites(raw: string | undefined): Map<string, Site> {
 		const days = site?.retentionDays ?? 30;
 		const relay = parseRelay(site?.relay);
 		const name =
-			typeof site?.name === "string" ? site.name.trim().slice(0, 80) : key;
+			(typeof site?.name === "string"
+				? site.name.replace(new RegExp(CONTROL.source, "g"), "").trim()
+				: ""
+			).slice(0, 80) || key;
 		if (
 			relay === null ||
-			CONTROL.test(name) ||
-			!name ||
 			!KEY.test(key) ||
 			!origins.length ||
 			origins.includes(null) ||
@@ -424,7 +426,7 @@ async function submit(
 	await env.MEDIA.put(`${prefix(id)}report.json`, JSON.stringify(report), {
 		httpMetadata: { contentType: "application/json" },
 	});
-	await env.MEDIA.put(`${LIST}${id}`, "", {
+	const entry = {
 		customMetadata: {
 			site: site.name,
 			createdAt: String(now),
@@ -434,9 +436,11 @@ async function submit(
 			screenshot: screenshot ? "1" : "0",
 			voice: voice ? "1" : "0",
 			rewind: rewind ? "1" : "0",
-			...(site.relay ? { state: "pending" } : {}),
+			...(site.relay ? { relay: "1" } : {}),
 		},
-	});
+	};
+	await env.MEDIA.put(`${LIST}${id}`, "", entry);
+	if (site.relay) await env.MEDIA.put(`${PENDING}${id}`, "", entry);
 	return response({ id }, 201);
 }
 
@@ -451,6 +455,22 @@ async function live(bucket: R2Bucket, id: string): Promise<FeedbackReport> {
 	return report;
 }
 
+function summary(key: string, meta: Record<string, string>) {
+	return {
+		id: key.slice(key.lastIndexOf("/") + 1),
+		site: meta.site ?? "",
+		createdAt: Number(meta.createdAt),
+		expiresAt: Number(meta.expiresAt),
+		route: meta.route ?? "",
+		preview: meta.preview ?? "",
+		screenshot: meta.screenshot === "1",
+		voice: meta.voice === "1",
+		rewind: meta.rewind === "1",
+	};
+}
+
+// Pending reports have their own prefix, removed when a report is recorded, so
+// the relay pages through only what still waits rather than the whole history.
 async function list(
 	bucket: R2Bucket,
 	cursor: string | undefined,
@@ -459,62 +479,63 @@ async function list(
 	if (state !== null && !["pending", "recorded", "all"].includes(state))
 		throw new HttpError(400, "Use state=pending, recorded or all.");
 	const page = await bucket.list({
-		prefix: LIST,
+		prefix: state === "pending" ? PENDING : LIST,
 		cursor,
 		limit: 50,
 		include: ["customMetadata"],
 	});
 	const now = Date.now();
-	const reports = page.objects
-		.map((object) => {
-			const meta = object.customMetadata ?? {};
-			return {
-				id: object.key.slice(LIST.length),
-				site: meta.site ?? "",
-				createdAt: Number(meta.createdAt),
-				expiresAt: Number(meta.expiresAt),
-				route: meta.route ?? "",
-				preview: meta.preview ?? "",
-				screenshot: meta.screenshot === "1",
-				voice: meta.voice === "1",
-				rewind: meta.rewind === "1",
-				...(meta.state ? { state: meta.state } : {}),
-			};
-		})
-		.filter(
-			(report) =>
-				report.expiresAt > now &&
-				(state === null || state === "all" || report.state === state),
-		);
+	const live = page.objects.filter(
+		(object) =>
+			Number(object.customMetadata?.expiresAt) > now &&
+			(state !== "recorded" || object.customMetadata?.relay === "1"),
+	);
+	const kept =
+		state === "recorded"
+			? (
+					await Promise.all(
+						live.map(async (object) =>
+							(await bucket.head(`${PENDING}${object.key.slice(LIST.length)}`))
+								? undefined
+								: object,
+						),
+					)
+				).filter((object) => object !== undefined)
+			: live;
 	return response({
-		reports,
+		reports: kept.map((object) => ({
+			...summary(object.key, object.customMetadata ?? {}),
+			...(state === "pending" || state === "recorded" ? { state } : {}),
+		})),
 		...(page.truncated ? { cursor: page.cursor } : {}),
 	});
 }
 
 async function markRecorded(bucket: R2Bucket, id: string): Promise<Response> {
-	const report = await live(bucket, id);
-	if (!report.relay)
-		throw new HttpError(409, "This report's site does not relay reports.");
-	if (report.recordedAt !== undefined) return response(report);
+	if (await bucket.head(tombstone(id)))
+		throw new HttpError(404, "Feedback unavailable.");
 	const object = await bucket.get(`${prefix(id)}report.json`);
 	if (!object) throw new HttpError(404, "Feedback unavailable.");
-	const recorded = { ...report, recordedAt: Date.now() };
-	const written = await bucket.put(
-		`${prefix(id)}report.json`,
-		JSON.stringify(recorded),
-		{
-			httpMetadata: { contentType: "application/json" },
-			onlyIf: { etagMatches: object.etag },
-		},
-	);
-	if (!written)
-		throw new HttpError(409, "The report changed meanwhile. Try again.");
-	const entry = await bucket.head(`${LIST}${id}`);
-	if (entry)
-		await bucket.put(`${LIST}${id}`, "", {
-			customMetadata: { ...entry.customMetadata, state: "recorded" },
-		});
+	const report = await object.json<FeedbackReport>();
+	if (report.expiresAt <= Date.now())
+		throw new HttpError(404, "Feedback unavailable.");
+	if (!report.relay)
+		throw new HttpError(409, "This report's site does not relay reports.");
+	let recorded = report;
+	if (report.recordedAt === undefined) {
+		recorded = { ...report, recordedAt: Date.now() };
+		const written = await bucket.put(
+			`${prefix(id)}report.json`,
+			JSON.stringify(recorded),
+			{
+				httpMetadata: { contentType: "application/json" },
+				onlyIf: { etagMatches: object.etag },
+			},
+		);
+		if (!written)
+			throw new HttpError(409, "The report changed meanwhile. Try again.");
+	}
+	await bucket.delete(`${PENDING}${id}`);
 	return response(recorded);
 }
 
@@ -522,6 +543,7 @@ async function remove(bucket: R2Bucket, id: string): Promise<Response> {
 	await bucket.put(tombstone(id), "deleted");
 	await bucket.delete([
 		`${LIST}${id}`,
+		`${PENDING}${id}`,
 		`${prefix(id)}report.json`,
 		`${prefix(id)}screenshot`,
 		`${prefix(id)}voice`,

@@ -107,4 +107,37 @@ describe("voice recorder", () => {
 		expect(baseType("audio/mp4; codecs=mp4a.40.2")).toBe("audio/mp4");
 		expect(baseType("video/webm;codecs=opus")).toBe("audio/webm");
 	});
+
+	it("releases the microphone when the recorder cannot be made", async () => {
+		const stop = vi.fn();
+		(globalThis as { MediaRecorder?: unknown }).MediaRecorder = Object.assign(
+			vi.fn(() => {
+				throw new Error("NotSupportedError");
+			}),
+			{ isTypeSupported: () => true },
+		);
+		Object.defineProperty(navigator, "mediaDevices", {
+			value: {
+				getUserMedia: async () =>
+					({ getTracks: () => [{ stop }] }) as unknown as MediaStream,
+			},
+			configurable: true,
+		});
+		await expect(new VoiceRecorder().start()).rejects.toThrow(
+			"Recording failed.",
+		);
+		expect(stop).toHaveBeenCalledOnce();
+	});
+
+	it("asks its caller to stop when the recorder errors, without an unhandled rejection", async () => {
+		fakeMicrophone([new Blob(["abc"])]);
+		const onLimit = vi.fn();
+		const recorder = new VoiceRecorder(onLimit);
+		await recorder.start();
+		const inner = (recorder as unknown as { recorder: { onerror: () => void } })
+			.recorder;
+		inner.onerror();
+		expect(onLimit).toHaveBeenCalledOnce();
+		await expect(recorder.stop()).rejects.toThrow("Recording failed.");
+	});
 });

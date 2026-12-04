@@ -918,9 +918,15 @@ export default {
 			}
 		}
 		const secured = new Response(result.body, result);
-		// no-transform keeps Cloudflare from rewriting responses on this host, such
-		// as the zone's Web Analytics beacon, which the CSP would block.
-		secured.headers.set("Cache-Control", "private, no-store, no-transform");
+		// On HTML, no-transform keeps the zone's Web Analytics from injecting its
+		// beacon, which the CSP blocks. It also stops Cloudflare compressing, so
+		// other responses go without it.
+		secured.headers.set(
+			"Cache-Control",
+			/^text\/html\b/i.test(result.headers.get("Content-Type") ?? "")
+				? "private, no-store, no-transform"
+				: "private, no-store",
+		);
 		secured.headers.set("Referrer-Policy", "no-referrer");
 		secured.headers.set("X-Content-Type-Options", "nosniff");
 		const pathname = new URL(request.url).pathname;

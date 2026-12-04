@@ -64,17 +64,27 @@ export class VoiceRecorder {
 			throw new Error("Recording was cancelled.");
 		}
 		this.stream = stream;
-		const recorder = new MediaRecorder(this.stream, {
-			mimeType,
-			audioBitsPerSecond: 48_000,
-		});
+		let recorder: MediaRecorder;
+		try {
+			recorder = new MediaRecorder(stream, {
+				mimeType,
+				audioBitsPerSecond: 48_000,
+			});
+		} catch {
+			this.release();
+			throw new Error("Recording failed.");
+		}
 		this.recorder = recorder;
 		this.chunks = [];
 		this.done = new Promise((resolve, reject) => {
 			recorder.ondataavailable = (event) => {
 				if (event.data.size) this.chunks.push(event.data);
 			};
-			recorder.onerror = () => reject(new Error("Recording failed."));
+			recorder.onerror = () => {
+				reject(new Error("Recording failed."));
+				clearTimeout(this.timer);
+				if (!this.cancelled) this.onLimit();
+			};
 			recorder.onstop = () => {
 				const type = baseType(recorder.mimeType || mimeType);
 				if (!this.chunks.some((chunk) => chunk.size)) {
@@ -89,7 +99,13 @@ export class VoiceRecorder {
 				});
 			};
 		});
-		recorder.start(1000);
+		this.done.catch(() => {});
+		try {
+			recorder.start(1000);
+		} catch {
+			this.release();
+			throw new Error("Recording failed.");
+		}
 		this.startedAt = Date.now();
 		this.timer = setTimeout(() => {
 			this.onLimit();
@@ -110,7 +126,6 @@ export class VoiceRecorder {
 	cancel(): void {
 		this.cancelled = true;
 		clearTimeout(this.timer);
-		this.done?.catch(() => {});
 		if (this.recorder && this.recorder.state !== "inactive")
 			this.recorder.stop();
 		this.release();

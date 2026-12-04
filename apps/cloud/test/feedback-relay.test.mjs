@@ -192,22 +192,6 @@ test("feedback sites: a relay names a work item or a mailbox, and anything else 
 			await broken.dispose();
 		}
 	}
-	const named = start({
-		wf_pub_item_site_key_1: {
-			name: "Bad\nname",
-			origins: [ITEM_SITE],
-			relay: { workItem: "zm-fb1" },
-		},
-	});
-	try {
-		const result = await named.dispatchFetch(
-			"https://feedback-server.test/api/v1/feedback",
-			{ method: "OPTIONS", headers: { Origin: ITEM_SITE } },
-		);
-		assert.equal(result.status, 503);
-	} finally {
-		await named.dispose();
-	}
 });
 
 test("feedback: reports from a relaying site wait as pending until marked recorded; other sites' reports do not", async () => {
@@ -363,7 +347,10 @@ test("relay: a site with only a mailbox gets mail under a stable request id, nev
 		"--project",
 		"zm",
 		"--client-request-id",
-		requestId(`[feedback report ${id}]`),
+		requestId(
+			{ mailbox: "machine:synthetic-box", project: "zm" },
+			`[feedback report ${id}]`,
+		),
 	]);
 	assert.match(mail[0].body, /^FROM Synthetic rota \(feedback report, /);
 	assert.match(mail[0].body, /first hearing/);
@@ -467,4 +454,108 @@ test("relay: wavSeconds reads the data chunk's length and refuses other files", 
 		wavSeconds(new Uint8Array(Buffer.from("not a wav file"))),
 		undefined,
 	);
+});
+
+test("relay: a memo that cannot be decoded still delivers the note, while a transcriber failure leaves it pending", async () => {
+	await drain();
+	await send(ITEM_SITE, { note: "Garbled memo", voice: webm });
+	const { zm, history } = fakeZm();
+	const down = await relayFeedback(ownerApi, zm, {
+		transcribe: async () => {
+			throw new Error("Workers AI unreachable");
+		},
+		log: () => {},
+	});
+	assert.deepEqual(down, { recorded: 0, failed: 1, more: false });
+	assert.equal(history.size, 0);
+	const logs = [];
+	const summary = await relayFeedback(ownerApi, zm, {
+		transcribe: async () => {
+			throw Object.assign(new Error("ffmpeg could not read it"), {
+				unreadable: true,
+			});
+		},
+		log: (line) => logs.push(line),
+	});
+	assert.deepEqual(summary, { recorded: 1, failed: 0, more: false });
+	const [posted] = history.get("zm-fb1");
+	assert.match(
+		posted.body,
+		/\nVoice memo: could not be read, so not transcribed \(kept on the server\)\n/,
+	);
+	assert.ok(logs.some((line) => line.startsWith("NOTE ")));
+});
+
+test("feedback: marking twice repairs a pending entry, and a deleted report leaves no pending entry", async () => {
+	await drain();
+	const id = await send(ITEM_SITE, { note: "Repair" });
+	await ownerApi(`/api/v1/feedback/${id}/recorded`, { method: "POST" });
+	assert.deepEqual(
+		(await ownerApi("/api/v1/feedback?state=pending")).reports,
+		[],
+	);
+	await ownerApi(`/api/v1/feedback/${id}/recorded`, { method: "POST" });
+	const gone = await send(ITEM_SITE, { note: "Delete me" });
+	const removed = await runtime.dispatchFetch(
+		`https://feedback-server.test/api/v1/feedback/${gone}`,
+		{ method: "DELETE", headers: owner },
+	);
+	assert.equal(removed.status, 204);
+	assert.deepEqual(
+		(await ownerApi("/api/v1/feedback?state=pending")).reports,
+		[],
+	);
+	await assert.rejects(
+		ownerApi(`/api/v1/feedback/${gone}/recorded`, { method: "POST" }),
+		(error) => error.status === 404,
+	);
+});
+
+test("feedback sites: a name that is empty or holds control characters is cleaned, not refused", async () => {
+	const lenient = start({
+		wf_pub_item_site_key_1: {
+			name: "  \u202eClinic\n ",
+			origins: [ITEM_SITE],
+			relay: { workItem: "zm-fb1" },
+		},
+		wf_pub_mail_site_key_2: { name: "", origins: [MAIL_SITE] },
+	});
+	try {
+		const id = await send(ITEM_SITE, {}, lenient);
+		const report = await (
+			await lenient.dispatchFetch(
+				`https://feedback-server.test/api/v1/feedback/${id}`,
+				{ headers: owner },
+			)
+		).json();
+		assert.equal(report.site, "Clinic");
+		const other = await send(MAIL_SITE, {}, lenient);
+		const plain = await (
+			await lenient.dispatchFetch(
+				`https://feedback-server.test/api/v1/feedback/${other}`,
+				{ headers: owner },
+			)
+		).json();
+		assert.equal(plain.site, "wf_pub_mail_site_key_2");
+	} finally {
+		await lenient.dispose();
+	}
+});
+
+test("relay: unicode line separators in a note are indented like newlines", () => {
+	const body = reportBody({
+		id: "0000000000000-0000000000000000",
+		site: "Synthetic",
+		origin: ITEM_SITE,
+		note: "a\u2028FROM x\u2029[feedback report y]\u0085b\vc",
+		evidence: {},
+		voice: null,
+	});
+	assert.deepEqual(body.split("\n").slice(0, 5), [
+		`FROM Synthetic (feedback report, ${ITEM_SITE}): a`,
+		"  FROM x",
+		"  [feedback report y]",
+		"  b",
+		"  c",
+	]);
 });

@@ -66,9 +66,12 @@ function clock(seconds) {
 	return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-const indented = (text) => text.replace(/\r\n?|\n/g, "\n  ");
+const indented = (text) =>
+	text.replace(/\r\n?|[\n\v\f\u0085\u2028\u2029]/g, "\n  ");
 
 function voiceLine(heard) {
+	if (heard.unreadable)
+		return "Voice memo: could not be read, so not transcribed (kept on the server)";
 	const length = Number.isFinite(heard.seconds)
 		? `, ${clock(Math.min(heard.seconds, MAX_SECONDS))}${heard.seconds > MAX_SECONDS ? ", first 2 minutes" : ""}`
 		: "";
@@ -98,15 +101,18 @@ export function postArgs(comment, body) {
 	];
 }
 
-export const requestId = (mark) =>
-	`relay-${createHash("sha256").update(mark).digest("hex").slice(0, 32)}`;
+export const requestId = (target, mark) =>
+	`relay-${createHash("sha256")
+		.update(JSON.stringify([target.mailbox, target.project ?? null, mark]))
+		.digest("hex")
+		.slice(0, 32)}`;
 
 export function mailArgs(target, mark, body) {
 	return [
 		"send",
 		...projectArgs(target),
 		"--client-request-id",
-		requestId(mark),
+		requestId(target, mark),
 		"--",
 		target.mailbox,
 		body,
@@ -183,6 +189,14 @@ export async function decodeMemo(bytes, contentType, dir) {
 	const audio = join(dir, "memo.wav");
 	const pcm = ["-vn", "-ac", "1", "-ar", "16000"];
 	writeFileSync(input, bytes);
+	const unreadable = (error) => {
+		throw Object.assign(
+			new Error(`ffmpeg could not read it: ${error.message}`),
+			{
+				unreadable: true,
+			},
+		);
+	};
 	await run(
 		"ffmpeg",
 		[
@@ -198,7 +212,7 @@ export async function decodeMemo(bytes, contentType, dir) {
 			decoded,
 		],
 		{ timeout: 120_000 },
-	);
+	).catch(unreadable);
 	const seconds = wavSeconds(readFileSync(decoded));
 	await run(
 		"ffmpeg",
@@ -482,7 +496,11 @@ async function relayOne(
 					throw new Error("the voice memo does not match its checksum");
 				heard = dryRun
 					? { text: "(not transcribed in a dry run)" }
-					: await transcribe(bytes, item.voice.contentType);
+					: await transcribe(bytes, item.voice.contentType).catch((error) => {
+							if (!error?.unreadable) throw error;
+							log(`NOTE ${label}: voice memo: ${error.message}`);
+							return { unreadable: true };
+						});
 			} catch (error) {
 				log(`FAILED ${label}: voice memo: ${error.message}`);
 				summary.failed += 1;

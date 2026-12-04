@@ -137,8 +137,14 @@ function recordVoice(label) {
 			}, VOICE_LIMIT_MS - 500);
 			try {
 				await recorder.start();
-			} catch {
-				finish(new Error("microphone unavailable"));
+			} catch (error) {
+				finish(
+					new Error(
+						error?.message === "Recording failed."
+							? "recording failed"
+							: "microphone unavailable",
+					),
+				);
 				return;
 			}
 			if (settled) {

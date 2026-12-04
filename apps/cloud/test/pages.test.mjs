@@ -681,6 +681,7 @@ test("page: the viewer and shared page are sent no-transform, with a favicon and
 	const icon = await request("/favicon.ico");
 	assert.equal(icon.status, 200);
 	assert.equal(icon.headers.get("Content-Type"), "image/png");
+	assert.equal(icon.headers.get("Cache-Control"), "private, no-store");
 	const recorder = await request("/vendor/voice-recorder.js");
 	assert.equal(recorder.status, 200);
 	const context = { navigator: {} };
