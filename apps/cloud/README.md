@@ -171,11 +171,11 @@ The relay posts a space comment to its work item as
 
 ```
 FROM <contact or reader> (space SLUG vN, anchor <anchor>): <text>
-Answer it on the page: zm work comment -- ITEM "REPLY [worm comment SLUG/COMMENT_ID]: <your reply>"
-[worm comment SLUG/COMMENT_ID]
+Answer it on the page: zm work comment -- ITEM "REPLY [space comment SLUG/COMMENT_ID]: <your reply>"
+[space comment SLUG/COMMENT_ID]
 ```
 
-and a zm work comment on that same item that starts with `REPLY [worm comment SLUG/COMMENT_ID]:` is the reply: the next `relay` posts its text to the comment (`POST /api/v1/comments/ID/COMMENT_ID/reply`), and the reader sees Addressed with it. Only the comment's own work item is read, only a zm comment that starts with the prefix counts (relayed comments start with `FROM`, so a reader cannot write a reply into their own comment), and the latest one wins. `reply` sets one directly without zm. Reply text is cleaned like an answer and shown as plain text.
+and a zm work comment on that same item that starts with `REPLY [space comment SLUG/COMMENT_ID]:` is the reply: the next `relay` posts its text to the comment (`POST /api/v1/comments/ID/COMMENT_ID/reply`), and the reader sees Addressed with it. Only the comment's own work item is read, only a zm comment that starts with the prefix counts (relayed comments start with `FROM`, so a reader cannot write a reply into their own comment), and the latest one wins. `reply` sets one directly without zm. Reply text is cleaned like an answer and shown as plain text.
 
 ```sh
 node scripts/questions.mjs space-create gw-schedule --title "GW schedule" \
@@ -183,7 +183,7 @@ node scripts/questions.mjs space-create gw-schedule --title "GW schedule" \
 node scripts/questions.mjs space-publish gw-schedule page.html [--spec questions.json]
 node scripts/questions.mjs space-reader gw-schedule --name "Reader name"
 node scripts/questions.mjs relay                                  # answers, comments, then replies
-zm work comment --project zm -- zm-abc1 "REPLY [worm comment gw-schedule/COMMENT_ID]: Fixed in the next version."
+zm work comment --project zm -- zm-abc1 "REPLY [space comment gw-schedule/COMMENT_ID]: Fixed in the next version."
 node scripts/questions.mjs space-show gw-schedule
 node scripts/questions.mjs space-revoke gw-schedule
 ```

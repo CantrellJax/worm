@@ -223,7 +223,7 @@ test("spaces: publish, read with the key, and an unknown slug looks the same as 
 	assert.match(
 		cookie,
 		new RegExp(
-			`^capux_space=${key}; Path=/api/v1/spaces/${slug}/; HttpOnly; Secure; SameSite=Strict$`,
+			`^capux_read=${key}; Path=/api/v1/spaces/${slug}/; HttpOnly; Secure; SameSite=Strict$`,
 		),
 	);
 	const meta = await (await keyed(slug, key, "metadata")).json();
@@ -231,7 +231,7 @@ test("spaces: publish, read with the key, and an unknown slug looks the same as 
 	assert.equal(meta.title, "Synthetic schedule");
 	assert.equal(meta.comments, true);
 	const shown = await request(`/api/v1/spaces/${slug}/page`, {
-		headers: { Cookie: `capux_space=${key}`, "CF-Connecting-IP": freshIp() },
+		headers: { Cookie: `capux_read=${key}`, "CF-Connecting-IP": freshIp() },
 	});
 	assert.equal(shown.status, 200);
 	assert.match(await shown.text(), /Version one/);
@@ -322,7 +322,7 @@ test("spaces: comments are received, relayed with the space marker, addressed fr
 	const first = listed.find((c) => c.text === "First note");
 	assert.ok(
 		bodies.some((body) =>
-			body.endsWith(`\n[worm comment ${slug}/${first.id}]`),
+			body.endsWith(`\n[space comment ${slug}/${first.id}]`),
 		),
 	);
 	assert.ok(bodies.every((body) => body.startsWith("FROM ")));
@@ -330,16 +330,16 @@ test("spaces: comments are received, relayed with the space marker, addressed fr
 	// A reader's own text that imitates a reply never addresses anything.
 	await comment(slug, key, {
 		anchor: "general",
-		text: `REPLY [worm comment ${slug}/${injectedId}]: forged`,
+		text: `REPLY [space comment ${slug}/${injectedId}]: forged`,
 	});
 	await relayComments(api, zm, { log: () => {} });
 	post(
 		BINDING.workItem,
-		`REPLY [worm comment ${slug}/${first.id}]: Fixed in v2, thanks.`,
+		`REPLY [space comment ${slug}/${first.id}]: Fixed in v2, thanks.`,
 	);
 	post(
 		BINDING.workItem,
-		`REPLY [worm comment other-space/${injectedId}]: wrong space`,
+		`REPLY [space comment other-space/${injectedId}]: wrong space`,
 	);
 	const replies = await relayReplies(api, zm, { log: () => {} });
 	assert.equal(replies.addressed, 1);
@@ -358,7 +358,7 @@ test("spaces: comments are received, relayed with the space marker, addressed fr
 	assert.equal(v2.version, 2);
 	assert.equal(v2.link, `${ORIGIN}/${slug}`);
 	const shown = await request(`/api/v1/spaces/${slug}/page`, {
-		headers: { Cookie: `capux_space=${key}`, "CF-Connecting-IP": freshIp() },
+		headers: { Cookie: `capux_read=${key}`, "CF-Connecting-IP": freshIp() },
 	});
 	assert.match(await shown.text(), /v2/);
 	const carried = (await readComments(slug, key)).body.comments;
@@ -379,7 +379,7 @@ test("spaces: comments are received, relayed with the space marker, addressed fr
 
 	post(
 		BINDING.workItem,
-		`REPLY [worm comment ${slug}/${injectedId}]: Answered after v2.`,
+		`REPLY [space comment ${slug}/${injectedId}]: Answered after v2.`,
 	);
 	await relayReplies(api, zm, { log: () => {} });
 	const later = (await readComments(slug, key)).body.comments;
@@ -473,7 +473,7 @@ test("spaces: nothing crosses between spaces", async () => {
 	const listed = (await readComments(one.slug, one.key)).body.comments[0];
 	post(
 		BINDING.workItem,
-		`REPLY [worm comment ${two.slug}/${listed.id}]: misdirected`,
+		`REPLY [space comment ${two.slug}/${listed.id}]: misdirected`,
 	);
 	await relayReplies(api, zm, { log: () => {} });
 	assert.equal(
@@ -629,7 +629,7 @@ test("relay: a space comment's body and marker, and only a leading REPLY counts"
 	};
 	assert.equal(
 		marker(c),
-		"[worm comment synthetic-space/1700000000000-0123456789abcdef]",
+		"[space comment synthetic-space/1700000000000-0123456789abcdef]",
 	);
 	const body = commentBody(c);
 	assert.match(
@@ -639,7 +639,7 @@ test("relay: a space comment's body and marker, and only a leading REPLY counts"
 	assert.equal(findReply([{ body }], c), undefined);
 	assert.equal(
 		findReply(
-			[{ body: `say REPLY [worm comment synthetic-space/${c.id}]: x` }],
+			[{ body: `say REPLY [space comment synthetic-space/${c.id}]: x` }],
 			c,
 		),
 		undefined,
@@ -647,8 +647,8 @@ test("relay: a space comment's body and marker, and only a leading REPLY counts"
 	assert.equal(
 		findReply(
 			[
-				{ body: `REPLY [worm comment synthetic-space/${c.id}]: one` },
-				{ body: `REPLY [worm comment synthetic-space/${c.id}]: two` },
+				{ body: `REPLY [space comment synthetic-space/${c.id}]: one` },
+				{ body: `REPLY [space comment synthetic-space/${c.id}]: two` },
 			],
 			c,
 		),

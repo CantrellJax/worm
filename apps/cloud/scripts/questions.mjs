@@ -27,7 +27,7 @@ const USAGE = `Usage: questions.mjs <command> [options]
   relay [--share ID] [--dry-run]   record each pending answer in zm as the contact's, then each
       pending comment on its work item and, without --share, each pending feedback report on
       its site's work item or mailbox (voice transcribed), marking each recorded; then post
-      each REPLY [worm comment SLUG/ID]: zm comment back to its space comment as Addressed
+      each REPLY [space comment SLUG/ID]: zm comment back to its space comment as Addressed
   comments [--share ID] [--state pending|recorded|all]   comments waiting to be relayed (JSON)
   pending [--share ID] [--state pending|recorded|all]   answers waiting to be recorded (JSON)
   recorded <share id> <ask id> <revision>   mark one answer recorded

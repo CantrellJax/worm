@@ -64,14 +64,14 @@ export function validComment(comment) {
 
 export const marker = (comment) =>
 	comment.space
-		? `[worm comment ${comment.space}/${comment.id}]`
+		? `[space comment ${comment.space}/${comment.id}]`
 		: `[page comment ${comment.shareId}/${comment.id}]`;
 
 // An agent or owner answers a relayed space comment with a zm work comment on
 // the same item that starts with this; relayed comments start with FROM, so a
 // reader cannot write one into their own comment.
 export const replyPrefix = (comment) =>
-	`REPLY [worm comment ${comment.space}/${comment.id}]:`;
+	`REPLY [space comment ${comment.space}/${comment.id}]:`;
 
 function clock(seconds) {
 	const whole = Math.round(seconds);

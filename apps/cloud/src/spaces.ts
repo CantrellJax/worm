@@ -224,8 +224,8 @@ function cookieKey(request: Request): string {
 			.get("Cookie")
 			?.split(";")
 			.map((value) => value.trim())
-			.find((value) => value.startsWith("capux_space="))
-			?.slice(12) ?? ""
+			.find((value) => value.startsWith("capux_read="))
+			?.slice(11) ?? ""
 	);
 }
 
@@ -599,7 +599,7 @@ export async function spaces(
 		return new Response(null, {
 			status: 204,
 			headers: {
-				"Set-Cookie": `capux_space=${key}; Path=/api/v1/spaces/${slug}/; HttpOnly${secure}; SameSite=Strict`,
+				"Set-Cookie": `capux_read=${key}; Path=/api/v1/spaces/${slug}/; HttpOnly${secure}; SameSite=Strict`,
 			},
 		});
 	}
