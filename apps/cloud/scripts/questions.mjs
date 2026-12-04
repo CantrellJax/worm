@@ -24,10 +24,11 @@ const USAGE = `Usage: questions.mjs <command> [options]
   space-show <slug>   the space, its versions and readers (JSON)
   space-revoke <slug>   end the space and every link to it
   reply <slug> <comment id> <text>   answer a relayed space comment directly, without zm
-  relay [--share ID] [--dry-run]   record each pending answer in zm as the contact's, then each
+  relay [--share ID] [--dry-run] [--reply-from machine,...]   record each pending answer in zm as the contact's, then each
       pending comment on its work item and, without --share, each pending feedback report on
       its site's work item or mailbox (voice transcribed), marking each recorded; then post
       each REPLY [space comment SLUG/ID]: zm comment back to its space comment as Addressed
+      (only from this machine's zm sessions, or the machines --reply-from names)
   comments [--share ID] [--state pending|recorded|all]   comments waiting to be relayed (JSON)
   pending [--share ID] [--state pending|recorded|all]   answers waiting to be recorded (JSON)
   recorded <share id> <ask id> <revision>   mark one answer recorded
@@ -227,6 +228,23 @@ export async function replyTo(api, slug, commentId, text) {
 	);
 }
 
+// Replies count only from these zm machines: --reply-from a,b, or by default
+// the machine this relay runs on.
+export function replyMachines(zm, list) {
+	if (list)
+		return new Set(
+			list
+				.split(",")
+				.map((name) => name.trim())
+				.filter(Boolean),
+		);
+	const result = zm(["whoami"]);
+	const machine = result.ok ? result.output.trim().split("/")[0] : "";
+	if (!machine || /\s/.test(machine))
+		throw new Error("zm whoami named no machine; pass --reply-from");
+	return new Set([machine]);
+}
+
 function commentBinding(named) {
 	if (!!named["work-item"] !== !!named.contact)
 		throw new Error("--work-item and --contact go together.");
@@ -292,7 +310,10 @@ async function main() {
 		const scope = { share: named.share, dryRun: !!named["dry-run"] };
 		const answers = await relay(api, zm, scope);
 		const comments = await relayComments(api, zm, scope);
-		const replies = await relayReplies(api, zm, scope);
+		const replies = await relayReplies(api, zm, {
+			...scope,
+			machines: replyMachines(zm, named["reply-from"]),
+		});
 		const reports = named.share
 			? undefined
 			: await relayFeedback(api, zm, { dryRun: scope.dryRun });

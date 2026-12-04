@@ -98,10 +98,6 @@ export function commentBody(comment, heard) {
 		`FROM ${comment.contact} (${where}): ${comment.text ? indented(comment.text) : "(voice memo only)"}`,
 	];
 	if (heard) lines.push(voiceLine(heard));
-	if (comment.space)
-		lines.push(
-			`Answer it on the page: zm work comment -- ${comment.workItem} "${replyPrefix(comment)} <your reply>"`,
-		);
 	lines.push(marker(comment));
 	return lines.join("\n");
 }
@@ -160,15 +156,21 @@ const alreadyPosted = (zm, target, mark) =>
 			typeof entry?.body === "string" && entry.body.endsWith(`\n${mark}`),
 	);
 
+const machineOf = (author) =>
+	typeof author === "string" ? author.split("/")[0] : "";
+
 // The latest zm comment on the item that starts with the comment's reply
-// prefix holds the reply; only that item is read, so a reply cannot cross to
-// another space's comment.
-export function findReply(entries, comment) {
+// prefix, written from one of the allowed zm machines, holds the reply. Only
+// that item is read, so a reply cannot cross to another space's comment, and
+// a reader's text, which an agent might be talked into echoing from elsewhere,
+// counts only if it was posted from an allowed machine.
+export function findReply(entries, comment, machines) {
 	const prefix = replyPrefix(comment);
 	let found;
 	for (const entry of entries) {
 		const body = typeof entry?.body === "string" ? entry.body : "";
 		if (!body.startsWith(prefix)) continue;
+		if (!machines.has(machineOf(entry.author))) continue;
 		const text = body.slice(prefix.length).trim();
 		if (text) found = text;
 	}
@@ -178,8 +180,10 @@ export function findReply(entries, comment) {
 export async function relayReplies(
 	api,
 	zm,
-	{ share, dryRun = false, log = console.log } = {},
+	{ share, dryRun = false, log = console.log, machines } = {},
 ) {
+	if (!(machines instanceof Set) || !machines.size)
+		throw new Error("relayReplies needs the zm machines replies may come from");
 	const summary = { addressed: 0, waiting: 0, failed: 0, more: false };
 	const query = new URLSearchParams({ state: "recorded" });
 	if (share) query.set("share", share);
@@ -211,7 +215,7 @@ export async function relayReplies(
 				summary.failed += 1;
 				continue;
 			}
-			const text = findReply(entries, comment);
+			const text = findReply(entries, comment, machines);
 			if (!text) {
 				summary.waiting += 1;
 				continue;

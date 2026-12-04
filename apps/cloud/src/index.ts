@@ -576,7 +576,7 @@ async function livePreview(
 ): Promise<Preview | undefined> {
 	try {
 		const share = await load(env, id);
-		if (!share.ready) return;
+		if (!share.ready || share.spaceSlug) return;
 		const card = await env.MEDIA.head(`cards/${id}`);
 		const type = card?.httpMetadata?.contentType;
 		if (card && type)

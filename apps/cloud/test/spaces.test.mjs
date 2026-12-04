@@ -28,6 +28,7 @@ const BINDING = {
 	project: "zm",
 	contact: "Synthetic Contact",
 };
+const MACHINES = new Set(["owner-mac"]);
 let nextIp = 1;
 const freshIp = () => `198.51.100.${nextIp++}`;
 let nextSlug = 1;
@@ -159,8 +160,8 @@ function fakeZm() {
 		}
 		return { ok: false, output: "unknown" };
 	};
-	const post = (item, body) =>
-		history.set(item, [...(history.get(item) ?? []), { body }]);
+	const post = (item, body, author = "owner-mac/a1b2c3d4") =>
+		history.set(item, [...(history.get(item) ?? []), { author, body }]);
 	return { zm, history, post };
 }
 
@@ -341,7 +342,15 @@ test("spaces: comments are received, relayed with the space marker, addressed fr
 		BINDING.workItem,
 		`REPLY [space comment other-space/${injectedId}]: wrong space`,
 	);
-	const replies = await relayReplies(api, zm, { log: () => {} });
+	post(
+		BINDING.workItem,
+		`REPLY [space comment ${slug}/${injectedId}]: from an unlisted machine`,
+		"elsewhere/00000000",
+	);
+	const replies = await relayReplies(api, zm, {
+		log: () => {},
+		machines: MACHINES,
+	});
 	assert.equal(replies.addressed, 1);
 	const after = (await readComments(slug, key)).body.comments;
 	const addressed = after.find((c) => c.id === first.id);
@@ -349,7 +358,8 @@ test("spaces: comments are received, relayed with the space marker, addressed fr
 	assert.equal(addressed.reply, "Fixed in v2, thanks.");
 	assert.equal(after.find((c) => c.id === injectedId).state, "received");
 	assert.equal(
-		(await relayReplies(api, zm, { log: () => {} })).addressed,
+		(await relayReplies(api, zm, { log: () => {}, machines: MACHINES }))
+			.addressed,
 		0,
 		"addressed comments are not read again",
 	);
@@ -381,7 +391,7 @@ test("spaces: comments are received, relayed with the space marker, addressed fr
 		BINDING.workItem,
 		`REPLY [space comment ${slug}/${injectedId}]: Answered after v2.`,
 	);
-	await relayReplies(api, zm, { log: () => {} });
+	await relayReplies(api, zm, { log: () => {}, machines: MACHINES });
 	const later = (await readComments(slug, key)).body.comments;
 	assert.equal(
 		later.find((c) => c.id === injectedId).reply,
@@ -455,7 +465,7 @@ test("spaces: reader keys carry their name, see only their own comments, cannot 
 	assert.equal((await answer(key)).status, 200);
 	await api(`/api/v1/spaces/${slug}/readers/${alice.id}`, { method: "DELETE" });
 	assert.equal((await keyed(slug, aliceKey, "metadata")).status, 404);
-	assert.equal((await readComments(slug, aliceKey)).status, 401);
+	assert.equal((await readComments(slug, aliceKey)).status, 404);
 	assert.equal((await keyed(slug, bobKey, "metadata")).status, 200);
 });
 
@@ -466,7 +476,7 @@ test("spaces: nothing crosses between spaces", async () => {
 	await publishSpace(api, ORIGIN, two.slug, page("two"));
 	await comment(one.slug, one.key, { anchor: "general", text: "only in one" });
 	assert.equal((await keyed(two.slug, one.key, "metadata")).status, 404);
-	assert.equal((await readComments(two.slug, one.key)).status, 401);
+	assert.equal((await readComments(two.slug, one.key)).status, 404);
 	assert.deepEqual((await readComments(two.slug, two.key)).body.comments, []);
 	const { zm, post } = fakeZm();
 	await relayComments(api, zm, { log: () => {} });
@@ -475,7 +485,7 @@ test("spaces: nothing crosses between spaces", async () => {
 		BINDING.workItem,
 		`REPLY [space comment ${two.slug}/${listed.id}]: misdirected`,
 	);
-	await relayReplies(api, zm, { log: () => {} });
+	await relayReplies(api, zm, { log: () => {}, machines: MACHINES });
 	assert.equal(
 		(await readComments(one.slug, one.key)).body.comments[0].state,
 		"received",
@@ -636,22 +646,109 @@ test("relay: a space comment's body and marker, and only a leading REPLY counts"
 		body,
 		/^FROM Synthetic Contact \(space synthetic-space v3, anchor general\): Note\n/,
 	);
-	assert.equal(findReply([{ body }], c), undefined);
+	const by = "owner-mac/a1b2c3d4";
+	assert.equal(findReply([{ author: by, body }], c, MACHINES), undefined);
 	assert.equal(
 		findReply(
-			[{ body: `say REPLY [space comment synthetic-space/${c.id}]: x` }],
+			[
+				{
+					author: by,
+					body: `say REPLY [space comment synthetic-space/${c.id}]: x`,
+				},
+			],
 			c,
+			MACHINES,
 		),
 		undefined,
 	);
 	assert.equal(
 		findReply(
 			[
-				{ body: `REPLY [space comment synthetic-space/${c.id}]: one` },
-				{ body: `REPLY [space comment synthetic-space/${c.id}]: two` },
+				{
+					author: "other/1",
+					body: `REPLY [space comment synthetic-space/${c.id}]: x`,
+				},
 			],
 			c,
+			MACHINES,
+		),
+		undefined,
+	);
+	assert.equal(
+		findReply(
+			[
+				{
+					author: by,
+					body: `REPLY [space comment synthetic-space/${c.id}]: one`,
+				},
+				{
+					author: by,
+					body: `REPLY [space comment synthetic-space/${c.id}]: two`,
+				},
+			],
+			c,
+			MACHINES,
 		),
 		"two",
 	);
+	assert.equal(body.includes("REPLY"), false);
+});
+
+test("spaces: comments and answers routes give one 404 to every guess, live slug or not", async () => {
+	const live = await newSpace();
+	await publishSpace(api, ORIGIN, live.slug, page("v1"));
+	const quiet = await newSpace({ comments: undefined });
+	await publishSpace(api, ORIGIN, quiet.slug, page("v1"));
+	const guess = async (slug, route) => {
+		const response = await request(`/api/v1/spaces/${slug}/${route}`, {
+			headers: {
+				Origin: "null",
+				"CF-Connecting-IP": freshIp(),
+				Authorization: `Bearer ${"a".repeat(64)}`,
+			},
+		});
+		return [response.status, await response.text()];
+	};
+	for (const route of ["comments", "answers"]) {
+		const unknown = await guess("never-made-space", route);
+		assert.equal(unknown[0], 404);
+		assert.deepEqual(await guess(live.slug, route), unknown, route);
+		assert.deepEqual(await guess(quiet.slug, route), unknown, route);
+	}
+	const noComments = await readComments(quiet.slug, quiet.key);
+	assert.equal(noComments.status, 404);
+});
+
+test("spaces: a version whose share is gone falls back to the one before it", async () => {
+	const { slug, key } = await newSpace();
+	await publishSpace(api, ORIGIN, slug, page("v1"));
+	const v2 = await publishSpace(api, ORIGIN, slug, page("v2"));
+	await api(`/api/v1/shares/${v2.id}`, { method: "DELETE" });
+	const meta = await keyed(slug, key, "metadata");
+	assert.equal(meta.status, 200);
+	assert.equal((await meta.json()).version, 1);
+});
+
+test("spaces: revoking deletes the space's comments, answers and record", async () => {
+	const { slug, key } = await newSpace();
+	await publishSpace(api, ORIGIN, slug, page("v1"));
+	await comment(slug, key, { anchor: "general", text: "to be removed" });
+	const { id } = await api(`/api/v1/spaces/${slug}`);
+	await api(`/api/v1/spaces/${slug}`, { method: "DELETE" });
+	const bucket = await runtime.getR2Bucket("MEDIA");
+	for (const prefix of [
+		`comments/${id}/`,
+		`answers/${id}/`,
+		`spaces/${slug}.json`,
+	])
+		assert.equal((await bucket.list({ prefix })).objects.length, 0, prefix);
+	assert.ok(await bucket.head(`revoked-spaces/${slug}`));
+});
+
+test("spaces: a version share gives no preview through /s/ID", async () => {
+	const { slug } = await newSpace();
+	const v1 = await publishSpace(api, ORIGIN, slug, page("v1"));
+	assert.equal((await request(`/s/${v1.id}/card`)).status, 404);
+	const viewer = await (await request(`/s/${v1.id}`)).text();
+	assert.equal(viewer.includes("Synthetic schedule"), false);
 });

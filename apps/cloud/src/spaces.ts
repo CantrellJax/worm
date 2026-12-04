@@ -185,9 +185,10 @@ async function ownedSpace(
 	env: SpaceDeps,
 	slug: string,
 	ownerId: string,
+	{ expired = false } = {},
 ): Promise<{ space: Space; etag: string }> {
-	const found = await loadSpace(env, slug);
-	if (!(await equal(ownerId, found.space.owner)))
+	const found = expired ? await stored(env, slug) : await loadSpace(env, slug);
+	if (!found || !(await equal(ownerId, found.space.owner)))
 		throw new HttpError(404, UNAVAILABLE);
 	return found;
 }
@@ -195,20 +196,46 @@ async function ownedSpace(
 const liveReaders = (space: Space) =>
 	space.readers.filter((reader) => reader.revokedAt === undefined);
 
-// Every live credential is compared, so a match does not return early and the
-// time taken does not say which reader, if any, the key belongs to.
+const NO_HASH = "0".repeat(64);
+
+// Stands in for a slug with no live space, so a guess costs the same work and
+// gets the same answer whether or not the slug exists.
+const PLACEHOLDER: Space = {
+	id: "00000000-0000-4000-8000-000000000000",
+	slug: "placeholder",
+	owner: "",
+	title: "",
+	keyHash: NO_HASH,
+	answerHash: NO_HASH,
+	readers: [],
+	versions: [],
+	days: 1,
+	createdAt: 0,
+	expiresAt: 0,
+};
+
+// The same number of comparisons runs for every space, whatever its readers,
+// with no early return, so timing says neither whether the slug exists nor
+// which credential matched.
 async function match(
 	space: Space,
 	digest: string,
 	field: "keyHash" | "answerHash",
 ): Promise<CommentAuthor | undefined> {
+	const readers = liveReaders(space);
 	let found: CommentAuthor | undefined;
 	if (await equal(digest, space[field])) found = {};
-	for (const reader of liveReaders(space))
-		if ((await equal(digest, reader[field])) && !found)
+	for (let slot = 0; slot < READER_LIMIT; slot += 1) {
+		const reader = readers[slot];
+		const same = await equal(digest, reader ? reader[field] : NO_HASH);
+		if (same && reader && !found)
 			found = { by: reader.id, contact: reader.name };
+	}
 	return found;
 }
+
+const liveSpace = (found: { space: Space } | undefined) =>
+	found && found.space.expiresAt > Date.now() ? found.space : undefined;
 
 const readerOf = async (space: Space, key: string) =>
 	KEY.test(key) ? match(space, await hash(key), "keyHash") : undefined;
@@ -235,14 +262,10 @@ async function readerFor(
 	slug: string,
 ): Promise<{ space: Space; author: CommentAuthor; key: string }> {
 	const key = bearer(request) || cookieKey(request);
-	const found = await stored(env, slug);
-	if (!found || found.space.expiresAt <= Date.now()) {
-		await hash(key);
-		throw new HttpError(404, UNAVAILABLE);
-	}
-	const author = await readerOf(found.space, key);
-	if (!author) throw new HttpError(404, UNAVAILABLE);
-	return { space: found.space, author, key };
+	const space = liveSpace(await stored(env, slug));
+	const author = await readerOf(space ?? PLACEHOLDER, key);
+	if (!space || !author) throw new HttpError(404, UNAVAILABLE);
+	return { space, author, key };
 }
 
 async function limited(env: SpaceDeps, request: Request): Promise<void> {
@@ -424,7 +447,7 @@ async function revokeSpace(
 	slug: string,
 	ownerId: string,
 ): Promise<Response> {
-	const { space } = await ownedSpace(env, slug, ownerId);
+	const { space } = await ownedSpace(env, slug, ownerId, { expired: true });
 	await env.MEDIA.put(tombstone(slug), "revoked");
 	for (const version of space.versions) {
 		await env.MEDIA.put(`revoked/${version.shareId}`, "revoked");
@@ -434,7 +457,19 @@ async function revokeSpace(
 			`generated-cards/${version.shareId}`,
 		]);
 	}
+	for (const prefix of ["comments", "comment-voice", "answers"])
+		await deletePrefix(env, `${prefix}/${space.id}/`);
+	await env.MEDIA.delete(spaceObject(slug));
 	return new Response(null, { status: 204 });
+}
+
+async function deletePrefix(env: SpaceDeps, prefix: string): Promise<void> {
+	for (;;) {
+		const page = await env.MEDIA.list({ prefix, limit: 1000 });
+		if (!page.objects.length) return;
+		await env.MEDIA.delete(page.objects.map((object) => object.key));
+		if (!page.truncated) return;
+	}
 }
 
 // A version share's own record names its space; it is checked here rather
@@ -451,8 +486,11 @@ export async function checkPublishable(
 
 // R2's retention rule counts from each object's last write, so publishing
 // rewrites the comments still waiting for a reply to keep them past 31 days.
+const REFRESH_LIMIT = 200;
+
 async function refreshWaiting(env: SpaceDeps, space: Space): Promise<void> {
 	let cursor: string | undefined;
+	let rewritten = 0;
 	do {
 		const page = await env.MEDIA.list({
 			prefix: `comments/${space.id}/`,
@@ -461,6 +499,8 @@ async function refreshWaiting(env: SpaceDeps, space: Space): Promise<void> {
 		});
 		for (const object of page.objects) {
 			if (object.customMetadata?.state === "addressed") continue;
+			if (rewritten >= REFRESH_LIMIT) return;
+			rewritten += 1;
 			const current = await env.MEDIA.get(object.key);
 			if (!current) continue;
 			await env.MEDIA.put(object.key, await current.arrayBuffer(), {
@@ -497,7 +537,9 @@ export async function attachVersion(
 		};
 	});
 	if (!version) throw new HttpError(500, "The version was not recorded.");
-	await refreshWaiting(env, space);
+	// The version is already live; a storage error while extending comment
+	// retention must not fail the publish and leave the client revoking it.
+	await refreshWaiting(env, space).catch(() => undefined);
 	return { space, version };
 }
 
@@ -505,19 +547,22 @@ async function current(
 	space: Space,
 	routes: SpaceRoutes,
 ): Promise<{ share: SpaceShare; version: SpaceVersion }> {
-	const version = space.versions.at(-1);
-	if (!version) throw new HttpError(404, UNAVAILABLE);
-	const share = await routes.loadShare(version.shareId).catch(() => {
-		throw new HttpError(404, UNAVAILABLE);
-	});
-	if (!share.ready) throw new HttpError(404, UNAVAILABLE);
-	return { share, version };
+	// A version whose share was revoked (a failed publish cleans up after
+	// itself) falls back to the one before it rather than darkening the space.
+	for (const version of [...space.versions].reverse()) {
+		const share = await routes
+			.loadShare(version.shareId)
+			.catch(() => undefined);
+		if (share?.ready) return { share, version };
+	}
+	throw new HttpError(404, UNAVAILABLE);
 }
 
 function recipientShare(
 	space: Space,
 	share: SpaceShare,
 	version: SpaceVersion,
+	author: CommentAuthor,
 ) {
 	return {
 		id: space.id,
@@ -529,7 +574,7 @@ function recipientShare(
 			version: version.n,
 			publishedAt: version.publishedAt,
 		},
-		authorize: (token: string) => answerAuthorOf(space, token),
+		authorize: async () => author,
 	};
 }
 
@@ -573,15 +618,26 @@ export async function spaces(
 		throw new HttpError(405, "Method not allowed.");
 	}
 	if (action === "comments" || action === "answers") {
+		// The key is checked before anything about the space, and every failure
+		// is the same 404, so these routes cannot tell a guesser that a slug is
+		// live or whether its page takes comments or questions.
 		const load = async () => {
-			const found = await loadSpace(env, slug);
-			const { share, version } = await current(found.space, routes);
-			return recipientShare(found.space, share, version);
+			await limited(env, request);
+			const space = liveSpace(await stored(env, slug));
+			const author = await answerAuthorOf(
+				space ?? PLACEHOLDER,
+				bearer(request),
+			);
+			if (!space || !author) throw new HttpError(404, UNAVAILABLE);
+			const { share, version } = await current(space, routes);
+			const view = recipientShare(space, share, version, author);
+			if (action === "comments" ? !view.comments : !view.questions?.length)
+				throw new HttpError(404, UNAVAILABLE);
+			return view;
 		};
-		const id = (await stored(env, slug))?.space.id ?? slug;
 		return action === "comments"
-			? recipientComments(request, env, id, load)
-			: recipientAnswers(request, env, id, load);
+			? recipientComments(request, env, slug, load)
+			: recipientAnswers(request, env, slug, load);
 	}
 	if (
 		action === "page" &&
