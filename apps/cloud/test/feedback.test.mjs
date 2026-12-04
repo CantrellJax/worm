@@ -169,7 +169,10 @@ test("a report is stored privately and only the owner can list, read and delete 
 	const created = await post(form());
 	assert.equal(created.status, 201, await created.clone().text());
 	assert.equal(created.headers.get("Access-Control-Allow-Origin"), APP);
-	assert.equal(created.headers.get("Cache-Control"), "private, no-store");
+	assert.equal(
+		created.headers.get("Cache-Control"),
+		"private, no-store, no-transform",
+	);
 	const { id } = await created.json();
 	assert.match(id, /^\d{13}-[a-f0-9]{16}$/);
 

@@ -872,6 +872,7 @@ async function route(request: Request, env: RuntimeEnv): Promise<Response> {
 	if (viewerId) url.pathname = "/viewer.html";
 	if (rewindPage(url.pathname)) url.pathname = "/rewind.html";
 	if (url.pathname === "/") url.pathname = "/index.html";
+	if (url.pathname === "/favicon.ico") url.pathname = "/icon.png";
 	const asset = await env.ASSETS.fetch(new Request(url, request));
 	if (!url.pathname.endsWith(".html") || !asset.ok) return asset;
 	const headers = new Headers(asset.headers);
@@ -917,7 +918,9 @@ export default {
 			}
 		}
 		const secured = new Response(result.body, result);
-		secured.headers.set("Cache-Control", "private, no-store");
+		// no-transform keeps Cloudflare from rewriting responses on this host, such
+		// as the zone's Web Analytics beacon, which the CSP would block.
+		secured.headers.set("Cache-Control", "private, no-store, no-transform");
 		secured.headers.set("Referrer-Policy", "no-referrer");
 		secured.headers.set("X-Content-Type-Options", "nosniff");
 		const pathname = new URL(request.url).pathname;

@@ -16,7 +16,10 @@ export function pickAudioType(
 }
 
 export const baseType = (type: string) =>
-	type.split(";")[0]?.trim().toLowerCase() ?? "";
+	(type.split(";")[0]?.trim().toLowerCase() ?? "").replace(
+		/^video\//,
+		"audio/",
+	);
 
 export interface VoiceMemo {
 	blob: Blob;
@@ -42,7 +45,10 @@ export class VoiceRecorder {
 	private done?: Promise<VoiceMemo>;
 	private cancelled = false;
 
-	constructor(private readonly onLimit: () => void = () => {}) {}
+	constructor(
+		private readonly onLimit: () => void = () => {},
+		private readonly limitMs = MAX_VOICE_MS,
+	) {}
 
 	get elapsedMs(): number {
 		return this.startedAt ? Date.now() - this.startedAt : 0;
@@ -71,6 +77,10 @@ export class VoiceRecorder {
 			recorder.onerror = () => reject(new Error("Recording failed."));
 			recorder.onstop = () => {
 				const type = baseType(recorder.mimeType || mimeType);
+				if (!this.chunks.some((chunk) => chunk.size)) {
+					reject(new Error("Nothing was recorded."));
+					return;
+				}
 				resolve({
 					blob: new Blob(this.chunks, { type }),
 					mimeType: type,
@@ -83,7 +93,7 @@ export class VoiceRecorder {
 		this.startedAt = Date.now();
 		this.timer = setTimeout(() => {
 			this.onLimit();
-		}, MAX_VOICE_MS);
+		}, this.limitMs);
 	}
 
 	async stop(): Promise<VoiceMemo> {
@@ -100,6 +110,7 @@ export class VoiceRecorder {
 	cancel(): void {
 		this.cancelled = true;
 		clearTimeout(this.timer);
+		this.done?.catch(() => {});
 		if (this.recorder && this.recorder.state !== "inactive")
 			this.recorder.stop();
 		this.release();

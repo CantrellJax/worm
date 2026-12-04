@@ -162,7 +162,10 @@ test("the owner reads a stored rewind; nobody else can, and delete removes it", 
 	assert.equal(download.status, 200);
 	assert.equal(download.headers.get("Content-Type"), "application/gzip");
 	assert.equal(download.headers.get("Content-Disposition"), "attachment");
-	assert.equal(download.headers.get("Cache-Control"), "private, no-store");
+	assert.equal(
+		download.headers.get("Cache-Control"),
+		"private, no-store, no-transform",
+	);
 	assert.equal(download.headers.get("X-Content-SHA256"), report.rewind.sha256);
 	assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes);
 
@@ -237,7 +240,10 @@ test("the replay page holds no report data, sets no cookie and is never public d
 	const page = await get(`/rewind/${id}`, {});
 	assert.equal(page.status, 200);
 	assert.equal(page.headers.get("Set-Cookie"), null);
-	assert.equal(page.headers.get("Cache-Control"), "private, no-store");
+	assert.equal(
+		page.headers.get("Cache-Control"),
+		"private, no-store, no-transform",
+	);
 	const csp = page.headers.get("Content-Security-Policy");
 	assert.match(csp, /script-src 'self';/);
 	assert.match(csp, /connect-src 'self';/);
