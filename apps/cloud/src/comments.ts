@@ -65,7 +65,11 @@ export const COMMENT_LIMITS = {
 	text: 4000,
 	voice: 3 * 1024 * 1024,
 	perShare: 200,
-	perSpace: 500,
+	// A space counts only the comments still waiting for a reply, so a long-
+	// lived space keeps taking comments as they are answered; the ceiling caps
+	// everything it holds, answered or not, against a flood.
+	waitingPerSpace: 200,
+	spaceCeiling: 2000,
 	list: 40,
 	reply: 4000,
 };
@@ -194,15 +198,44 @@ async function voicePart(
 	};
 }
 
-const capacity = (share: CommentShare) =>
-	share.space ? COMMENT_LIMITS.perSpace : COMMENT_LIMITS.perShare;
+type Listed = { key: string; waiting: boolean; uploaded: Date };
 
-async function countFor(env: CommentEnv, share: CommentShare): Promise<number> {
-	const page = await env.MEDIA.list({
-		prefix: `comments/${share.id}/`,
-		limit: capacity(share) + 1,
-	});
-	return page.objects.length;
+// Every comment object of a space, up to one past its ceiling, with whether
+// each still waits for a reply (from metadata, without reading the body).
+async function listSpace(env: CommentEnv, share: CommentShare) {
+	const listed: Listed[] = [];
+	let cursor: string | undefined;
+	do {
+		const page = await env.MEDIA.list({
+			prefix: `comments/${share.id}/`,
+			cursor,
+			include: ["customMetadata"],
+		});
+		for (const object of page.objects)
+			listed.push({
+				key: object.key,
+				waiting: object.customMetadata?.state !== "addressed",
+				uploaded: object.uploaded,
+			});
+		cursor = page.truncated ? page.cursor : undefined;
+	} while (cursor && listed.length <= COMMENT_LIMITS.spaceCeiling);
+	return listed;
+}
+
+async function full(env: CommentEnv, share: CommentShare): Promise<boolean> {
+	if (!share.space) {
+		const page = await env.MEDIA.list({
+			prefix: `comments/${share.id}/`,
+			limit: COMMENT_LIMITS.perShare + 1,
+		});
+		return page.objects.length >= COMMENT_LIMITS.perShare;
+	}
+	const listed = await listSpace(env, share);
+	return (
+		listed.length >= COMMENT_LIMITS.spaceCeiling ||
+		listed.filter((each) => each.waiting).length >=
+			COMMENT_LIMITS.waitingPerSpace
+	);
 }
 
 async function submit(
@@ -224,7 +257,7 @@ async function submit(
 	const voice = await voicePart(form);
 	if (text === undefined && !voice)
 		throw new HttpError(400, "Write a comment or record a voice memo.");
-	if ((await countFor(env, share)) >= capacity(share))
+	if (await full(env, share))
 		throw new HttpError(
 			429,
 			"This page has taken all the comments it can. Reply to the message that sent it.",
@@ -278,18 +311,39 @@ function visible(
 	);
 }
 
+// The keys worth reading for a reader. In a space an answered comment last
+// written well before the current version was published cannot be visible
+// (its reply write is its last write), so only the waiting ones and those
+// written since are read, newest first and bounded; visible() decides exactly.
+const SKEW_MS = 5 * 60 * 1000;
+async function candidates(
+	env: CommentEnv,
+	share: CommentShare,
+): Promise<string[]> {
+	if (!share.space) {
+		const page = await env.MEDIA.list({
+			prefix: `comments/${share.id}/`,
+			limit: COMMENT_LIMITS.perShare,
+		});
+		return page.objects.map((object) => object.key);
+	}
+	const since = share.space.publishedAt - SKEW_MS;
+	return (await listSpace(env, share))
+		.filter((each) => each.waiting || each.uploaded.getTime() >= since)
+		.map((each) => each.key)
+		.reverse()
+		.slice(0, COMMENT_LIMITS.waitingPerSpace * 2)
+		.reverse();
+}
+
 async function ownComments(
 	env: CommentEnv,
 	share: CommentShare,
 	author: CommentAuthor,
 ) {
-	const page = await env.MEDIA.list({
-		prefix: `comments/${share.id}/`,
-		limit: capacity(share),
-	});
 	const comments = await Promise.all(
-		page.objects.map(async (object) => {
-			const stored = await env.MEDIA.get(object.key);
+		(await candidates(env, share)).map(async (key) => {
+			const stored = await env.MEDIA.get(key);
 			return stored ? await stored.json<Comment>() : undefined;
 		}),
 	);

@@ -752,3 +752,61 @@ test("spaces: a version share gives no preview through /s/ID", async () => {
 	const viewer = await (await request(`/s/${v1.id}`)).text();
 	assert.equal(viewer.includes("Synthetic schedule"), false);
 });
+
+test("spaces: answered comments stop counting toward the cap, and a ceiling still bounds the space", async () => {
+	const { slug, key } = await newSpace();
+	await publishSpace(api, ORIGIN, slug, page("v1"));
+	const { id } = await api(`/api/v1/spaces/${slug}`);
+	const bucket = await runtime.getR2Bucket("MEDIA");
+	const seed = async (from, count, state) => {
+		for (let n = from; n < from + count; n += 1) {
+			const cid = `${String(1_000_000_000_000 + n)}-${n.toString(16).padStart(16, "0")}`;
+			await bucket.put(
+				`comments/${id}/${cid}.json`,
+				JSON.stringify({
+					shareId: id,
+					id: cid,
+					anchor: "general",
+					text: `seeded ${n}`,
+					createdAt: 1_000_000_000_000 + n,
+					workItem: BINDING.workItem,
+					contact: BINDING.contact,
+					space: slug,
+					version: 1,
+					...(state === "addressed"
+						? { recordedAt: 1, reply: "done", addressedAt: 1 }
+						: {}),
+				}),
+				{ customMetadata: { state } },
+			);
+		}
+	};
+	await seed(0, 600, "addressed");
+	await publishSpace(api, ORIGIN, slug, page("v2"));
+	await seed(600, 199, "pending");
+	const one = await comment(slug, key, { anchor: "general", text: "fits" });
+	assert.equal(one.status, 201, "600 answered comments do not count");
+	const read = (await readComments(slug, key)).body.comments;
+	assert.equal(
+		read.length,
+		200,
+		"the answered ones from before v2 are not read",
+	);
+	assert.ok(read.some((c) => c.text === "fits"));
+	assert.equal(
+		(await comment(slug, key, { anchor: "general", text: "over" })).status,
+		429,
+		"200 waiting is the cap",
+	);
+	await seed(799, 1201, "addressed");
+	// Answer one waiting comment: under the waiting cap, but at the ceiling.
+	const waitingKey = `comments/${id}/${String(1_000_000_000_600)}-${(600).toString(16).padStart(16, "0")}.json`;
+	await bucket.put(waitingKey, "{}", {
+		customMetadata: { state: "addressed" },
+	});
+	assert.equal(
+		(await comment(slug, key, { anchor: "general", text: "flood" })).status,
+		429,
+		"2,000 held in all is the ceiling",
+	);
+});
