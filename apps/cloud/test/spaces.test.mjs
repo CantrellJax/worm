@@ -777,7 +777,7 @@ test("spaces: answered comments stop counting toward the cap, and a ceiling stil
 						? { recordedAt: 1, reply: "done", addressedAt: 1 }
 						: {}),
 				}),
-				{ customMetadata: { state } },
+				{ customMetadata: { state, reader: "" } },
 			);
 		}
 	};
@@ -809,4 +809,45 @@ test("spaces: answered comments stop counting toward the cap, and a ceiling stil
 		429,
 		"2,000 held in all is the ceiling",
 	);
+});
+
+test("spaces: other readers' answered comments never crowd a reader's own out of their list", async () => {
+	const { slug } = await newSpace();
+	await publishSpace(api, ORIGIN, slug, page("v1"));
+	const alpha = await spaceReader(api, slug, "Reader Alpha");
+	const beta = await spaceReader(api, slug, "Reader Beta");
+	const alphaKey = alpha.url.split("#")[1];
+	await comment(slug, alphaKey, { anchor: "general", text: "alpha on v1" });
+	await publishSpace(api, ORIGIN, slug, page("v2"));
+	await comment(slug, alphaKey, { anchor: "general", text: "alpha on v2" });
+	const { id } = await api(`/api/v1/spaces/${slug}`);
+	const bucket = await runtime.getR2Bucket("MEDIA");
+	const now = Date.now();
+	for (let n = 0; n < 450; n += 1) {
+		const cid = `${now + 1000 + n}-${n.toString(16).padStart(16, "0")}`;
+		await bucket.put(
+			`comments/${id}/${cid}.json`,
+			JSON.stringify({
+				shareId: id,
+				id: cid,
+				anchor: "general",
+				text: `beta ${n}`,
+				createdAt: now + 1000 + n,
+				workItem: BINDING.workItem,
+				contact: "Reader Beta",
+				space: slug,
+				version: 2,
+				by: beta.id,
+				recordedAt: now,
+				reply: "done",
+				addressedAt: now + 2000 + n,
+			}),
+			{ customMetadata: { state: "addressed", reader: beta.id } },
+		);
+	}
+	const seen = (await readComments(slug, alphaKey)).body.comments;
+	assert.deepEqual(seen.map((c) => c.text).sort(), [
+		"alpha on v1",
+		"alpha on v2",
+	]);
 });
