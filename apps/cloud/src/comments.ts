@@ -198,8 +198,11 @@ async function voicePart(
 	};
 }
 
-// reader is the key that wrote it ("" for the space key); absent on comments
-// written before it was recorded in metadata.
+// reader is the key that wrote it (SPACE_KEY for the space's own key, so the
+// value is never empty); absent on comments written before it was recorded.
+const SPACE_KEY = "space";
+const readerOf = (by?: string) => by || SPACE_KEY;
+
 type Listed = {
 	key: string;
 	waiting: boolean;
@@ -295,7 +298,7 @@ async function submit(
 		objectKey(share.id, comment.id),
 		JSON.stringify(comment),
 		{
-			customMetadata: { state: "pending", reader: comment.by ?? "" },
+			customMetadata: { state: "pending", reader: readerOf(comment.by) },
 			onlyIf: { etagDoesNotMatch: "*" },
 		},
 	);
@@ -320,8 +323,8 @@ function visible(
 }
 
 // The keys worth reading for one reader. Only their own comments are read (by
-// the reader recorded in metadata; one without it is read and left to
-// visible()). In a space an answered comment last written well before the
+// the reader recorded in metadata; one written before that is always read and
+// left to visible(), as the old 500 cap bounded those). In a space an answered comment last written well before the
 // current version was published cannot be visible (its reply is its last
 // write), so all their waiting comments are read, and of the answered ones
 // only the newest written since, bounded; visible() decides exactly.
@@ -339,16 +342,22 @@ async function candidates(
 		return page.objects.map((object) => object.key);
 	}
 	const since = share.space.publishedAt - SKEW_MS;
-	const by = author.by ?? "";
-	const mine = (await listSpace(env, share)).filter(
-		(each) => each.reader === undefined || each.reader === by,
-	);
-	const answered = mine
-		.filter((each) => !each.waiting && each.uploaded.getTime() >= since)
+	const by = readerOf(author.by);
+	const listed = await listSpace(env, share);
+	const answered = listed
+		.filter(
+			(each) =>
+				each.reader === by && !each.waiting && each.uploaded.getTime() >= since,
+		)
 		.slice(-COMMENT_LIMITS.waitingPerSpace);
 	const keep = new Set(answered.map((each) => each.key));
-	return mine
-		.filter((each) => each.waiting || keep.has(each.key))
+	return listed
+		.filter(
+			(each) =>
+				each.reader === undefined ||
+				keep.has(each.key) ||
+				(each.reader === by && each.waiting),
+		)
 		.map((each) => each.key);
 }
 
@@ -522,7 +531,7 @@ async function markRecorded(
 		objectKey(shareId, id),
 		JSON.stringify(recorded),
 		{
-			customMetadata: { state: "recorded", reader: comment.by ?? "" },
+			customMetadata: { state: "recorded", reader: readerOf(comment.by) },
 			onlyIf: { etagMatches: etag },
 		},
 	);
@@ -564,7 +573,7 @@ async function replyTo(
 		objectKey(shareId, id),
 		JSON.stringify(addressed),
 		{
-			customMetadata: { state: "addressed", reader: comment.by ?? "" },
+			customMetadata: { state: "addressed", reader: readerOf(comment.by) },
 			onlyIf: { etagMatches: etag },
 		},
 	);

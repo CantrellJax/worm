@@ -777,7 +777,7 @@ test("spaces: answered comments stop counting toward the cap, and a ceiling stil
 						? { recordedAt: 1, reply: "done", addressedAt: 1 }
 						: {}),
 				}),
-				{ customMetadata: { state, reader: "" } },
+				{ customMetadata: { state, reader: "space" } },
 			);
 		}
 	};
@@ -819,7 +819,19 @@ test("spaces: other readers' answered comments never crowd a reader's own out of
 	const alphaKey = alpha.url.split("#")[1];
 	await comment(slug, alphaKey, { anchor: "general", text: "alpha on v1" });
 	await publishSpace(api, ORIGIN, slug, page("v2"));
-	await comment(slug, alphaKey, { anchor: "general", text: "alpha on v2" });
+	const answeredId = (
+		await (
+			await comment(slug, alphaKey, { anchor: "general", text: "alpha on v2" })
+		).json()
+	).id;
+	await comment(slug, alphaKey, { anchor: "general", text: "alpha waiting" });
+	const { zm, post } = fakeZm();
+	await relayComments(api, zm, { log: () => {} });
+	post(
+		BINDING.workItem,
+		`REPLY [space comment ${slug}/${answeredId}]: answered`,
+	);
+	await relayReplies(api, zm, { log: () => {}, machines: MACHINES });
 	const { id } = await api(`/api/v1/spaces/${slug}`);
 	const bucket = await runtime.getR2Bucket("MEDIA");
 	const now = Date.now();
@@ -849,5 +861,11 @@ test("spaces: other readers' answered comments never crowd a reader's own out of
 	assert.deepEqual(seen.map((c) => c.text).sort(), [
 		"alpha on v1",
 		"alpha on v2",
+		"alpha waiting",
 	]);
+	assert.equal(
+		seen.find((c) => c.id === answeredId).state,
+		"addressed",
+		"the answered one is what others' answers would crowd out",
+	);
 });
