@@ -121,34 +121,58 @@ async function cloudflare(audio, { key, terms, cfg, log, signal }) {
 }
 
 // ElevenLabs Scribe v2 on fal.ai: upload to fal storage, queue the job, poll, then the same word list as elevenlabs.
+// Once fal has accepted the job it is billed: a later failure is marked `submitted` so nothing submits the
+// audio again, a dropped status read is tried again on the same job, and an abort cancels the job.
 const FAL_MODEL = 'fal-ai/elevenlabs/speech-to-text/scribe-v2';
 async function fal(audio, { key, terms, cfg, log, signal }) {
   const auth = { authorization: `Key ${key}` };
   const call = async (what, url, init = {}) => {
     const r = await fetch(url, { ...init, headers: { ...auth, ...(init.body ? { 'content-type': 'application/json' } : {}), ...init.headers }, signal });
     const text = await r.text();
-    if (!r.ok) throw new Error(`fal.ai ${what} ${r.status}: ${text.slice(0, 300)}`);
+    if (!r.ok) { const e = new Error(`fal.ai ${what} ${r.status}: ${text.slice(0, 300)}`); e.status = r.status; throw e; }
     try { return JSON.parse(text); } catch { throw new Error(`fal.ai ${what} returned non-JSON: ${text.slice(0, 120)}`); }
   };
   const type = path.extname(audio).toLowerCase() === '.wav' ? 'audio/wav' : 'audio/mp4';
   log(`uploading to fal.ai (${(fs.statSync(audio).size / 1e6).toFixed(1)} MB)`);
   const up = await call('upload', 'https://rest.alpha.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3', { method: 'POST', body: JSON.stringify({ content_type: type, file_name: path.basename(audio) }) });
-  const put = await fetch(up.upload_url, { method: 'PUT', headers: { 'content-type': type }, body: fs.readFileSync(audio), signal });
+  const put = await fetch(up.upload_url, { method: 'PUT', headers: { 'content-type': type }, body: await fs.openAsBlob(audio, { type }), signal });
   if (!put.ok) throw new Error(`fal.ai upload ${put.status}: ${(await put.text()).slice(0, 300)}`);
   const kt = hints(terms, 5).filter((t) => t.length <= 50).slice(0, 100);
   const job = await call('submit', `https://queue.fal.run/${FAL_MODEL}`, { method: 'POST', body: JSON.stringify({
     audio_url: up.file_url, diarize: true, tag_audio_events: false, language_code: cfg.language || 'en', ...(kt.length ? { keyterms: kt } : {}),
   }) });
-  for (let i = 0; i < 1200; i++) {
-    const st = await call('status', job.status_url);
-    if (st.status === 'COMPLETED') {
-      const res = await call('result', job.response_url);
-      return (res.words || []).filter((w) => w.type === 'word').map((w) => ({ text: w.text, start: w.start, end: w.end, speaker: w.speaker_id }));
+  log(`fal.ai job ${job.request_id} queued`);
+  const cancel = () => { if (job.cancel_url) fetch(job.cancel_url, { method: 'PUT', headers: auth }).catch(() => {}); };
+  signal?.addEventListener('abort', cancel, { once: true });
+  // A read of the same job, tried again on a dropped connection or a 5xx; never a new submission.
+  const read = async (what, url) => {
+    for (let attempt = 1; ; attempt++) {
+      try { return await call(what, url); }
+      catch (e) {
+        if (signal?.aborted || (e.status && e.status < 500) || attempt >= 5) throw e;
+        await sleep(3000 * attempt);
+      }
     }
-    if (!['IN_QUEUE', 'IN_PROGRESS'].includes(st.status)) throw new Error(`fal.ai job ${job.request_id}: ${JSON.stringify(st).slice(0, 300)}`);
-    await sleep(3000);
+  };
+  try {
+    for (let i = 0; i < 1200; i++) {
+      const st = await read('status', job.status_url);
+      if (st.status === 'COMPLETED') {
+        const res = await read('result', job.response_url);
+        return (res.words || []).filter((w) => w.type === 'word').map((w) => ({ text: w.text, start: w.start, end: w.end, speaker: w.speaker_id }));
+      }
+      if (!['IN_QUEUE', 'IN_PROGRESS'].includes(st.status)) throw new Error(`fal.ai job ${job.request_id}: ${JSON.stringify(st).slice(0, 300)}`);
+      await sleep(3000);
+    }
+    cancel();
+    throw new Error(`fal.ai job ${job.request_id} still running after an hour`);
+  } catch (e) {
+    e.submitted = true;
+    if (!e.message.includes(job.request_id)) e.message += ` (fal.ai job ${job.request_id})`;
+    throw e;
+  } finally {
+    signal?.removeEventListener('abort', cancel);
   }
-  throw new Error(`fal.ai job ${job.request_id} still running after an hour`);
 }
 
 async function elevenlabs(audio, { key, terms, cfg, log, signal }) {
@@ -219,6 +243,7 @@ async function words(audio, cfg, { terms, log, retry = true, signal }) {
     try { return await f(); }
     catch (e) {
       if (/\b4\d\d:/.test(e.message)) throw e; // a bad key or request (or no credits) fails the same way twice
+      if (e.submitted) throw e; // the provider already accepted (and bills) this audio
       log(`${PROVIDERS[id].name} failed (${e.message}); retrying once`);
       await sleep(5000);
       return f();

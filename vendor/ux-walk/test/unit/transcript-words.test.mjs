@@ -236,3 +236,30 @@ test('an ElevenLabs quota error goes to fal.ai first when both fal and Cloudflar
   assert.equal(urls.filter((c) => c.url.includes('cloudflare')).length, 0);
   assert.equal(urls.filter((c) => c.url.startsWith('https://queue.fal.run/')).length, 1);
 });
+
+test('a fal failure after the job was accepted is not submitted again', async (t) => {
+  const audio = silentAudio(t, 1);
+  withEnv(t, { FAL_KEY: 'synthetic-fal' });
+  t.mock.method(globalThis, 'setTimeout', (f) => { f(); return 0; });
+  const urls = [];
+  const base = falFetch(urls);
+  t.mock.method(globalThis, 'fetch', async (url, init) => (String(url) === 'https://queue.example/status' ? new Response(JSON.stringify({ status: 'FAILED' })) : base(url, init)));
+  await assert.rejects(transcription.transcribe(audio, { transcriber: 'fal' }, { log: () => {} }), /fal\.ai job r1/);
+  assert.equal(urls.filter((c) => c.url.startsWith('https://queue.fal.run/')).length, 1, 'one submission only');
+});
+
+test('fal reads the same job again after a dropped status read', async (t) => {
+  const audio = silentAudio(t, 1);
+  withEnv(t, { FAL_KEY: 'synthetic-fal' });
+  t.mock.method(globalThis, 'setTimeout', (f) => { f(); return 0; });
+  const urls = [];
+  const base = falFetch(urls);
+  let dropped = 0;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (String(url) === 'https://queue.example/status' && !dropped++) throw new Error('socket hang up');
+    return base(url, init);
+  });
+  const words = await transcription.transcribeWords(audio, { transcriber: 'fal' }, { log: () => {} });
+  assert.deepEqual(words.map((w) => w.text), ['hi', 'there']);
+  assert.equal(urls.filter((c) => c.url.startsWith('https://queue.fal.run/')).length, 1);
+});
