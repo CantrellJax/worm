@@ -263,3 +263,32 @@ test('fal reads the same job again after a dropped status read', async (t) => {
   assert.deepEqual(words.map((w) => w.text), ['hi', 'there']);
   assert.equal(urls.filter((c) => c.url.startsWith('https://queue.fal.run/')).length, 1);
 });
+
+test('a fal job stopped by a timeout is cancelled, keeps the timeout and is marked submitted', async (t) => {
+  const audio = silentAudio(t, 1);
+  withEnv(t, { FAL_KEY: 'synthetic-fal' });
+  const urls = [];
+  const base = falFetch(urls);
+  const controller = new AbortController();
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (String(url) === 'https://queue.example/status') { controller.abort(new DOMException('The operation timed out.', 'TimeoutError')); throw controller.signal.reason; }
+    if (String(url) === 'https://queue.example/cancel') { urls.push({ url: String(url), init }); return new Response('{}'); }
+    const r = await base(url, init);
+    if (String(url).startsWith('https://queue.fal.run/')) return new Response(JSON.stringify({ request_id: 'r1', status_url: 'https://queue.example/status', response_url: 'https://queue.example/result', cancel_url: 'https://queue.example/cancel' }));
+    return r;
+  });
+  await assert.rejects(transcription.transcribeWords(audio, { transcriber: 'fal' }, { log: () => {}, signal: controller.signal }),
+    (e) => e.submitted === true && e.name === 'TimeoutError' && /timed out.*fal\.ai job r1/.test(e.message));
+  assert.equal(urls.filter((c) => c.url === 'https://queue.example/cancel').length, 1);
+  assert.equal(urls.filter((c) => c.url.startsWith('https://queue.fal.run/')).length, 1);
+});
+
+test('a fal submit accepted with an unreadable body is not submitted again', async (t) => {
+  const audio = silentAudio(t, 1);
+  withEnv(t, { FAL_KEY: 'synthetic-fal' });
+  const urls = [];
+  const base = falFetch(urls);
+  t.mock.method(globalThis, 'fetch', async (url, init) => (String(url).startsWith('https://queue.fal.run/') ? (urls.push({ url: String(url) }), new Response('<html>')) : base(url, init)));
+  await assert.rejects(transcription.transcribe(audio, { transcriber: 'fal' }, { log: () => {} }), (e) => e.submitted === true);
+  assert.equal(urls.filter((c) => c.url.startsWith('https://queue.fal.run/')).length, 1);
+});

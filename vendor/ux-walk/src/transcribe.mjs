@@ -124,13 +124,24 @@ async function cloudflare(audio, { key, terms, cfg, log, signal }) {
 // Once fal has accepted the job it is billed: a later failure is marked `submitted` so nothing submits the
 // audio again, a dropped status read is tried again on the same job, and an abort cancels the job.
 const FAL_MODEL = 'fal-ai/elevenlabs/speech-to-text/scribe-v2';
+// A sleep the signal cuts short, so a stop or timeout is noticed at once.
+const waitFor = (ms, signal) => new Promise((resolve) => {
+  if (signal?.aborted) return resolve();
+  let t;
+  function done() { clearTimeout(t); signal?.removeEventListener('abort', done); resolve(); }
+  signal?.addEventListener('abort', done, { once: true });
+  t = setTimeout(done, ms);
+});
 async function fal(audio, { key, terms, cfg, log, signal }) {
   const auth = { authorization: `Key ${key}` };
   const call = async (what, url, init = {}) => {
     const r = await fetch(url, { ...init, headers: { ...auth, ...(init.body ? { 'content-type': 'application/json' } : {}), ...init.headers }, signal });
-    const text = await r.text();
-    if (!r.ok) { const e = new Error(`fal.ai ${what} ${r.status}: ${text.slice(0, 300)}`); e.status = r.status; throw e; }
-    try { return JSON.parse(text); } catch { throw new Error(`fal.ai ${what} returned non-JSON: ${text.slice(0, 120)}`); }
+    // A submit fal answered 2xx is accepted (and billed) even if its body is then lost.
+    const accepted = what === 'submit' && r.ok;
+    let text;
+    try { text = await r.text(); } catch (e) { throw Object.assign(new Error(`fal.ai ${what}: ${e?.message || e}`, { cause: e }), accepted ? { submitted: true } : {}); }
+    if (!r.ok) throw Object.assign(new Error(`fal.ai ${what} ${r.status}: ${text.slice(0, 300)}`), { status: r.status });
+    try { return JSON.parse(text); } catch { throw Object.assign(new Error(`fal.ai ${what} returned non-JSON: ${text.slice(0, 120)}`), accepted ? { submitted: true } : {}); }
   };
   const type = path.extname(audio).toLowerCase() === '.wav' ? 'audio/wav' : 'audio/mp4';
   log(`uploading to fal.ai (${(fs.statSync(audio).size / 1e6).toFixed(1)} MB)`);
@@ -144,13 +155,15 @@ async function fal(audio, { key, terms, cfg, log, signal }) {
   log(`fal.ai job ${job.request_id} queued`);
   const cancel = () => { if (job.cancel_url) fetch(job.cancel_url, { method: 'PUT', headers: auth }).catch(() => {}); };
   signal?.addEventListener('abort', cancel, { once: true });
-  // A read of the same job, tried again on a dropped connection or a 5xx; never a new submission.
+  if (signal?.aborted) cancel();
+  // A read of the same job, tried again on a dropped connection, a 5xx, 408 or 429; never a new submission.
   const read = async (what, url) => {
     for (let attempt = 1; ; attempt++) {
       try { return await call(what, url); }
       catch (e) {
-        if (signal?.aborted || (e.status && e.status < 500) || attempt >= 5) throw e;
-        await sleep(3000 * attempt);
+        const transient = !e.status || e.status >= 500 || e.status === 408 || e.status === 429;
+        if (signal?.aborted || !transient || attempt >= 5) throw e;
+        await waitFor(3000 * attempt, signal);
       }
     }
   };
@@ -162,14 +175,14 @@ async function fal(audio, { key, terms, cfg, log, signal }) {
         return (res.words || []).filter((w) => w.type === 'word').map((w) => ({ text: w.text, start: w.start, end: w.end, speaker: w.speaker_id }));
       }
       if (!['IN_QUEUE', 'IN_PROGRESS'].includes(st.status)) throw new Error(`fal.ai job ${job.request_id}: ${JSON.stringify(st).slice(0, 300)}`);
-      await sleep(3000);
+      await waitFor(3000, signal);
     }
     cancel();
     throw new Error(`fal.ai job ${job.request_id} still running after an hour`);
   } catch (e) {
-    e.submitted = true;
-    if (!e.message.includes(job.request_id)) e.message += ` (fal.ai job ${job.request_id})`;
-    throw e;
+    // Abort and timeout errors (DOMException) have a read-only message: wrap rather than edit.
+    const msg = String(e?.message ?? e);
+    throw Object.assign(new Error(msg.includes(job.request_id) ? msg : `${msg} (fal.ai job ${job.request_id})`, { cause: e }), { submitted: true, ...(e?.name ? { name: e.name } : {}) });
   } finally {
     signal?.removeEventListener('abort', cancel);
   }
