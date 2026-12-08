@@ -1,0 +1,53 @@
+import fork from "../../../crates/fork-brand/brand.json";
+
+// A shared page wears the brand of the product that shared it: Worm's own
+// shares wear Worm, a space a product publishes with the publish key wears
+// that product's (PUBLISH_BRAND). The name, icon and home link in the page's
+// header, its tab icon and its preview card all come from here.
+export interface Brand {
+	id: string;
+	name: string;
+	// Square icon served from public/, shown in the header and the tab.
+	icon: string;
+	iconType: string;
+	home: string;
+	// Shown when a preview card cannot be drawn (a title the card font lacks).
+	card: string;
+}
+
+export const BRANDS: Record<string, Brand> = {
+	worm: {
+		id: "worm",
+		name: fork.display_name,
+		icon: "/icon.png",
+		iconType: "image/png",
+		home: "/",
+		card: "/card.png",
+	},
+	jacks: {
+		id: "jacks",
+		name: "jacks",
+		icon: "/brands/jacks/icon.svg",
+		iconType: "image/svg+xml",
+		home: "https://jacks.med",
+		card: "/brands/jacks/icon.png",
+	},
+};
+
+export const DEFAULT_BRAND = BRANDS.worm;
+
+export const knownBrand = (id: unknown): id is string =>
+	typeof id === "string" && Object.hasOwn(BRANDS, id);
+
+export const brandOf = (id: string | undefined): Brand =>
+	id && knownBrand(id) ? BRANDS[id] : DEFAULT_BRAND;
+
+// Fills the brand placeholders public/*.html carry.
+export const fillBrand = (html: string, brand: Brand, origin: string) =>
+	html
+		.replaceAll("%app%", brand.name)
+		.replaceAll("%icon_type%", brand.iconType)
+		.replaceAll("%icon%", brand.icon)
+		.replaceAll("%home%", brand.home)
+		.replaceAll("%repo%", fork.repo_url)
+		.replaceAll("%origin%", origin);

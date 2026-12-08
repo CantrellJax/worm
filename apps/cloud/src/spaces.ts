@@ -1,4 +1,5 @@
 import { answerToken, recipientAnswers } from "./answers";
+import { BRANDS, knownBrand } from "./brands";
 import {
 	COMMENT_LIMITS,
 	type CommentAuthor,
@@ -45,6 +46,8 @@ export interface Space {
 	createdAt: number;
 	expiresAt: number;
 	publishKey?: true;
+	// A BRANDS id (src/brands.ts); absent is Worm's own.
+	brand?: string;
 }
 
 export interface SpaceShare {
@@ -78,6 +81,8 @@ export interface SpaceRoutes {
 	caller: () => Promise<Caller>;
 	deny: () => Promise<never>;
 	publishComments?: PublishComments;
+	// The brand every space the publish key makes wears (PUBLISH_BRAND).
+	publishBrand?: string;
 	origin: string;
 	loadShare: (id: string) => Promise<SpaceShare>;
 	servePage: (share: SpaceShare, method: string) => Promise<Response>;
@@ -186,6 +191,12 @@ async function stored(
 	if (!object) return;
 	return { space: await object.json<Space>(), etag: object.etag };
 }
+
+// Revoked spaces are gone; an expired one still says whose it was.
+export const storedSpace = async (
+	env: SpaceDeps,
+	slug: string,
+): Promise<Space | undefined> => (await stored(env, slug))?.space;
 
 export async function loadSpace(
 	env: SpaceDeps,
@@ -326,12 +337,34 @@ function publishBinding(
 	});
 }
 
+// The publish key's spaces wear the brand the server is configured with, like
+// its comment binding; an owner may name any brand the server knows.
+function spaceBrand(
+	value: unknown,
+	who: Caller,
+	fixed: string | undefined,
+): string | undefined {
+	if (who.publish) {
+		if (value !== undefined && value !== fixed)
+			throw new HttpError(400, "With this key, the brand is fixed.");
+		return fixed;
+	}
+	if (value === undefined) return;
+	if (!knownBrand(value))
+		throw new HttpError(
+			400,
+			`A brand is one of ${Object.keys(BRANDS).join(", ")}.`,
+		);
+	return value;
+}
+
 export async function createSpace(
 	request: Request,
 	env: SpaceDeps,
 	who: Caller,
 	origin: string,
 	fixed?: PublishComments,
+	fixedBrand?: string,
 ): Promise<Response> {
 	if (who.publish) await publishLimited(env);
 	const ownerId = who.id;
@@ -360,6 +393,7 @@ export async function createSpace(
 		: body.comments === undefined
 			? undefined
 			: parseCommentBinding(body.comments);
+	const brand = spaceBrand(body.brand, who, fixedBrand);
 	if (await env.MEDIA.head(tombstone(slug)))
 		throw new HttpError(409, "That slug is taken. Choose another.");
 	const key = spaceKey();
@@ -379,6 +413,7 @@ export async function createSpace(
 		createdAt: now,
 		expiresAt: now + days * 86400000,
 		...(who.publish ? { publishKey: true as const } : {}),
+		...(brand ? { brand } : {}),
 	};
 	const written = await env.MEDIA.put(
 		spaceObject(slug),
@@ -431,6 +466,7 @@ function ownerView(space: Space, origin: string) {
 		link: spaceLink(origin, space.slug),
 		comments: space.comments ?? null,
 		publishKey: space.publishKey ?? false,
+		brand: space.brand ?? null,
 		days: space.days,
 		createdAt: space.createdAt,
 		expiresAt: space.expiresAt,
@@ -702,6 +738,7 @@ export async function spaces(
 			await routes.caller(),
 			routes.origin,
 			routes.publishComments,
+			routes.publishBrand,
 		);
 	}
 	const found =

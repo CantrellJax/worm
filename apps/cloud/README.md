@@ -216,6 +216,8 @@ Every other owner route (comments, answers, replies, readers, revoke, versions, 
 
 Its spaces take comments only on the binding the server holds: the plain vars `PUBLISH_COMMENTS_WORK_ITEM` and optional `PUBLISH_COMMENTS_PROJECT` (in `wrangler.jsonc` `vars`). The caller sends only `comments: {contact}`; a `workItem` or `project` from the caller is refused, and so is any `comments` when the work item var is unset. Its version shares cannot carry `questions` or `comments`, so a leaked key cannot write to any other zm item or ask. Neither credential is stored or logged.
 
+Its spaces also wear the brand the server holds in the plain var `PUBLISH_BRAND` (a `src/brands.ts` id, `jacks` here): the page header's name, icon and home link, the tab icon and the preview card. A `brand` other than that one from the key is refused. A space an owner creates wears Worm unless the create call names a known `brand`. Spaces the key made before brands were stored wear `PUBLISH_BRAND` too. A new brand is an entry in `src/brands.ts`, its icon under `public/brands/<id>/`, and a rerun of `scripts/card-font.py`.
+
 ## Telling people about new comments
 
 `relay --notify-item ITEM --notify human:NAME,human:NAME` also tells up to eight people about each new comment bound to that work item, one zm report each (`zm send [--project P] --kind report -- human:NAME TEXT`, in the comment's own project):

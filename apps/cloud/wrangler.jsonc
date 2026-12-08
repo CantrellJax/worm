@@ -14,7 +14,8 @@
 	"vars": {
 		"SHARE_ORIGIN": "https://review.jacks.med",
 		"PUBLISH_COMMENTS_WORK_ITEM": "oncall-967mr",
-		"PUBLISH_COMMENTS_PROJECT": "oncall"
+		"PUBLISH_COMMENTS_PROJECT": "oncall",
+		"PUBLISH_BRAND": "jacks"
 	},
 	"build": {
 		"command": "node scripts/vendor.mjs"
