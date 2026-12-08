@@ -33,6 +33,9 @@ const USAGE = `Usage: questions.mjs <command> [options]
   space-publish <slug> <page.html> [--title text] [--description text] [--preview card.png]
       [--spec questions.json] [--work-item ID --contact name [--project slug]]
       publish the page as the space's new version
+  space-publish <slug> <film.mp4> [--captions film.vtt] [--title text] [--preview card.png]
+      [--work-item ID --contact name [--project slug]]
+      publish the film as the space's new version (a space holds pages or films, not both)
       (a space's title, description and preview PNG are its link preview, public to anyone with
       the link's path; they stay across versions until replaced)
   space-reader <slug> --name text   a link of the reader's own; their comments carry their name
@@ -48,7 +51,8 @@ const USAGE = `Usage: questions.mjs <command> [options]
       (only from this machine's zm sessions, or the machines --reply-from names);
       --notify also sends each new comment bound to the work item --notify-item names to those
       people as a zm report in plain words. Only one relay runs at a time.
-  comments [--share ID] [--state pending|recorded|all]   comments waiting to be relayed (JSON)
+  comments [--share ID | --space SLUG] [--state pending|recorded|addressed|all]
+      comments in that state, every page (JSON; default pending: waiting to be relayed)
   pending [--share ID] [--state pending|recorded|all]   answers waiting to be recorded (JSON)
   recorded <share id> <ask id> <revision>   mark one answer recorded
   revoke <share id>   end the link (answers already given stay readable to the owner)
@@ -269,6 +273,104 @@ export async function publishSpace(api, origin, slug, html, options = {}) {
 	return shared;
 }
 
+const FILM_PART = 8 * 1024 * 1024;
+const PART_TRIES = 3;
+
+async function uploadPart(api, id, number, bytes) {
+	for (let attempt = 1; ; attempt += 1) {
+		try {
+			return await api(`/api/v1/shares/${id}/parts/${number}`, {
+				method: "PUT",
+				body: bytes,
+				headers: { "Content-Type": "application/octet-stream" },
+			});
+		} catch (error) {
+			if (attempt >= PART_TRIES || (error.status && error.status < 500))
+				throw error;
+		}
+	}
+}
+
+// Captions and the preview image are set after the version is live; a failure
+// there is reported and leaves the film published.
+export async function publishSpaceFilm(api, slug, film, options = {}) {
+	const { captions, preview, title, comments } = options;
+	if (preview) checkPreview(preview);
+	if (captions && !/^\uFEFF?WEBVTT(?:[ \t\r\n]|$)/.test(captions))
+		throw new Error("Captions must be a WebVTT file.");
+	const space = await api(spacePath(slug));
+	const created = await api("/api/v1/shares", {
+		method: "POST",
+		body: JSON.stringify({
+			title: title ?? space.title,
+			contentType: "video/mp4",
+			size: film.length,
+			expiresInDays: space.days,
+			space: slug,
+			...(comments ? { comments } : {}),
+		}),
+	});
+	const size = created.partSize ?? FILM_PART;
+	let completed;
+	try {
+		const parts = [];
+		for (let offset = 0, number = 1; offset < film.length; number += 1) {
+			const bytes = film.subarray(offset, offset + size);
+			const { etag } = await uploadPart(api, created.id, number, bytes);
+			parts.push({ partNumber: number, etag });
+			offset += bytes.length;
+		}
+		completed = await api(`/api/v1/shares/${created.id}/complete`, {
+			method: "POST",
+			body: JSON.stringify({ parts }),
+		});
+	} catch (error) {
+		await api(`/api/v1/shares/${created.id}`, { method: "DELETE" }).catch(
+			() => {},
+		);
+		throw error;
+	}
+	const result = {
+		id: created.id,
+		version: completed.version,
+		link: completed.link,
+		expiresAt: new Date(completed.expiresAt).toISOString(),
+	};
+	if (captions)
+		try {
+			await api(`/api/v1/shares/${created.id}/captions`, {
+				method: "PUT",
+				body: captions,
+				headers: { "Content-Type": "text/vtt; charset=utf-8" },
+			});
+		} catch (error) {
+			result.captionsError = error.message;
+		}
+	if (preview)
+		try {
+			await putSpacePreview(api, slug, preview);
+		} catch (error) {
+			result.previewError = error.message;
+		}
+	return result;
+}
+
+export async function allComments(api, { share, space, state = "pending" }) {
+	if (share && space) throw new Error("Give --share or --space, not both.");
+	const shareId = space ? (await api(spacePath(space))).id : share;
+	const comments = [];
+	let after;
+	for (;;) {
+		const query = new URLSearchParams({ state });
+		if (shareId) query.set("share", shareId);
+		if (after) query.set("after", after);
+		const page = await api(`/api/v1/comments?${query}`);
+		comments.push(...page.comments);
+		if (!page.more || !page.next) return { comments };
+		after = page.next;
+	}
+}
+
 export const spaceReader = (api, slug, name) =>
 	api(`${spacePath(slug)}/readers`, {
 		method: "POST",
@@ -470,7 +572,39 @@ async function main() {
 		console.log(
 			`space: ${space.slug}\nexpires: ${new Date(space.expiresAt).toISOString()}\nlink: ${space.url}\nThe key after # is shown only now; keep the link private.`,
 		);
+	} else if (
+		command === "space-publish" &&
+		positional.length === 2 &&
+		/\.mp4$/i.test(positional[1])
+	) {
+		if (named.spec || named.description)
+			throw new Error("A film takes no --spec or --description.");
+		const shared = await publishSpaceFilm(
+			api,
+			positional[0],
+			readFileSync(positional[1]),
+			{
+				title: named.title,
+				captions: named.captions && readFileSync(named.captions, "utf8"),
+				preview: named.preview && readFileSync(named.preview),
+				comments: commentBinding(named),
+			},
+		);
+		for (const [what, error] of [
+			["captions", shared.captionsError],
+			["preview image", shared.previewError],
+		])
+			if (error) {
+				console.error(
+					`The film is live but storing its ${what} failed (${error}).`,
+				);
+				process.exitCode = 1;
+			}
+		console.log(
+			`version: ${shared.version}\nshare: ${shared.id}\nexpires: ${shared.expiresAt}\nlink: ${shared.link} (open it with the key you were given)`,
+		);
 	} else if (command === "space-publish" && positional.length === 2) {
+		if (named.captions) throw new Error("--captions is for a film (.mp4).");
 		const spec = named.spec && JSON.parse(readFileSync(named.spec, "utf8"));
 		const comments = commentBinding(named);
 		const shared = await publishSpace(
@@ -536,10 +670,16 @@ async function main() {
 			`id: ${shared.id}\nexpires: ${shared.expiresAt}\nlink: ${shared.link}`,
 		);
 	} else if (command === "comments" && positional.length === 0) {
-		const query = new URLSearchParams({ state: named.state ?? "pending" });
-		if (named.share) query.set("share", named.share);
 		console.log(
-			JSON.stringify(await api(`/api/v1/comments?${query}`), null, 2),
+			JSON.stringify(
+				await allComments(api, {
+					share: named.share,
+					space: named.space,
+					state: named.state ?? "pending",
+				}),
+				null,
+				2,
+			),
 		);
 	} else if (command === "share" && positional.length === 1) {
 		const spec = JSON.parse(readFileSync(positional[0], "utf8"));

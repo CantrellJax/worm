@@ -3,7 +3,12 @@ import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
-import { createSpace, publishSpace } from "../scripts/questions.mjs";
+import {
+	allComments,
+	createSpace,
+	publishSpace,
+	publishSpaceFilm,
+} from "../scripts/questions.mjs";
 
 let runtime;
 const owner = "synthetic-owner-token-with-at-least-32-bytes";
@@ -502,4 +507,90 @@ test("film spaces: the viewer reads notes from its own origin without an Origin 
 		body,
 	});
 	assert.equal(posted.status, 403, "a POST still needs its Origin");
+});
+
+test("space-publish: a film of several 8 MiB parts publishes with captions, and the link stays", async () => {
+	const { slug, key } = await newSpace();
+	const big = film("big", 8 * 1024 * 1024 + 4321);
+	const vtt = "WEBVTT\n\n00:00.000 --> 00:01.000\nHi\n";
+	const v1 = await publishSpaceFilm(api, slug, big, { captions: vtt });
+	assert.equal(v1.version, 1);
+	assert.equal(v1.link, `${ORIGIN}/${slug}`);
+	assert.equal(v1.captionsError, undefined);
+	const across = await keyed(slug, key, "media/1", {
+		headers: { Range: `bytes=${8 * 1024 * 1024 - 5}-${8 * 1024 * 1024 + 4}` },
+	});
+	assert.equal(across.status, 206);
+	assert.deepEqual(
+		new Uint8Array(await across.arrayBuffer()),
+		big.subarray(8 * 1024 * 1024 - 5, 8 * 1024 * 1024 + 5),
+	);
+	assert.equal(await (await keyed(slug, key, "captions/1")).text(), vtt);
+	const v2 = await publishSpaceFilm(api, slug, film("two"));
+	assert.equal(v2.version, 2);
+	assert.equal(v2.link, v1.link);
+	await assert.rejects(
+		publishSpaceFilm(api, slug, film("x"), { captions: "not vtt" }),
+		/WebVTT/,
+	);
+	assert.equal((await api(`/api/v1/spaces/${slug}`)).current, 2);
+});
+
+test("space-publish: a failed part removes the half-made version", async () => {
+	const { slug } = await newSpace();
+	let seen;
+	const failing = async (path, init) => {
+		if (path.endsWith("/parts/2")) {
+			seen = path.split("/")[4];
+			const error = new Error("400 Incorrect part size.");
+			error.status = 400;
+			throw error;
+		}
+		return api(path, init);
+	};
+	await assert.rejects(
+		publishSpaceFilm(failing, slug, film("big", 8 * 1024 * 1024 + 10)),
+		/Incorrect part size/,
+	);
+	assert.ok(seen);
+	const view = await api(`/api/v1/spaces/${slug}`);
+	assert.equal(view.current, null);
+	assert.equal(
+		(
+			await request(`/api/v1/shares/${seen}/complete`, {
+				method: "POST",
+				headers: ownerHeaders,
+				body: "{}",
+			})
+		).status,
+		404,
+	);
+});
+
+test("comments --space: every page of a space's notes, in any state", async () => {
+	const { slug, key } = await newSpace();
+	await publishFilm(slug, film("one"));
+	for (let i = 0; i < 45; i += 1)
+		assert.equal(
+			(
+				await note(slug, key, {
+					anchor: `v:1 t:${i}.00`,
+					text: `note ${i}`,
+				})
+			).status,
+			201,
+		);
+	const other = await newSpace();
+	await publishFilm(other.slug, film("other"));
+	await note(other.slug, other.key, { anchor: "general", text: "elsewhere" });
+	const all = await allComments(api, { space: slug, state: "all" });
+	assert.equal(all.comments.length, 45);
+	assert.equal(new Set(all.comments.map((each) => each.id)).size, 45);
+	assert.ok(all.comments.every((each) => each.space === slug));
+	const pending = await allComments(api, { space: slug });
+	assert.equal(pending.comments.length, 45);
+	await assert.rejects(
+		allComments(api, { space: slug, share: "x" }),
+		/not both/,
+	);
 });

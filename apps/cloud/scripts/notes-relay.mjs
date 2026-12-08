@@ -120,7 +120,22 @@ const words = (text) => text.replace(/[-_]+/g, " ").trim();
 
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
+const FILM_ANCHOR =
+	/^v:(\d{1,6}) t:(\d{1,5})\.\d{2}(?: x:\d\.\d{3} y:\d\.\d{3})?$/;
+
+const filmClock = (whole) => {
+	const hours = Math.floor(whole / 3600);
+	const minutes = Math.floor((whole % 3600) / 60);
+	const seconds = String(whole % 60).padStart(2, "0");
+	return hours
+		? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}`
+		: `${minutes}:${seconds}`;
+};
+
 export function anchorWords(anchor) {
+	const film = FILM_ANCHOR.exec(anchor);
+	if (film)
+		return `${filmClock(Number(film[2]))} (v${film[1]})${anchor.includes(" x:") ? ", at the marked spot" : ""}`;
 	const colon = anchor.indexOf(":");
 	if (colon < 1) return capital(words(anchor)) || anchor;
 	const kind = capital(words(anchor.slice(0, colon)));
