@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
-import { createSpace, publishSpace } from "../scripts/questions.mjs";
+import {
+	allComments,
+	createSpace,
+	filmFile,
+	publishSpace,
+	publishSpaceFilm,
+} from "../scripts/questions.mjs";
 
 let runtime;
 const owner = "synthetic-owner-token-with-at-least-32-bytes";
@@ -502,4 +511,151 @@ test("film spaces: the viewer reads notes from its own origin without an Origin 
 		body,
 	});
 	assert.equal(posted.status, 403, "a POST still needs its Origin");
+});
+
+test("space-publish: a film of several 8 MiB parts publishes with captions, and the link stays", async () => {
+	const { slug, key } = await newSpace();
+	const big = film("big", 8 * 1024 * 1024 + 4321);
+	const vtt = "WEBVTT\n\n00:00.000 --> 00:01.000\nHi\n";
+	const v1 = await publishSpaceFilm(api, slug, big, { captions: vtt });
+	assert.equal(v1.version, 1);
+	assert.equal(v1.link, `${ORIGIN}/${slug}`);
+	assert.equal(v1.captionsError, undefined);
+	const across = await keyed(slug, key, "media/1", {
+		headers: { Range: `bytes=${8 * 1024 * 1024 - 5}-${8 * 1024 * 1024 + 4}` },
+	});
+	assert.equal(across.status, 206);
+	assert.deepEqual(
+		new Uint8Array(await across.arrayBuffer()),
+		big.subarray(8 * 1024 * 1024 - 5, 8 * 1024 * 1024 + 5),
+	);
+	assert.equal(await (await keyed(slug, key, "captions/1")).text(), vtt);
+	const v2 = await publishSpaceFilm(api, slug, film("two"));
+	assert.equal(v2.version, 2);
+	assert.equal(v2.link, v1.link);
+	await assert.rejects(
+		publishSpaceFilm(api, slug, film("x"), { captions: "not vtt" }),
+		/WebVTT/,
+	);
+	assert.equal((await api(`/api/v1/spaces/${slug}`)).current, 2);
+});
+
+test("space-publish: a failed part removes the half-made version", async () => {
+	const { slug } = await newSpace();
+	let seen;
+	const failing = async (path, init) => {
+		if (path.endsWith("/parts/2")) {
+			seen = path.split("/")[4];
+			const error = new Error("400 Incorrect part size.");
+			error.status = 400;
+			throw error;
+		}
+		return api(path, init);
+	};
+	await assert.rejects(
+		publishSpaceFilm(failing, slug, film("big", 8 * 1024 * 1024 + 10)),
+		/Incorrect part size/,
+	);
+	assert.ok(seen);
+	const view = await api(`/api/v1/spaces/${slug}`);
+	assert.equal(view.current, null);
+	assert.equal(
+		(
+			await request(`/api/v1/shares/${seen}/complete`, {
+				method: "POST",
+				headers: ownerHeaders,
+				body: "{}",
+			})
+		).status,
+		404,
+	);
+});
+
+test("comments --space: every page of a space's notes, in any state", async () => {
+	const { slug, key } = await newSpace();
+	await publishFilm(slug, film("one"));
+	for (let i = 0; i < 45; i += 1)
+		assert.equal(
+			(
+				await note(slug, key, {
+					anchor: `v:1 t:${i}.00`,
+					text: `note ${i}`,
+				})
+			).status,
+			201,
+		);
+	const other = await newSpace();
+	await publishFilm(other.slug, film("other"));
+	await note(other.slug, other.key, { anchor: "general", text: "elsewhere" });
+	const all = await allComments(api, { space: slug, state: "all" });
+	assert.equal(all.comments.length, 45);
+	assert.equal(new Set(all.comments.map((each) => each.id)).size, 45);
+	assert.ok(all.comments.every((each) => each.space === slug));
+	const pending = await allComments(api, { space: slug });
+	assert.equal(pending.comments.length, 45);
+	await assert.rejects(
+		allComments(api, { space: slug, share: "x" }),
+		/not both/,
+	);
+});
+
+test("space-publish: a film read from disk part by part; a lost complete reply is retried, never deleted", async () => {
+	const { slug, key } = await newSpace();
+	const dir = mkdtempSync(join(tmpdir(), "film-test-"));
+	try {
+		const bytes = film("disk", 2 * 8 * 1024 * 1024);
+		const path = join(dir, "cut.mp4");
+		writeFileSync(path, bytes);
+		const source = filmFile(path);
+		let completes = 0;
+		let throttled = 0;
+		const flaky = async (path, init) => {
+			if (path.endsWith("/parts/2") && throttled === 0) {
+				throttled += 1;
+				const error = new Error("429 Too many requests.");
+				error.status = 429;
+				throw error;
+			}
+			if (path.endsWith("/complete")) {
+				completes += 1;
+				const body = await api(path, init);
+				if (completes === 1) throw new Error("fetch failed");
+				return body;
+			}
+			return api(path, init);
+		};
+		const v1 = await publishSpaceFilm(flaky, slug, source, { wait: 1 });
+		source.close();
+		assert.equal(completes, 2);
+		assert.equal(throttled, 1);
+		assert.equal(v1.version, 1);
+		const whole = await keyed(slug, key, "media/1");
+		assert.deepEqual(new Uint8Array(await whole.arrayBuffer()), bytes);
+
+		const down = async (path, init) => {
+			if (path.endsWith("/complete")) {
+				await api(path, init);
+				const error = new Error("503 Unavailable");
+				error.status = 503;
+				throw error;
+			}
+			return api(path, init);
+		};
+		await assert.rejects(
+			publishSpaceFilm(down, slug, film("two"), { wait: 1 }),
+			/may have been published anyway/,
+		);
+		assert.equal(
+			(await api(`/api/v1/spaces/${slug}`)).current,
+			2,
+			"the version that went live is kept",
+		);
+		assert.equal((await keyed(slug, key, "media/2")).status, 200);
+		await assert.rejects(
+			publishSpaceFilm(api, slug, new Uint8Array(0)),
+			/empty/,
+		);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

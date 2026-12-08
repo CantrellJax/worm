@@ -203,6 +203,18 @@ A note's `anchor` on a film is syntax-checked by the server (400 otherwise):
 - `v:N t:S.SS`, version N as the viewer showed it (at most the current version) and seconds into it, two decimals;
 - `v:N t:S.SS x:0.000 y:0.000`, plus the spot as fractions of the picture's width and height from its top left, three decimals, with letterbox bars excluded (computed from the film's own size, not the element's).
 
+From the command line (it reads the owner credential like the other commands):
+
+```sh
+node scripts/questions.mjs space-create my-film --title "My film" \
+  --work-item zm-abc1 --project zm --contact "Their name"          # prints https://HOST/my-film#KEY once
+node scripts/questions.mjs space-publish my-film cut-v1.mp4 --captions cut-v1.vtt
+node scripts/questions.mjs space-publish my-film cut-v2.mp4 --captions cut-v2.vtt   # same link, version 2
+node scripts/questions.mjs comments --space my-film --state all     # every note, every page, as JSON
+```
+
+`space-publish` takes a film when the file ends in `.mp4`: it reads and uploads it one 8 MiB part at a time (each part and the final complete are tried up to three times after a network error, a 5xx, 408 or 429). A part that still fails, or a complete the server refuses, removes the half-made version; a complete whose answer never arrives may have published it, so the command says so and names the share instead of deleting it. It then sets the captions and `--preview` image. If either of those fails the film stays published and the command says so and exits 1. `comments` follows the list's `after` pages to the end, so it prints every note in the state asked for; reading never marks anything recorded, which only `relay` does. The relay's notices name a film note by time and version, such as `0:12 (v3), at the marked spot`, while the zm work comment keeps the raw anchor for agents.
+
 Trust `v:` over the comment's `version` field: the server stamps the version that was current when the note arrived, which is newer if the reader's tab was open across a publish. Unanswered notes stay visible on later versions, as for pages.
 
 ### Publish-only key

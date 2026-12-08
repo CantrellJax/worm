@@ -376,6 +376,13 @@ test("notify: the page's own labels name the anchor; without one the anchor is p
 	);
 	assert.equal(anchorWords("decision:01ABC"), "Decision: 01ABC");
 	assert.equal(anchorWords("call-rules"), "Call rules");
+	assert.equal(anchorWords("v:3 t:12.40"), "0:12 (v3)");
+	assert.equal(
+		anchorWords("v:3 t:12.40 x:0.312 y:0.550"),
+		"0:12 (v3), at the marked spot",
+	);
+	assert.equal(anchorWords("v:12 t:3725.99"), "1:02:05 (v12)");
+	assert.equal(anchorWords("v:1 t:59.99"), "0:59 (v1)");
 	assert.deepEqual(pageLabels("<p>none</p>"), {});
 	assert.deepEqual(
 		pageLabels(
