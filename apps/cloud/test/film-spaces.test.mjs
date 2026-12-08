@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import {
 	allComments,
 	createSpace,
+	filmFile,
 	publishSpace,
 	publishSpaceFilm,
 } from "../scripts/questions.mjs";
@@ -593,4 +597,65 @@ test("comments --space: every page of a space's notes, in any state", async () =
 		allComments(api, { space: slug, share: "x" }),
 		/not both/,
 	);
+});
+
+test("space-publish: a film read from disk part by part; a lost complete reply is retried, never deleted", async () => {
+	const { slug, key } = await newSpace();
+	const dir = mkdtempSync(join(tmpdir(), "film-test-"));
+	try {
+		const bytes = film("disk", 2 * 8 * 1024 * 1024);
+		const path = join(dir, "cut.mp4");
+		writeFileSync(path, bytes);
+		const source = filmFile(path);
+		let completes = 0;
+		let throttled = 0;
+		const flaky = async (path, init) => {
+			if (path.endsWith("/parts/2") && throttled === 0) {
+				throttled += 1;
+				const error = new Error("429 Too many requests.");
+				error.status = 429;
+				throw error;
+			}
+			if (path.endsWith("/complete")) {
+				completes += 1;
+				const body = await api(path, init);
+				if (completes === 1) throw new Error("fetch failed");
+				return body;
+			}
+			return api(path, init);
+		};
+		const v1 = await publishSpaceFilm(flaky, slug, source, { wait: 1 });
+		source.close();
+		assert.equal(completes, 2);
+		assert.equal(throttled, 1);
+		assert.equal(v1.version, 1);
+		const whole = await keyed(slug, key, "media/1");
+		assert.deepEqual(new Uint8Array(await whole.arrayBuffer()), bytes);
+
+		const down = async (path, init) => {
+			if (path.endsWith("/complete")) {
+				await api(path, init);
+				const error = new Error("503 Unavailable");
+				error.status = 503;
+				throw error;
+			}
+			return api(path, init);
+		};
+		await assert.rejects(
+			publishSpaceFilm(down, slug, film("two"), { wait: 1 }),
+			/may have been published anyway/,
+		);
+		assert.equal(
+			(await api(`/api/v1/spaces/${slug}`)).current,
+			2,
+			"the version that went live is kept",
+		);
+		assert.equal((await keyed(slug, key, "media/2")).status, 200);
+		await assert.rejects(
+			publishSpaceFilm(api, slug, new Uint8Array(0)),
+			/empty/,
+		);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
