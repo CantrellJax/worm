@@ -617,9 +617,14 @@ function filmNotes(video, base, version, answer) {
 		if (Number.isFinite(duration) && duration > 0)
 			playhead.style.left = `${(video.currentTime / duration) * 100}%`;
 	});
-	video.addEventListener("play", () => {
+	const hideShown = () => {
+		if (!shown) return;
 		shown = undefined;
 		placePin();
+	};
+	video.addEventListener("play", hideShown);
+	video.addEventListener("seeking", () => {
+		if (shown && Math.abs(video.currentTime - shown.t) > 0.05) hideShown();
 	});
 	new ResizeObserver(placePin).observe(video);
 	refresh().catch(() => undefined);

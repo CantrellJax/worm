@@ -651,10 +651,11 @@ function recipientShare(
 	};
 }
 
-// A film's bytes are fetched many times while it plays and seeks, so a good
-// key is never counted against the address's limit; only a failed one is,
-// which still slows guessing. Any version still in the space can be read, so
-// a tab left open on an older version keeps playing it after a new publish.
+// A film's bytes are fetched many times while it plays and seeks, so only a
+// failed key counts against the address's limit; a 128-bit key cannot be
+// guessed, and the limit only slows a flood of wrong ones. Any version still
+// in the space can be read, so a tab left open on an older version keeps
+// playing it after a new publish.
 async function filmFile(
 	request: Request,
 	env: SpaceDeps,
