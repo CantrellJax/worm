@@ -1,6 +1,6 @@
 name: cloud deploy
 
-# Deploys the Worm sharing server (apps/cloud, Worker "capux") whenever a change to it lands on
+# Deploys the sharing server (apps/cloud) whenever a change to it lands on
 # main, and on demand. The key is the CLOUDFLARE_API_TOKEN repository secret (Workers Scripts edit,
 # Jacks Unlimited account), so either owner's agents can ship without one Mac's wrangler login.
 
@@ -22,8 +22,18 @@ permissions:
   contents: read
 
 jobs:
+  canonical:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ok: ${{ steps.check.outputs.ok }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: python3 scripts/fork-brand-repository.py
   deploy:
-    if: github.repository == 'CantrellJax/worm' && github.ref == 'refs/heads/main'
+    needs: canonical
+    if: needs.canonical.outputs.ok == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
