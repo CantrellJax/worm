@@ -30,7 +30,7 @@ export const BRANDS: Record<string, Brand> = {
 		icon: "/brands/jacks/icon.svg",
 		iconType: "image/svg+xml",
 		home: "https://jacks.med",
-		card: "/brands/jacks/icon.png",
+		card: "/brands/jacks/card.png",
 	},
 };
 
