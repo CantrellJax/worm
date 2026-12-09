@@ -1,0 +1,65 @@
+name: cloud deploy
+
+# Deploys the sharing server (apps/cloud) whenever a change to it lands on
+# main, and on demand. The key is the CLOUDFLARE_API_TOKEN repository secret (Workers Scripts edit,
+# Jacks Unlimited account), so either owner's agents can ship without one Mac's wrangler login.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/cloud/**
+      - packages/feedback-widget/**
+      - crates/fork-brand/brand.json
+      - .github/workflows/cloud-deploy.yml
+  workflow_dispatch:
+
+concurrency:
+  group: cloud-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  canonical:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ok: ${{ steps.check.outputs.ok }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: python3 scripts/fork-brand-repository.py
+  deploy:
+    needs: canonical
+    if: needs.canonical.outputs.ok == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Key present
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret is missing; see apps/cloud/README.md (Deploy)"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --prefix apps/cloud
+      - run: npm run check --prefix apps/cloud
+      - run: npm run deploy --prefix apps/cloud
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Server answers
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS https://review.jacks.med/healthz | grep -q .; then exit 0; fi
+            sleep 10
+          done
+          echo "::error::healthz did not answer after deploy"; exit 1
