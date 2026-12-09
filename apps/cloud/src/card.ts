@@ -173,7 +173,7 @@ class Canvas {
 	}
 
 	image(atlas: Atlas, brand: string, x: number, y: number) {
-		const { size, offset } = atlas.icons[brand] ?? atlas.icons.worm;
+		const { size, offset } = atlas.icons[brand] ?? Object.values(atlas.icons)[0];
 		for (let row = 0; row < size; row += 1)
 			for (let col = 0; col < size; col += 1) {
 				const at = offset + (row * size + col) * 4;

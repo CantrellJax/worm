@@ -1,8 +1,8 @@
 import fork from "../../../crates/fork-brand/brand.json";
 
-// A shared page wears the brand of the product that shared it: Worm's own
-// shares wear Worm, a space a product publishes with the publish key wears
-// that product's (PUBLISH_BRAND). The name, icon and home link in the page's
+// A shared page wears the brand of the product that shared it: this app's own
+// shares wear its own brand (brand.json), a space a product publishes with the
+// publish key wears that product's (PUBLISH_BRAND). The name, icon and home link in the page's
 // header, its tab icon and its preview card all come from here.
 export interface Brand {
 	id: string;
@@ -16,8 +16,8 @@ export interface Brand {
 }
 
 export const BRANDS: Record<string, Brand> = {
-	worm: {
-		id: "worm",
+	[fork.slug]: {
+		id: fork.slug,
 		name: fork.display_name,
 		icon: "/icon.png",
 		iconType: "image/png",
@@ -34,7 +34,7 @@ export const BRANDS: Record<string, Brand> = {
 	},
 };
 
-export const DEFAULT_BRAND = BRANDS.worm;
+export const DEFAULT_BRAND = BRANDS[fork.slug];
 
 export const knownBrand = (id: unknown): id is string =>
 	typeof id === "string" && Object.hasOwn(BRANDS, id);

@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
+import fork from "../../../crates/fork-brand/brand.json" with { type: "json" };
+
+const APP = fork.display_name;
 
 const owner = "synthetic-owner-token-with-at-least-32-bytes";
 const publisher = "synthetic-publish-token-with-at-least-32-bytes";
@@ -72,10 +75,10 @@ const wearsJacks = (html) => {
 	assert.match(html, /<a class="brand" href="https:\/\/jacks\.med"><img src="\/brands\/jacks\/icon\.svg"/);
 	assert.match(html, /<meta property="og:site_name" content="jacks">/);
 	assert.match(html, /Shared with jacks/);
-	assert.doesNotMatch(html, /Worm/);
+	assert.equal(html.includes(APP), false);
 };
 
-test("brands: the publish key's spaces wear PUBLISH_BRAND; owner spaces wear Worm unless they name a brand", async () => {
+test("brands: the publish key's spaces wear PUBLISH_BRAND; owner spaces wear the default brand unless they name one", async () => {
 	const on = worker({ PUBLISH_BRAND: "jacks" });
 	const studio = await space(on, publisher);
 	assert.equal(studio.status, 201);
@@ -84,7 +87,7 @@ test("brands: the publish key's spaces wear PUBLISH_BRAND; owner spaces wear Wor
 	const own = await space(on, owner);
 	const ownHtml = await viewer(on, own.slug);
 	assert.match(ownHtml, /<link rel="icon" href="\/icon\.png" type="image\/png">/);
-	assert.match(ownHtml, /Shared with Worm/);
+	assert.ok(ownHtml.includes(`Shared with ${APP}`));
 	assert.doesNotMatch(ownHtml, /jacks/);
 	assert.notDeepEqual(await card(on, studio.slug), await card(on, own.slug));
 
@@ -95,9 +98,9 @@ test("brands: the publish key's spaces wear PUBLISH_BRAND; owner spaces wear Wor
 
 	const unknown = await space(on, owner, { brand: "acme" });
 	assert.equal(unknown.status, 400);
-	assert.match(unknown.body.error, /A brand is one of worm, jacks/);
+	assert.equal(unknown.body.error, `A brand is one of ${fork.slug}, jacks.`);
 
-	const overridden = await space(on, publisher, { brand: "worm" });
+	const overridden = await space(on, publisher, { brand: fork.slug });
 	assert.equal(overridden.status, 400);
 	assert.equal(overridden.body.error, "With this key, the brand is fixed.");
 	assert.equal((await space(on, publisher, { brand: "jacks" })).status, 201);
@@ -107,7 +110,7 @@ test("brands: a publish-key space made before brands wears PUBLISH_BRAND once it
 	const on = worker({});
 	const old = await space(on, publisher);
 	assert.equal(old.status, 201);
-	assert.match(await viewer(on, old.slug), /Shared with Worm/);
+	assert.ok((await viewer(on, old.slug)).includes(`Shared with ${APP}`));
 	const view = await call(on, `/api/v1/spaces/${old.slug}`, owner);
 	assert.equal((await view.json()).brand, null);
 

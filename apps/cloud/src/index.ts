@@ -746,7 +746,7 @@ async function spacePreview(
 		if (!space) return;
 		const brand = spaceBrand(env, space);
 		const description = space.description ?? PAGE_DESCRIPTION;
-		// Worm's cards keep the address they had before brands.
+		// The default brand's cards keep the address they had before brands.
 		const words = (
 			await hash(
 				JSON.stringify([

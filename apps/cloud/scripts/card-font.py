@@ -52,9 +52,10 @@ for name, (file, size) in FACES.items():
         "glyphs": glyphs,
     }
 
-# One icon per brand in src/brands.ts: Worm's at public/icon.png, the rest at
-# public/brands/<id>/icon.png.
-icons = {"worm": ROOT / "public" / "icon.png"}
+# One icon per brand in src/brands.ts: the default brand's (brand.json slug) at
+# public/icon.png first, the rest at public/brands/<id>/icon.png.
+fork = json.loads((ROOT.parent.parent / "crates" / "fork-brand" / "brand.json").read_text())
+icons = {fork["slug"]: ROOT / "public" / "icon.png"}
 for path in sorted((ROOT / "public" / "brands").glob("*/icon.png")):
     icons[path.parent.name] = path
 header["icons"] = {}

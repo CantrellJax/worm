@@ -46,7 +46,7 @@ export interface Space {
 	createdAt: number;
 	expiresAt: number;
 	publishKey?: true;
-	// A BRANDS id (src/brands.ts); absent is Worm's own.
+	// A BRANDS id (src/brands.ts); absent is the default brand.
 	brand?: string;
 }
 
