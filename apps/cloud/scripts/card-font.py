@@ -52,10 +52,18 @@ for name, (file, size) in FACES.items():
         "glyphs": glyphs,
     }
 
-icon = Image.open(ROOT / "public" / "icon.png").convert("RGBA")
-icon = icon.resize((ICON_SIZE, ICON_SIZE), Image.LANCZOS)
-header["icon"] = {"size": ICON_SIZE, "offset": len(blob)}
-blob += icon.tobytes()
+# One icon per brand in src/brands.ts: the default brand's (brand.json slug) at
+# public/icon.png first, the rest at public/brands/<id>/icon.png.
+fork = json.loads((ROOT.parent.parent / "crates" / "fork-brand" / "brand.json").read_text())
+icons = {fork["slug"]: ROOT / "public" / "icon.png"}
+for path in sorted((ROOT / "public" / "brands").glob("*/icon.png")):
+    icons[path.parent.name] = path
+header["icons"] = {}
+for name, path in icons.items():
+    icon = Image.open(path).convert("RGBA")
+    icon = icon.resize((ICON_SIZE, ICON_SIZE), Image.LANCZOS)
+    header["icons"][name] = {"size": ICON_SIZE, "offset": len(blob)}
+    blob += icon.tobytes()
 
 meta = json.dumps(header, separators=(",", ":")).encode()
 out = struct.pack("<I", len(meta)) + meta + bytes(blob)

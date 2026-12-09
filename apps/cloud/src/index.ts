@@ -1,4 +1,4 @@
-import brand from "../../../crates/fork-brand/brand.json";
+import { type Brand, brandOf, DEFAULT_BRAND, fillBrand } from "./brands";
 import {
 	answerToken,
 	ownerAnswers,
@@ -30,8 +30,10 @@ import {
 	checkPublishable,
 	publicSpace,
 	publishLimited,
+	type Space,
 	spaceLink,
 	spaces,
+	storedSpace,
 	validSlug,
 } from "./spaces";
 
@@ -40,6 +42,7 @@ type RuntimeEnv = Env & {
 	PUBLISH_TOKEN?: string;
 	PUBLISH_COMMENTS_WORK_ITEM?: string;
 	PUBLISH_COMMENTS_PROJECT?: string;
+	PUBLISH_BRAND?: string;
 	FEEDBACK_SITES?: string;
 	SHARE_ORIGIN?: string;
 };
@@ -86,7 +89,7 @@ const rewindPage = (pathname: string) =>
 const PAGE_RESPONSE_PATH =
 	/^\/api\/v1\/(?:shares\/[a-f0-9-]{36}\/(?:page|media)|spaces\/[a-z0-9-]{1,40}\/(?:page|versions\/\d{1,6}))$/;
 const PAGE_PATH =
-	/^\/api\/v1\/(?:shares\/[a-f0-9-]{36}|spaces\/[a-z0-9-]{1,40})\/page$/;
+	/^\/api\/v1\/(shares\/[a-f0-9-]{36}|spaces\/[a-z0-9-]{1,40})\/page$/;
 const VIEWER_PATH = /^\/s\/([a-f0-9-]{36})$/;
 const SPACE_PATH = /^\/([a-z0-9-]{3,40})$/;
 const SPACE_DESCRIPTION = "Open the full link to view this review.";
@@ -345,7 +348,7 @@ async function create(request: Request, env: RuntimeEnv): Promise<Response> {
 		id,
 		owner: ownerId,
 		readHash: await hash(space ? crypto.randomUUID() + token : token),
-		title: title.trim() || `${brand.display_name} recording`,
+		title: title.trim() || `${DEFAULT_BRAND.name} recording`,
 		...(description ? { description } : {}),
 		contentType,
 		size,
@@ -652,8 +655,26 @@ async function putCard(
 	return new Response(null, { status: 204 });
 }
 
+// Spaces the publish key made before they stored a brand wear PUBLISH_BRAND.
+const spaceBrand = (env: RuntimeEnv, space: Space | undefined): Brand =>
+	space
+		? brandOf(
+				space.brand ??
+					(space.publishKey ? env.PUBLISH_BRAND?.trim() : undefined),
+			)
+		: DEFAULT_BRAND;
+
+async function slugBrand(env: RuntimeEnv, slug: string): Promise<Brand> {
+	try {
+		return spaceBrand(env, await storedSpace(env, slug));
+	} catch {
+		return DEFAULT_BRAND;
+	}
+}
+
 interface Preview {
 	title: string;
+	brand: Brand;
 	// Only a page's preview says what it is; a video or image keeps the default.
 	description?: string;
 	image: string;
@@ -706,6 +727,7 @@ async function livePreview(
 		return {
 			...card,
 			title: share.title,
+			brand: DEFAULT_BRAND,
 			...(page ? { description: share.description ?? PAGE_DESCRIPTION } : {}),
 			image: `/s/${id}/card`,
 		};
@@ -722,9 +744,17 @@ async function spacePreview(
 	try {
 		const space = await publicSpace(env, slug);
 		if (!space) return;
+		const brand = spaceBrand(env, space);
 		const description = space.description ?? PAGE_DESCRIPTION;
+		// The default brand's cards keep the address they had before brands.
 		const words = (
-			await hash(JSON.stringify([space.title, description]))
+			await hash(
+				JSON.stringify([
+					space.title,
+					description,
+					...(brand === DEFAULT_BRAND ? [] : [brand.id]),
+				]),
+			)
 		).slice(0, 16);
 		const uploaded = await previewCard(env, space.id);
 		const card = uploaded ?? drawnCard(`generated-cards/${space.id}-${words}`);
@@ -734,6 +764,7 @@ async function spacePreview(
 		return {
 			...card,
 			title: space.title,
+			brand,
 			description,
 			image: `/${slug}/card?v=${version}`,
 		};
@@ -745,17 +776,13 @@ async function spacePreview(
 async function generatedCard(
 	env: RuntimeEnv,
 	key: string,
+	brand: Brand,
 	title: string,
 	description: string,
 ): Promise<Uint8Array | undefined> {
 	const cached = await env.MEDIA.get(key);
 	if (cached) return new Uint8Array(await cached.arrayBuffer());
-	const image = await renderCard(
-		env.ASSETS,
-		brand.display_name,
-		title,
-		description,
-	);
+	const image = await renderCard(env.ASSETS, brand, title, description);
 	if (image)
 		await env.MEDIA.put(key, image, {
 			httpMetadata: { contentType: "image/png" },
@@ -773,11 +800,12 @@ async function cardImage(
 		const image = await generatedCard(
 			env,
 			preview.generated,
+			preview.brand,
 			preview.title,
 			preview.description ?? PAGE_DESCRIPTION,
 		);
 		if (!image) {
-			const fallback = new URL("/card.png", request.url);
+			const fallback = new URL(preview.brand.card, request.url);
 			return env.ASSETS.fetch(new Request(fallback, request));
 		}
 		return new Response(request.method === "HEAD" ? null : image, {
@@ -862,7 +890,11 @@ function withPreview(
 }
 
 // A slug with no live space (unknown, revoked or expired) names only itself.
-function withSlugPreview(page: Response, slug: string): Response {
+function withSlugPreview(
+	page: Response,
+	slug: string,
+	brand: Brand,
+): Response {
 	const content = (value: string) => ({
 		element(element: Element) {
 			element.setAttribute("content", value);
@@ -873,7 +905,7 @@ function withSlugPreview(page: Response, slug: string): Response {
 			element.setInnerContent(value);
 		},
 	});
-	const title = `${slug} · ${brand.display_name}`;
+	const title = `${slug} · ${brand.name}`;
 	return new HTMLRewriter()
 		.on("title", text(title))
 		.on('meta[property="og:title"]', content(slug))
@@ -886,12 +918,12 @@ function withSlugPreview(page: Response, slug: string): Response {
 		.transform(page);
 }
 
-function unavailablePage(status: number): Response {
-	const app = brand.display_name;
+function unavailablePage(status: number, brand: Brand): Response {
+	const app = brand.name;
 	return new Response(
 		`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Open the original link · ${app}</title><link rel="stylesheet" href="/style.css"></head>
-<body><main class="viewer"><a class="brand" href="/"><img src="/icon.png" alt="" width="40" height="40"><span>${app}</span></a><h1>Open the original link</h1><p>This address cannot open the page by itself. Open the full link you were sent (it ends with a long key after #) to view it again.</p><p>If the full link does not open either, it has expired or the sender revoked it. Ask them for a new one.</p><footer>Shared with ${app}</footer></main></body></html>`,
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Open the original link · ${app}</title><link rel="icon" href="${brand.icon}" type="${brand.iconType}"><link rel="stylesheet" href="/style.css"></head>
+<body><main class="viewer"><a class="brand" href="${brand.home}"><img src="${brand.icon}" alt="" width="40" height="40"><span>${app}</span></a><h1>Open the original link</h1><p>This address cannot open the page by itself. Open the full link you were sent (it ends with a long key after #) to view it again.</p><p>If the full link does not open either, it has expired or the sender revoked it. Ask them for a new one.</p><footer>Shared with ${app}</footer></main></body></html>`,
 		{
 			status,
 			headers: {
@@ -938,6 +970,7 @@ async function route(request: Request, env: RuntimeEnv): Promise<Response> {
 		return spaces(request, env, url, {
 			caller: () => caller(request, env),
 			deny: () => deny(request, env),
+			publishBrand: env.PUBLISH_BRAND?.trim() || undefined,
 			publishComments: env.PUBLISH_COMMENTS_WORK_ITEM?.trim()
 				? {
 						workItem: env.PUBLISH_COMMENTS_WORK_ITEM.trim(),
@@ -1154,20 +1187,21 @@ async function route(request: Request, env: RuntimeEnv): Promise<Response> {
 	const headers = new Headers(asset.headers);
 	headers.delete("content-length");
 	headers.delete("etag");
-	const page = new Response(
-		(await asset.text())
-			.replaceAll("%app%", brand.display_name)
-			.replaceAll("%repo%", brand.repo_url)
-			.replaceAll("%origin%", url.origin),
-		{ status: asset.status, headers },
-	);
+	const brand =
+		spaceView && spaceSlug ? await slugBrand(env, spaceSlug) : DEFAULT_BRAND;
+	const page = new Response(fillBrand(await asset.text(), brand, url.origin), {
+		status: asset.status,
+		headers,
+	});
 	const preview = viewerId
 		? await livePreview(env, viewerId)
 		: spaceView && spaceSlug
 			? await spacePreview(env, spaceSlug)
 			: undefined;
 	if (preview) return withPreview(page, url.origin, preview);
-	return spaceView && spaceSlug ? withSlugPreview(page, spaceSlug) : page;
+	return spaceView && spaceSlug
+		? withSlugPreview(page, spaceSlug, brand)
+		: page;
 }
 
 export default {
@@ -1176,11 +1210,14 @@ export default {
 		try {
 			result = await route(request, env);
 		} catch (error) {
-			if (
-				error instanceof HttpError &&
-				PAGE_PATH.test(new URL(request.url).pathname)
-			)
-				result = unavailablePage(error.status);
+			const pageSlug = PAGE_PATH.exec(new URL(request.url).pathname)?.[1];
+			if (error instanceof HttpError && pageSlug !== undefined)
+				result = unavailablePage(
+					error.status,
+					pageSlug.startsWith("spaces/")
+						? await slugBrand(env, pageSlug.slice("spaces/".length))
+						: DEFAULT_BRAND,
+				);
 			else if (error instanceof HttpError)
 				result = response({ error: error.message }, error.status);
 			else {

@@ -1,3 +1,5 @@
+import type { Brand } from "./brands";
+
 type Glyph = [
 	advance: number,
 	left: number,
@@ -16,7 +18,8 @@ interface Face {
 
 interface Atlas {
 	fonts: Record<"brand" | "title" | "body", Face>;
-	icon: { size: number; offset: number };
+	// One icon per brand id (scripts/card-font.py).
+	icons: Record<string, { size: number; offset: number }>;
 	bitmaps: Uint8Array;
 }
 
@@ -169,8 +172,8 @@ class Canvas {
 		}
 	}
 
-	image(atlas: Atlas, x: number, y: number) {
-		const { size, offset } = atlas.icon;
+	image(atlas: Atlas, brand: string, x: number, y: number) {
+		const { size, offset } = atlas.icons[brand] ?? Object.values(atlas.icons)[0];
 		for (let row = 0; row < size; row += 1)
 			for (let col = 0; col < size; col += 1) {
 				const at = offset + (row * size + col) * 4;
@@ -234,21 +237,21 @@ async function png(canvas: Canvas): Promise<Uint8Array> {
 
 export async function renderCard(
 	assets: Fetcher,
-	brand: string,
+	brand: Brand,
 	title: string,
 	description: string,
 ): Promise<Uint8Array | undefined> {
 	const font = await loadAtlas(assets);
 	const { brand: brandFace, title: titleFace, body } = font.fonts;
 	if (
-		!drawable(brandFace, brand) ||
+		!drawable(brandFace, brand.name) ||
 		!drawable(titleFace, title) ||
 		!drawable(body, description)
 	)
 		return;
 	const canvas = new Canvas(BACKGROUND);
-	canvas.image(font, MARGIN, 72);
-	canvas.text(font, brandFace, brand, MARGIN + 84, 72 + 43, INK);
+	canvas.image(font, brand.id, MARGIN, 72);
+	canvas.text(font, brandFace, brand.name, MARGIN + 84, 72 + 43, INK);
 	const titleLines = wrap(titleFace, title, TEXT_WIDTH, 3);
 	const bodyLines = wrap(body, description, TEXT_WIDTH, 2);
 	const titleLeading = 80;
