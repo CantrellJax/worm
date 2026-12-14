@@ -297,16 +297,27 @@ export class CheckpointJobs {
 		if (!keyCheckDue && !this.all().some((item) => item.state === "prepared"))
 			return;
 		this.running = (async () => {
-			this.nextKeyCheckAt = Date.now() + KEY_RECHECK_MS;
-			const job =
-				this.all().find((item) => item.state === "prepared") ??
-				this.notSent("missing-key")[0];
-			if (!job) return;
-			const cfg =
+			const configFor = (job) =>
 				job.fallback === "cloudflare"
 					? { ...this.cfg, transcriber: "cloudflare" }
 					: this.cfg;
-			if (!(await this.hasKey(cfg))) {
+			const checked = new Map();
+			const available = async (cfg) => {
+				if (!checked.has(cfg.transcriber))
+					checked.set(cfg.transcriber, await this.hasKey(cfg));
+				return checked.get(cfg.transcriber);
+			};
+			if (keyCheckDue) {
+				this.nextKeyCheckAt = Date.now() + KEY_RECHECK_MS;
+				for (const waiting of this.notSent("missing-key"))
+					if (await available(configFor(waiting))) this.requeue(waiting);
+			}
+			const job = this.all().find((item) => item.state === "prepared");
+			if (!job) return;
+			const cfg = configFor(job);
+			if (!(await available(cfg))) {
+				if (!keyCheckDue && this.nextKeyCheckAt <= Date.now())
+					this.nextKeyCheckAt = Date.now() + KEY_RECHECK_MS;
 				durableJson(this.jobPath(job.jobId), {
 					...job,
 					state: "failed",
@@ -315,12 +326,6 @@ export class CheckpointJobs {
 						"No provider key is available, so no request was sent. Add the key in Settings, then choose Resume evidence sync.",
 				});
 				return;
-			}
-			if (job.notSent === "missing-key") {
-				for (const waiting of this.notSent("missing-key"))
-					if (waiting.fallback === job.fallback) this.requeue(waiting);
-				delete job.notSent;
-				delete job.error;
 			}
 			let submitted = false;
 			try {

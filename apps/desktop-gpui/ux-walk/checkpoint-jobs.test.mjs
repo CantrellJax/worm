@@ -394,3 +394,37 @@ test("resume sends only old rejected fal uploads to Whisper once", async (t) => 
 	assert.equal(result.provider, "cloudflare");
 	assert.equal(result.model, "whisper-large-v3-turbo");
 });
+
+test("a blocked Whisper replay does not strand an independent ElevenLabs retry", async (t) => {
+	const store = jobStore(t);
+	let ready = false;
+	const sent = [];
+	const jobs = new CheckpointJobs(
+		store,
+		{ transcriber: "elevenlabs" },
+		{
+			hasKey: ({ transcriber }) => ready && transcriber === "elevenlabs",
+			materialize: async () => "synthetic.wav",
+			words: async (_, cfg) => {
+				sent.push(cfg.transcriber);
+				return [];
+			},
+		},
+	);
+	const blocked = jobs.prepare("mic", [], 0, 1000);
+	durableJson(jobs.jobPath(blocked.jobId), {
+		...blocked,
+		state: "failed",
+		error: "fal.ai upload 403: Exhausted balance",
+	});
+	await jobs.runNext();
+	const next = jobs.prepare("mic", [], 1000, 2000);
+	await jobs.runNext();
+	assert.equal(jobs.read(next.jobId).notSent, "missing-key");
+	ready = true;
+	jobs.nextKeyCheckAt = 0;
+	await jobs.runNext();
+	assert.equal(jobs.read(blocked.jobId).notSent, "missing-key");
+	assert.equal(jobs.read(next.jobId).state, "complete");
+	assert.deepEqual(sent, ["elevenlabs"]);
+});
