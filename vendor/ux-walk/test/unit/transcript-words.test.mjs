@@ -114,14 +114,14 @@ test('cloudflare provider reports HTTP and API errors without the token', async 
   await assert.rejects(transcription.transcribeWords(audio, { transcriber: 'cloudflare' }, { log: () => {} }), /Cloudflare error/);
 });
 
-// Cloudflare fallback tests run as if no fal.ai key exists, whatever this Mac's Keychain holds.
+
 const NO_FAL = { falKeychainItem: 'uxw-test-absent-item' };
 const QUOTA = JSON.stringify({ detail: { status: 'quota_exceeded', code: 'quota_exceeded', message: 'out of credits' } });
 
-test('an ElevenLabs quota error falls back to Cloudflare once, when a Cloudflare token exists', async (t) => {
+test('an ElevenLabs quota error goes directly to Whisper even when fal is also configured', async (t) => {
   const audio = silentAudio(t, 5);
   withEnv(t, { ELEVENLABS_API_KEY: 'synthetic-el', CLOUDFLARE_API_TOKEN: 'synthetic-cf' });
-  noFalEnv(t);
+  withEnv(t, { FAL_KEY: 'synthetic-fal' });
   const urls = [];
   t.mock.method(globalThis, 'fetch', async (url) => {
     urls.push(String(url));
@@ -135,6 +135,7 @@ test('an ElevenLabs quota error falls back to Cloudflare once, when a Cloudflare
   assert.equal(words.provider, 'cloudflare');
   assert.deepEqual(words.map((w) => w.text), ['ok']);
   assert.ok(logs.some((m) => /out of credits/.test(m)));
+  assert.equal(urls.length, 2);
 });
 
 test('an ElevenLabs quota error with no Cloudflare token fails and never retries the billable provider', async (t) => {
@@ -144,18 +145,40 @@ test('an ElevenLabs quota error with no Cloudflare token fails and never retries
   delete process.env.CLOUDFLARE_API_TOKEN;
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async () => { calls++; return new Response(QUOTA, { status: 401 }); });
-  await assert.rejects(transcription.transcribeWords(audio, { transcriber: 'elevenlabs', cloudflareKeychainItem: 'uxw-test-absent-item', ...NO_FAL }, { log: () => {} }), /ElevenLabs 401/);
+  await assert.rejects(transcription.transcribeWords(audio, { transcriber: 'elevenlabs', cloudflareKeychainItem: 'uxw-test-absent-item', cloudflareWrangler: false, ...NO_FAL }, { log: () => {} }), /ElevenLabs 401/);
   assert.equal(calls, 1);
 });
 
-test('other ElevenLabs failures do not fall back to Cloudflare', async (t) => {
-  const audio = silentAudio(t, 5);
-  withEnv(t, { ELEVENLABS_API_KEY: 'synthetic-el', CLOUDFLARE_API_TOKEN: 'synthetic-cf' });
-  noFalEnv(t);
-  const urls = [];
-  t.mock.method(globalThis, 'fetch', async (url) => { urls.push(String(url)); return new Response('{"detail":{"status":"invalid_api_key"}}', { status: 401 }); });
-  await assert.rejects(transcription.transcribeWords(audio, { transcriber: 'elevenlabs', ...NO_FAL }, { log: () => {} }), /ElevenLabs 401/);
-  assert.deepEqual(urls.filter((u) => u.includes('cloudflare')), []);
+test("rejected ElevenLabs credentials, rate limits and outages go directly to Whisper", async (t) => {
+	const audio = silentAudio(t, 1);
+	withEnv(t, { ELEVENLABS_API_KEY: "synthetic-el", CLOUDFLARE_API_TOKEN: "synthetic-cf", FAL_KEY: "synthetic-fal" });
+	let status;
+	const hosts = [];
+	t.mock.method(globalThis, "fetch", async (url) => {
+		hosts.push(new URL(url).hostname);
+		if (url.includes("elevenlabs")) return new Response("unavailable", { status });
+		return Response.json({ success: true, result: { segments: [{ start: 0, end: 1, text: "ok" }] } });
+	});
+	for (status of [401, 403, 429, 503]) {
+		await transcription.transcribe(audio, { transcriber: "elevenlabs" }, { log: () => {} });
+		assert.deepEqual(hosts.splice(0), ["api.elevenlabs.io", "api.cloudflare.com"]);
+	}
+	status = 422;
+	await assert.rejects(transcription.transcribeWords(audio, { transcriber: "elevenlabs" }, { log: () => {} }), /ElevenLabs 422/);
+	assert.deepEqual(hosts, ["api.elevenlabs.io"]);
+});
+
+test("missing ElevenLabs key uses configured Whisper before sending any audio", async (t) => {
+	const audio = silentAudio(t, 1);
+	withEnv(t, { ELEVENLABS_API_KEY: "", CLOUDFLARE_API_TOKEN: "synthetic-cf" });
+	const cfg = { transcriber: "elevenlabs", elevenlabsKeychainItem: "uxw-test-absent-item" };
+	assert.equal(transcription.transcriberProblem(cfg), null);
+	t.mock.method(globalThis, "fetch", async (url) => {
+		assert.equal(new URL(url).hostname, "api.cloudflare.com");
+		return Response.json({ success: true, result: { segments: [] } });
+	});
+	const words = await transcription.transcribeWords(audio, cfg, { log: () => {} });
+	assert.equal(words.provider, "cloudflare");
 });
 
 test('a failed Cloudflare fallback is not retried and ElevenLabs is not asked a second time', async (t) => {
@@ -224,13 +247,13 @@ test('fal provider reports HTTP errors without the key', async (t) => {
   await assert.rejects(transcription.transcribeWords(audio, { transcriber: 'fal' }, { log: () => {} }), (e) => /fal\.ai upload 403/.test(e.message) && !e.message.includes('synthetic-fal'));
 });
 
-test('an ElevenLabs quota error goes to fal.ai first when both fal and Cloudflare keys exist', async (t) => {
+test('an ElevenLabs quota error still goes to fal.ai when Cloudflare is unavailable', async (t) => {
   const audio = silentAudio(t, 1);
-  withEnv(t, { ELEVENLABS_API_KEY: 'synthetic-el', CLOUDFLARE_API_TOKEN: 'synthetic-cf', FAL_KEY: 'synthetic-fal' });
+  withEnv(t, { ELEVENLABS_API_KEY: 'synthetic-el', CLOUDFLARE_API_TOKEN: '', FAL_KEY: 'synthetic-fal' });
   t.mock.method(globalThis, 'setTimeout', (f) => { f(); return 0; });
   const urls = [];
   t.mock.method(globalThis, 'fetch', falFetch(urls, { elevenlabs: () => new Response(QUOTA, { status: 401 }) }));
-  const words = await transcription.transcribeWords(audio, { transcriber: 'elevenlabs' }, { log: () => {} });
+  const words = await transcription.transcribeWords(audio, { transcriber: 'elevenlabs', cloudflareKeychainItem: 'uxw-test-absent-item', cloudflareWrangler: false }, { log: () => {} });
   assert.equal(words.provider, 'fal');
   assert.equal(urls.filter((c) => c.url.includes('api.elevenlabs.io')).length, 1, 'ElevenLabs is not asked again');
   assert.equal(urls.filter((c) => c.url.includes('cloudflare')).length, 0);
@@ -291,4 +314,46 @@ test('a fal submit accepted with an unreadable body is not submitted again', asy
   t.mock.method(globalThis, 'fetch', async (url, init) => (String(url).startsWith('https://queue.fal.run/') ? (urls.push({ url: String(url) }), new Response('<html>')) : base(url, init)));
   await assert.rejects(transcription.transcribe(audio, { transcriber: 'fal' }, { log: () => {} }), (e) => e.submitted === true);
   assert.equal(urls.filter((c) => c.url.startsWith('https://queue.fal.run/')).length, 1);
+});
+
+test("a signed-in Wrangler installation gives live jobs Whisper without a token or fal upload", async (t) => {
+	const audio = silentAudio(t, 1);
+	const dir = path.dirname(audio);
+	const bin = path.join(dir, "bin");
+	fs.mkdirSync(bin);
+	fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "wrangler", main: "index.cjs" }));
+	fs.writeFileSync(path.join(bin, "wrangler"), `#!/bin/sh
+[ "$1" = "whoami" ] && [ "$2" = "--json" ] || exit 1
+echo '{"loggedIn":true,"accounts":[{"id":"acct"}]}'
+`, { mode: 0o700 });
+	fs.writeFileSync(path.join(dir, "index.cjs"), `
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+exports.getPlatformProxy = async (opts) => {
+	const config = JSON.parse(fs.readFileSync(opts.configPath));
+	assert.equal(config.account_id, "acct");
+	assert.equal(config.ai.remote, true);
+	assert.equal(opts.persist, false);
+	return {
+		env: { AI: { run: async (model, body) => {
+			assert.equal(model, "@cf/openai/whisper-large-v3-turbo");
+			assert.ok(body.audio.length);
+			assert.equal(body.language, "es");
+			return { segments: [{ text: "hola", start: 0, end: 1 }] };
+		} } },
+		dispose: async () => fs.writeFileSync(__dirname + "/disposed", opts.configPath)
+	};
+};
+`);
+	withEnv(t, { PATH: `${bin}:${process.env.PATH}`, ELEVENLABS_API_KEY: "synthetic-el", CLOUDFLARE_API_TOKEN: "", FAL_KEY: "synthetic-fal" });
+	t.mock.method(globalThis, "fetch", async (url) => {
+		assert.equal(new URL(url).hostname, "api.elevenlabs.io");
+		return new Response(QUOTA, { status: 401 });
+	});
+	const cfg = { transcriber: "elevenlabs", language: "es", cloudflareAccountId: "acct", cloudflareKeychainItem: "uxw-test-absent-item" };
+	const words = await transcription.transcribeWords(audio, cfg, { log: () => {} });
+	assert.equal(words.provider, "cloudflare");
+	assert.equal(words[0].text, "hola");
+	assert.equal(fs.existsSync(fs.readFileSync(path.join(dir, "disposed"), "utf8")), false);
+	assert.equal(await transcription.canTranscribe({ ...cfg, transcriber: "cloudflare", cloudflareAccountId: "wrong" }), false);
 });

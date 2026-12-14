@@ -13,6 +13,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import * as descript from './descript.mjs';
 import { keyFor, keyPresent } from './keys.mjs';
+import { signedInWrangler, whisperProxy } from "./whisper-wrangler.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -39,7 +40,10 @@ export function providerKeyPresent(cfg, id = cfg.transcriber) {
 // Before recording: say now, not after the walk, when the chapters would get no transcript. null when fine.
 export function transcriberProblem(cfg) {
   if (cfg.transcriber === 'none') return null;
-  try { providerKey(cfg); return null; } catch (e) { return e.message; }
+  try { providerKey(cfg); return null; } catch (e) {
+    if (cfg.transcriber === "elevenlabs" && providerKeyPresent(cfg, "cloudflare")) return null;
+    return e.message;
+  }
 }
 
 // Name hints from the glossaries: terms the providers accept (short phrases, no brackets).
@@ -91,23 +95,51 @@ export function cloudflareWords(result, offset = 0) {
     const toks = String(seg.text || '').trim().split(/\s+/).filter(Boolean);
     if (!toks.length || !Number.isFinite(seg.start) || !Number.isFinite(seg.end)) continue;
     const step = Math.max(0, seg.end - seg.start) / toks.length;
-    toks.forEach((t, i) => out.push({ text: t, start: seg.start + i * step + offset, end: seg.start + (i + 1) * step + offset }));
+    toks.forEach((t, i) => { out.push({ text: t, start: seg.start + i * step + offset, end: seg.start + (i + 1) * step + offset }); });
   }
   return out;
 }
 
-async function cloudflare(audio, { key, terms, cfg, log, signal }) {
+async function cloudflareAccess(cfg, signal) {
+	if (providerKeyPresent(cfg, "cloudflare")) return { key: providerKey(cfg, "cloudflare") };
+	const wrangler = await signedInWrangler(cfg, cfg.cloudflareAccountId || CF_ACCOUNT, signal);
+	return wrangler ? { wrangler } : null;
+}
+
+export async function canTranscribe(cfg) {
+	return providerKeyPresent(cfg) ||
+		(["cloudflare", "elevenlabs"].includes(cfg.transcriber) && !!(await cloudflareAccess(cfg)));
+}
+
+async function cloudflare(audio, { key, wrangler, terms, cfg, log, signal }) {
   const account = cfg.cloudflareAccountId || CF_ACCOUNT;
   const url = `https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/@cf/openai/whisper-large-v3-turbo`;
   const prompt = hints(terms, 5).join(', ').slice(0, 600);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uxw-cf-'));
+  let proxy;
+  let disposing;
+  const dispose = () => {
+    disposing ??= proxy?.dispose();
+    return disposing;
+  };
   try {
     await run('ffmpeg', ['-v', 'error', '-y', '-i', audio, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '32k', '-f', 'segment', '-segment_time', String(CF_CHUNK_S), '-reset_timestamps', '1', path.join(dir, 'chunk%04d.mp3')], signal);
     const chunks = fs.readdirSync(dir).filter((f) => f.endsWith('.mp3')).sort();
     log(`transcribing with Cloudflare Workers AI (${chunks.length} chunk${chunks.length === 1 ? '' : 's'})`);
     const all = [];
+    if (wrangler) {
+      proxy = await whisperProxy(wrangler, account, dir);
+      signal?.addEventListener("abort", dispose, { once: true });
+    }
     for (let i = 0; i < chunks.length; i++) {
+      signal?.throwIfAborted();
       const body = { audio: fs.readFileSync(path.join(dir, chunks[i])).toString('base64'), language: cfg.language || 'en', vad_filter: true, ...(prompt ? { initial_prompt: prompt } : {}) };
+      if (proxy) {
+        const result = await proxy.env.AI.run("@cf/openai/whisper-large-v3-turbo", body);
+        signal?.throwIfAborted();
+        all.push(...cloudflareWords(result, i * CF_CHUNK_S));
+        continue;
+      }
       const r = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
       const text = await r.text();
       if (!r.ok) throw new Error(`Cloudflare ${r.status}: ${text.slice(0, 300)}`);
@@ -117,7 +149,10 @@ async function cloudflare(audio, { key, terms, cfg, log, signal }) {
       all.push(...cloudflareWords(res.result, i * CF_CHUNK_S));
     }
     return all;
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    signal?.removeEventListener("abort", dispose);
+    try { await dispose(); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
 }
 
 // ElevenLabs Scribe v2 on fal.ai: upload to fal storage, queue the job, poll, then the same word list as elevenlabs.
@@ -203,6 +238,7 @@ async function elevenlabs(audio, { key, terms, cfg, log, signal }) {
   if (!r.ok) {
     const err = new Error(`ElevenLabs ${r.status}: ${text.slice(0, 300)}`);
     err.quota = isQuotaError(r.status, text);
+    err.unavailable = [401, 402, 403, 429].includes(r.status) || r.status >= 500;
     throw err;
   }
   const res = JSON.parse(text);
@@ -236,16 +272,10 @@ async function assemblyai(audio, { key, terms, cfg, log, signal }) {
 const IMPLS = { elevenlabs, assemblyai, cloudflare, fal };
 export const LIVE_PROVIDERS = Object.keys(IMPLS);
 
-// ElevenLabs out of credits: the same audio goes once to fal.ai (the same Scribe model, with speaker labels)
-// when a fal key is present, else to Cloudflare when a Cloudflare token is. Never a second submission to
-// ElevenLabs. The result says which provider answered.
 const MODELS = { cloudflare: 'whisper-large-v3-turbo', fal: 'scribe_v2 (fal.ai)' };
-// Where an out-of-credits ElevenLabs job goes instead, in order of preference.
-export function quotaFallback(cfg) { return ['fal', 'cloudflare'].find((id) => providerKeyPresent(cfg, id)) || null; }
 
 async function words(audio, cfg, { terms, log, retry = true, signal }) {
   const id = cfg.transcriber;
-  const key = providerKey(cfg, id);
   const fn = IMPLS[id];
   if (!fn) throw new Error(`${PROVIDERS[id]?.name || id} has no word transcription`);
   // provider/model ride on the array without being enumerable, so the words compare and serialize as before.
@@ -256,22 +286,29 @@ async function words(audio, cfg, { terms, log, retry = true, signal }) {
     try { return await f(); }
     catch (e) {
       if (/\b4\d\d:/.test(e.message)) throw e; // a bad key or request (or no credits) fails the same way twice
-      if (e.submitted) throw e; // the provider already accepted (and bills) this audio
+      if (e.unavailable || e.submitted || id === "cloudflare") throw e;
       log(`${PROVIDERS[id].name} failed (${e.message}); retrying once`);
       await sleep(5000);
       return f();
     }
   };
-  try { return done(await withRetry(() => fn(audio, { key, terms, cfg, log, signal })), id); }
-  catch (e) {
-    const fallback = id === 'elevenlabs' && e.quota ? quotaFallback(cfg) : null;
-    if (!fallback) throw e;
-    // One attempt, outside the retry above: no second ElevenLabs request, no repeated fallback submissions.
-    log(fallback === 'fal'
-      ? 'ElevenLabs is out of credits; transcribing with the same model on fal.ai instead'
-      : 'ElevenLabs is out of credits; transcribing with Cloudflare Workers AI instead (speaker labels are not available)');
-    return done(await IMPLS[fallback](audio, { key: providerKey(cfg, fallback), terms, cfg, log, signal }), fallback);
-  }
+	const request = { terms, cfg, log, signal };
+	try {
+		const auth = id === "cloudflare" ? await cloudflareAccess(cfg, signal) : null;
+		const access = auth ?? { key: providerKey(cfg, id) };
+		return done(await withRetry(() => fn(audio, { ...request, ...access })), id);
+	} catch (e) {
+		if (id !== "elevenlabs" || !(e.unavailable || e.message.startsWith("no ElevenLabs key:"))) throw e;
+		signal?.throwIfAborted();
+		const access = await cloudflareAccess(cfg, signal);
+		if (access) {
+			log(`ElevenLabs is ${e.quota ? "out of credits" : "unavailable"}. Using Cloudflare Whisper without speaker labels.`);
+			return done(await cloudflare(audio, { ...request, ...access }), "cloudflare");
+		}
+		if (!e.quota || !providerKeyPresent(cfg, "fal")) throw e;
+		log("ElevenLabs is out of credits. Using fal.ai.");
+		return done(await fal(audio, { ...request, key: providerKey(cfg, "fal") }), "fal");
+	}
 }
 
 export async function transcribeWords(audio, cfg, { terms = [], log = console.log, signal } = {}) {
