@@ -272,9 +272,16 @@ impl SharingClient {
         if let Some(brand) = &self.brand {
             body["brand"] = serde_json::Value::String(brand.clone());
         }
-        let prepared: Prepared = decode(self.http.post(self.url("api/v1/shares")).bearer_auth(&self.token)
-            .json(&body)
-            .send().await.map_err(|_| "Could not reach your sharing server.")?).await?;
+        let prepared: Prepared = decode(
+            self.http
+                .post(self.url("api/v1/shares"))
+                .bearer_auth(&self.token)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|_| "Could not reach your sharing server.")?,
+        )
+        .await?;
         let prefix = format!("/s/{}#", prepared.id);
         let capability = prepared
             .share_path
