@@ -114,11 +114,22 @@ test("cards differ between brands", async () => {
 	assert.notDeepEqual(ca, cb);
 });
 
-test("a branded video share without an uploaded card still gets a card", async () => {
+test("a branded video share shows the brand's fallback card and never draws its title", async () => {
 	const made = await share({ brand: "mezze" }, "video/mp4");
-	const card = await request(`/s/${made.id}/card`);
-	assert.equal(card.status, 200);
-	assert.equal(card.headers.get("Content-Type"), "image/png");
+	const html = await viewer(made);
+	assert.match(html, /og:image" content="https:\/\/sharing\.test\/brands\/mezze\/card\.png"/);
+	assert.match(html, /<body data-brand="mezze">/);
+	assert.equal((await request(`/s/${made.id}/card`)).status, 404);
+});
+
+test("a share cannot be branded before it is published", async () => {
+	const created = await request("/api/v1/shares", {
+		method: "POST",
+		headers,
+		body: JSON.stringify({ title: "t", contentType: "video/mp4", size: 3 }),
+	});
+	const made = await created.json();
+	assert.equal((await setBrand(made, "sengi")).status, 409);
 });
 
 test("a share without a brand looks exactly as before", async () => {

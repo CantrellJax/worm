@@ -1,5 +1,6 @@
 import {
 	type Brand,
+	BRANDS,
 	brandOf,
 	DEFAULT_BRAND,
 	fillBrand,
@@ -627,9 +628,10 @@ async function putBrand(
 		throw new HttpError(400, "Choose a known brand id, or null for the default.");
 	if (share.spaceSlug)
 		throw new HttpError(409, "A space wears the brand it was made with.");
+	if (!share.ready)
+		throw new HttpError(409, "Brand a share once it is published.");
 	const next: Share = { ...share, brand: brand ?? undefined };
 	await env.MEDIA.put(`shares/${share.id}.json`, JSON.stringify(next));
-	await env.MEDIA.delete(`generated-cards/${share.id}`);
 	return response({ id: share.id, brand: next.brand ?? null });
 }
 
@@ -700,6 +702,11 @@ async function slugBrand(env: RuntimeEnv, slug: string): Promise<Brand> {
 	}
 }
 
+const generatedCardKey = (id: string, brand: Brand) =>
+	brand === DEFAULT_BRAND
+		? `generated-cards/${id}`
+		: `generated-cards/${id}-${brand.id}`;
+
 async function shareBrand(env: RuntimeEnv, id: string): Promise<Brand> {
 	try {
 		return brandOf((await load(env, id)).brand);
@@ -760,20 +767,13 @@ async function livePreview(
 		const branded = brand !== DEFAULT_BRAND;
 		const card =
 			(await previewCard(env, id)) ??
-			(page || branded ? drawnCard(`generated-cards/${id}`) : undefined);
+			(page ? drawnCard(generatedCardKey(id, brand)) : undefined);
 		if (!card) return;
-		const description = page
-			? (share.description ?? PAGE_DESCRIPTION)
-			: branded
-				? share.contentType === VIDEO_TYPE
-					? "Open the link to watch this video."
-					: "Open the link to view this."
-				: undefined;
 		return {
 			...card,
 			title: share.title,
 			brand,
-			...(description ? { description } : {}),
+			...(page ? { description: share.description ?? PAGE_DESCRIPTION } : {}),
 			image: `/s/${id}/card${branded ? `?v=${brand.id}` : ""}`,
 		};
 	} catch {
@@ -1090,7 +1090,7 @@ async function route(request: Request, env: RuntimeEnv): Promise<Response> {
 				`media/${id}`,
 				`captions/${id}`,
 				`cards/${id}`,
-				`generated-cards/${id}`,
+				...Object.values(BRANDS).map((brand) => generatedCardKey(id, brand)),
 			]);
 			return new Response(null, { status: 204 });
 		}
