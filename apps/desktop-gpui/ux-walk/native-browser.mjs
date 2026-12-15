@@ -411,7 +411,7 @@ export function watchMeet(context, events, evidence) {
 					const changed = prior.rows.find(
 						(item) => item.name === row.name && row.text.startsWith(item.text),
 					);
-					row.id = changed?.id ?? `worm-${++serial}`;
+					row.id = changed?.id ?? `caption-${++serial}`;
 					const name = redactBrowserText(row.name, 128)
 						.replace(/\s+/g, " ")
 						.trim();

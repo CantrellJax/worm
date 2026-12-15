@@ -370,7 +370,7 @@ document.querySelector("button").onclick = () => {
 );
 
 test("Meet samples stay on the recording clock and never save caption text, paused speech or another window", async (t) => {
-	const directory = fs.mkdtempSync(path.join(os.tmpdir(), "worm-meet-"));
+	const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ux-walk-meet-"));
 	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
 	let now = 1000;
 	const anchors = [{ wallMs: 1000, offsetMs: 0, paused: false }];

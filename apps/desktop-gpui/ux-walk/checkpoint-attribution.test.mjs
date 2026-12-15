@@ -351,7 +351,7 @@ test("Meet preserves stable voice votes and never assigns a mic name to the call
 	const { meetLabels, nameMeetTurns } = await import(
 		"../../../vendor/ux-walk/src/meet.mjs"
 	);
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "worm-meet-source-"));
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ux-walk-meet-source-"));
 	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 	const spans = [
 		{ name: "You", start: 0, end: 1 },
