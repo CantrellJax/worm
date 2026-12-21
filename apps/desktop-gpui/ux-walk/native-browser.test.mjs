@@ -18,7 +18,7 @@ import {
 } from "./native-browser.mjs";
 import { finishNativeWalk, nativeWalkPrompt } from "./native-walk.mjs";
 
-test("Worm rejects repeated schemes even after the desktop URL parser normalizes them", () => {
+test("Start URLs reject repeated schemes after desktop normalization", () => {
 	for (const target of [
 		"https://https://example.com/private",
 		"https://http//example.com/",
