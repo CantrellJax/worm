@@ -799,7 +799,14 @@ test("early provider rejection stays visible in final summary and index without 
 	let finalOptions;
 	await finishNativeWalk(
 		f.file,
-		{ transcriber: "elevenlabs", glossary: "", brief: true, sections: false },
+		{
+			transcriber: "elevenlabs",
+			glossary: "",
+			brief: true,
+			sections: false,
+			// A signed-in Wrangler on this machine must not turn the rejection into a fallback.
+			cloudflareWrangler: false,
+		},
 		{
 			client: {
 				export: async (_project, output) => {
