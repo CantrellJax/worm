@@ -236,7 +236,8 @@ export async function walkTranscriber(
 		callSpeech !== false
 	)
 		return selected;
-	if (cfg.soloTranscriber) return cfg.soloTranscriber;
+	// Only providers that can also transcribe during capture can be the solo one.
+	if (LIVE_PROVIDERS.includes(cfg.soloTranscriber)) return cfg.soloTranscriber;
 	return (await access(cfg)) ? "cloudflare" : selected;
 }
 

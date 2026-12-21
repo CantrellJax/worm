@@ -19,11 +19,13 @@ const engine = fs.existsSync(local)
 // across chunks. A person is named only when the walk says exactly who is talking: one configured
 // speaker, microphone speech only, and under 2% of the words (the engine's stray-voice rule in
 // speakers.mjs) outside each chunk's busiest voice.
-function soleSpeaker(words, speakers) {
+// System audio known to hold no speech (`quietSystem`) does not count against that.
+function soleSpeaker(all, speakers, quietSystem) {
+	const words = quietSystem ? all.filter(fromMicrophone) : all;
 	if (speakers.length !== 1 || !words.length) return null;
 	const jobs = new Map();
 	for (const word of words) {
-		if (!/^segment-\d+:microphone$/.test(word.source)) return null;
+		if (!fromMicrophone(word)) return null;
 		const voices = jobs.get(word.jobId) ?? new Map();
 		voices.set(word.speaker, (voices.get(word.speaker) ?? 0) + 1);
 		jobs.set(word.jobId, voices);
@@ -32,6 +34,8 @@ function soleSpeaker(words, speakers) {
 	for (const voices of jobs.values()) main += Math.max(...voices.values());
 	return (words.length - main) / words.length < 0.02 ? speakers[0] : null;
 }
+
+const fromMicrophone = (word) => /^segment-\d+:microphone$/.test(word.source);
 
 const UNMATCHED_VOICES_NOTICE =
 	"Speaker labels belong to one audio source and transcription chunk. Voices are not matched between them, so two labels can be the same person.";
@@ -200,7 +204,7 @@ export async function reuseCheckpointTranscript(
 			"Partial live transcript: some source audio is pending, failed or ambiguous. Saved jobs are reused without another automatic billable submission.";
 	const { wordsToSrt } = await import(new URL("transcribe.mjs", engine));
 	mapped.sort((a, b) => a.start - b.start || a.source.localeCompare(b.source));
-	const sole = soleSpeaker(mapped, speakers);
+	const sole = soleSpeaker(mapped, speakers, cfg.quietSystemAudio);
 	const firstMatch =
 		!fs.existsSync(path.join(root, "voices.json")) &&
 		fs.existsSync(path.join(directory, "report.html"));
@@ -267,7 +271,13 @@ export async function reuseCheckpointTranscript(
 			durableWrite(
 				path.join(chapter, "transcript.srt"),
 				sole
-					? wordsToSrt(words.map((word) => ({ ...word, speaker: sole })))
+					? wordsToSrt(
+							words.map((word) => ({
+								...word,
+								speaker: fromMicrophone(word) ? sole : "system audio",
+							})),
+							[sole],
+						)
 					: voices
 						? wordsToSrt(
 								words.map((word) => ({

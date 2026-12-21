@@ -26,8 +26,9 @@ import { acquireWalkLock } from "./walk-lock.mjs";
 import {
 	recordingTranscriber,
 	withJournalProject,
+	systemAudioSpeech,
 	withRecordingProject,
-	withSoloLiveChoice,
+	withSelectedLiveLimit,
 } from "./walk-project.mjs";
 
 const local = new URL("./src/cap.mjs", import.meta.url);
@@ -689,10 +690,14 @@ export async function finishNativeWalk(file, loaded, dependencies = {}) {
 	);
 	// A solo walk is transcribed by another provider than the configured one.
 	const cfg = {
-		...withSoloLiveChoice(journal, configured),
+		...withSelectedLiveLimit(configured),
 		transcriber: await recordingTranscriber(journal, configured, {
 			access: dependencies.cloudflareAccess,
 		}),
+		quietSystemAudio:
+			configured.soloTranscriber !== undefined &&
+			journal.request.speakers?.length === 1 &&
+			(await systemAudioSpeech(directory, journal.sourceProject)) === false,
 	};
 	const processingLease = await holdProcessing(file, directory, {
 		waitMs: dependencies.reconcileStopTail

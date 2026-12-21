@@ -83,15 +83,20 @@ export async function systemAudioSpeech(directory, project) {
 			? false
 			: null;
 	const levels = [];
+	let files = 0,
+		read = 0;
 	for (const segment of segments)
 		for (const name of ["system_audio.m4a", "system_audio.ogg"]) {
 			const file = path.join(root, segment, name);
 			if (!fs.existsSync(file)) continue;
+			// A segment with nothing decodable yet (just resumed, or cut off by a crash) is skipped.
+			files++;
 			const track = await trackLoudness(file, "0:a:0", { partial: true });
-			if (!track) return null;
+			if (!track) continue;
+			read++;
 			for (const level of track) levels.push(level);
 		}
-	return hasCallSpeech(levels);
+	return files && !read ? null : hasCallSpeech(levels);
 }
 
 // The provider for this recording's audio as it stands now (live jobs ask again before each request,
@@ -111,13 +116,10 @@ export async function recordingTranscriber(journal, cfg, options) {
 	);
 }
 
-// A solo choice that cannot transcribe during capture (Descript, None) keeps the whole walk for after stop.
-export function withSoloLiveChoice(journal, cfg) {
-	const { speakers, kind } = journal.request;
-	return cfg.soloTranscriber &&
-		!LIVE_PROVIDERS.includes(cfg.soloTranscriber) &&
-		speakers?.length === 1 &&
-		kind !== "notes"
-		? { ...cfg, liveTranscription: false }
-		: cfg;
+// Finishing may hand a walk to a live-capable provider although the selected one (Descript) made no
+// live jobs; say so, or the finish would wait for them.
+export function withSelectedLiveLimit(cfg) {
+	return LIVE_PROVIDERS.includes(cfg.transcriber)
+		? cfg
+		: { ...cfg, liveTranscription: false };
 }

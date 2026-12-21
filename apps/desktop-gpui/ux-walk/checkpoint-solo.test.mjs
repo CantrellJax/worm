@@ -9,7 +9,7 @@ import { CheckpointStore } from "./checkpoint-store.mjs";
 import {
 	recordingTranscriber,
 	systemAudioSpeech,
-	withSoloLiveChoice,
+	withSelectedLiveLimit,
 } from "./walk-project.mjs";
 
 const local = new URL("./src/transcribe.mjs", import.meta.url);
@@ -40,12 +40,17 @@ test("a solo walk defaults to Cloudflare; others keep the selected provider", as
 	assert.equal(await pick(existing, { callSpeech: null }), "elevenlabs");
 	assert.equal(await pick(existing, { kind: "notes" }), "elevenlabs");
 	assert.equal(await pick(existing, {}, none), "elevenlabs");
-	for (const chosen of ["elevenlabs", "assemblyai", "descript", "none"])
+	for (const chosen of ["elevenlabs", "assemblyai", "fal"])
 		assert.equal(
 			await pick({ ...existing, soloTranscriber: chosen }, {}),
 			chosen,
 		);
 	assert.equal(await pick({ ...existing, transcriber: "none" }, {}), "none");
+	// A hand-edited choice that cannot transcribe live is ignored.
+	assert.equal(
+		await pick({ ...existing, soloTranscriber: "descript" }, {}),
+		"cloudflare",
+	);
 });
 
 function walk(t, systemSource) {
@@ -105,16 +110,13 @@ test("system audio keeps a walk solo only while it holds no speech", async (t) =
 	assert.equal(await systemAudioSpeech(directory, null), false);
 });
 
-test("a Descript or None solo choice waits for stop", () => {
-	const journal = { request: { speakers: ["Ann"], kind: "walk" } };
-	for (const chosen of ["descript", "none"])
-		assert.equal(
-			withSoloLiveChoice(journal, { soloTranscriber: chosen })
-				.liveTranscription,
-			false,
-		);
-	const cfg = { soloTranscriber: "cloudflare" };
-	assert.equal(withSoloLiveChoice(journal, cfg), cfg);
+test("a selected provider without live jobs never makes the finish wait for them", () => {
+	assert.equal(
+		withSelectedLiveLimit({ transcriber: "descript" }).liveTranscription,
+		false,
+	);
+	const cfg = { transcriber: "elevenlabs" };
+	assert.equal(withSelectedLiveLimit(cfg), cfg);
 });
 
 test("live jobs ask for the provider before each request and record who answered", async (t) => {

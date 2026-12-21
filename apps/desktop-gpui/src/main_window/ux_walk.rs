@@ -54,8 +54,7 @@ fn watch_transcription_key(cx: &mut Context<MainWindow>) -> Task<()> {
                     this.walk.selected.then(|| {
                         (
                             this.walk.diatribe,
-                            // An Instant diatribe mixes system audio into the microphone track.
-                            this.walk.diatribe && this.system_audio,
+                            this.system_audio,
                             this.walk.speakers.read(cx).text().to_string(),
                         )
                     }),
@@ -73,10 +72,27 @@ fn watch_transcription_key(cx: &mut Context<MainWindow>) -> Task<()> {
                                 .as_ref()
                                 .filter(|_| transcribes)
                                 .and_then(|settings| {
-                                    let solo = walk.is_some_and(|(diatribe, mixed, typed)| {
-                                        !mixed && one_speaker(settings, diatribe, &typed)
-                                    });
-                                    crate::ux_walk::missing_key_warning(settings, solo)
+                                    let (solo, calls) = walk.map_or(
+                                        (false, false),
+                                        |(diatribe, system_audio, typed)| {
+                                            // An Instant diatribe mixes system audio into the
+                                            // microphone track, so it is never known to be solo.
+                                            let solo = !(diatribe && system_audio)
+                                                && one_speaker(settings, diatribe, &typed);
+                                            (solo, solo && system_audio)
+                                        },
+                                    );
+                                    crate::ux_walk::missing_key_warning(settings, solo).or_else(
+                                        || {
+                                            calls
+                                                .then(|| {
+                                                    crate::ux_walk::missing_call_key_warning(
+                                                        settings,
+                                                    )
+                                                })
+                                                .flatten()
+                                        },
+                                    )
                                 }),
                             settings.as_ref().is_some_and(|settings| {
                                 crate::ux_walk::enabled(settings, crate::ux_walk::RECORDING_NOTES)

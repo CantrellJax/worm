@@ -66,6 +66,13 @@ pub const PROVIDERS: &[Provider] = &[
     },
 ];
 
+/// Solo walks may use only providers that also transcribe during capture.
+pub fn solo_providers() -> impl Iterator<Item = &'static Provider> {
+    PROVIDERS
+        .iter()
+        .filter(|provider| !matches!(provider.id, "descript" | "none"))
+}
+
 pub const HANDOFFS: &[(&str, &str)] = &[
     ("copy", "Copy agent prompt"),
     ("cmux", "Open Claude in cmux"),
@@ -155,7 +162,7 @@ fn walk_provider_id<'a>(
         return selected;
     }
     match settings.get("soloTranscriber").and_then(Value::as_str) {
-        Some(chosen) if !chosen.is_empty() => chosen,
+        Some(chosen) if solo_providers().any(|provider| provider.id == chosen) => chosen,
         _ if cloudflare_ready() => "cloudflare",
         _ => selected,
     }
@@ -163,7 +170,10 @@ fn walk_provider_id<'a>(
 
 fn validate(key: &str, value: &Value) -> Result<(), String> {
     let valid = match key {
-        "transcriber" | "soloTranscriber" => value
+        "soloTranscriber" => value
+            .as_str()
+            .is_some_and(|id| solo_providers().any(|provider| provider.id == id)),
+        "transcriber" => value
             .as_str()
             .is_some_and(|id| PROVIDERS.iter().any(|provider| provider.id == id)),
         "agent" => value
@@ -254,6 +264,13 @@ fn account() -> String {
 }
 
 const NO_SAVED_KEY: &str = "No saved key";
+
+/// The warning for a solo walk that also records system audio: speech on it moves the walk to the
+/// selected provider.
+pub fn missing_call_key_warning(settings: &Map<String, Value>) -> Option<String> {
+    missing_key_warning(settings, false)
+        .map(|warning| warning.replace("this walk will", "a walk with call audio will"))
+}
 
 /// Runs `key_status`, which starts a process, so call it off the main thread. `solo` is a walk
 /// with one configured speaker.
@@ -497,7 +514,9 @@ mod tests {
         let off = settings(r#"{"transcriber":"none"}"#);
         assert_eq!(walk_provider_id(&off, true, || true), "none");
         let fixture = Fixture::new();
-        assert!(update_file(&fixture.0, "soloTranscriber", json!("unknown")).is_err());
+        for refused in ["unknown", "descript", "none"] {
+            assert!(update_file(&fixture.0, "soloTranscriber", json!(refused)).is_err());
+        }
         assert!(update_file(&fixture.0, "soloTranscriber", json!("elevenlabs")).is_ok());
     }
 

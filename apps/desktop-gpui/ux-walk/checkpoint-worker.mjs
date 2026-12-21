@@ -17,7 +17,7 @@ import { scanFragmentedAudio } from "./fragmented-audio.mjs";
 import { sourceAudioProblem } from "./native-audio.mjs";
 import { RecoveryTransport } from "./recovery-transport.mjs";
 import { acquireWalkLock, isWalkBusy } from "./walk-lock.mjs";
-import { recordingTranscriber, withSoloLiveChoice } from "./walk-project.mjs";
+import { recordingTranscriber } from "./walk-project.mjs";
 
 const local = new URL("./src/config.mjs", import.meta.url);
 const engine = fs.existsSync(local)
@@ -34,7 +34,7 @@ export class CheckpointWorker {
 		this.journal = readJson(file);
 		if (fs.realpathSync(this.journal.request.directory) !== this.directory)
 			throw new Error("Checkpoint journal belongs to another walk directory");
-		this.cfg = withSoloLiveChoice(this.journal, cfg);
+		this.cfg = cfg;
 		this.settings = settings;
 		const identityPath = path.join(this.directory, "checkpoints/identity.json");
 		const identity = fs.existsSync(identityPath)
@@ -58,9 +58,9 @@ export class CheckpointWorker {
 			this.mediaTail = next.catch(() => {});
 			return next;
 		};
-		this.jobs = new CheckpointJobs(this.store, this.cfg, {
+		this.jobs = new CheckpointJobs(this.store, cfg, {
 			media: this.media,
-			route: () => recordingTranscriber(readJson(this.file), this.cfg),
+			route: () => recordingTranscriber(readJson(this.file), cfg),
 			...dependencies.jobs,
 		});
 		this.sources = {};

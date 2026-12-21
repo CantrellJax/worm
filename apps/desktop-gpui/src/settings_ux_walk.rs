@@ -151,8 +151,7 @@ impl SettingsWindow {
                     )
                 })
                 .collect(),
-            MenuKind::UxWalkSoloProvider => ux_walk::PROVIDERS
-                .iter()
+            MenuKind::UxWalkSoloProvider => ux_walk::solo_providers()
                 .map(|provider| {
                     ui::MenuItem::new(
                         provider.label,
@@ -186,7 +185,7 @@ impl SettingsWindow {
                 }
             }
             MenuKind::UxWalkSoloProvider => {
-                if let Some(provider) = ux_walk::PROVIDERS.get(index) {
+                if let Some(provider) = ux_walk::solo_providers().nth(index) {
                     self.ux_walk_write("soloTranscriber", Value::String(provider.id.into()), cx);
                 }
             }
