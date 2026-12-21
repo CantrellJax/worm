@@ -2087,6 +2087,73 @@ async function walkWithoutItems(t, { brief = true } = {}) {
 	return { ...f, cfg, read, status: () => JSON.parse(read("processing.json")) };
 }
 
+test(
+	"desktop notes retry discovers the native CLI without replaying the recording",
+	{ skip: process.platform === "win32" },
+	async (t) => {
+		const f = await walkWithoutItems(t);
+		const home = path.join(path.dirname(f.directory), "Test Home");
+		const preferred = path.join(home, "tools");
+		const local = path.join(home, ".local", "bin");
+		fs.mkdirSync(local, { recursive: true });
+		fs.mkdirSync(preferred);
+		const chapter = path.join(f.directory, "01-walkthrough");
+		fs.writeFileSync(
+			path.join(chapter, "timeline-short.md"),
+			"00:01 Clipped button",
+		);
+		fs.writeFileSync(
+			path.join(chapter, "claude"),
+			"#!/bin/sh\necho wrong-installation\n",
+			{ mode: 0o700 },
+		);
+		const original = f.read("01-walkthrough/transcript.srt");
+		const invoke = () =>
+			spawnSync(
+				process.execPath,
+				[
+					fileURLToPath(new URL("./native-walk.mjs", import.meta.url)),
+					"retry-items",
+					f.file,
+				],
+				{
+					encoding: "utf8",
+					timeout: 10000,
+					env: {
+						HOME: home,
+						PATH: `.:${preferred}`,
+						CAP_UX_WALK_CONFIG_DIR: home,
+					},
+				},
+			);
+		const missing = invoke();
+		assert.equal(missing.status, 3, missing.stderr);
+		assert.match(f.status().itemsError, /~\/\.local\/bin/);
+		assert.match(f.read("report.html"), /retry-items/);
+		fs.writeFileSync(
+			path.join(local, "claude"),
+			'#!/bin/sh\n/bin/cat >/dev/null\necho "# Brief: Checkout"\necho "Clipped button"\n',
+			{ mode: 0o700 },
+		);
+		const custom = path.join(preferred, "claude");
+		fs.writeFileSync(
+			custom,
+			"#!/bin/sh\n/bin/cat >/dev/null\necho 'sign in required' >&2\nexit 1\n",
+			{ mode: 0o700 },
+		);
+		const failed = invoke();
+		assert.equal(failed.status, 3, failed.stderr);
+		assert.match(f.status().itemsError, /sign in required/);
+		fs.unlinkSync(custom);
+		const result = invoke();
+		assert.equal(result.status, 0, result.stderr + result.stdout);
+		assert.equal(f.status().items, "ready");
+		assert.match(f.read("01-walkthrough/brief.md"), /Clipped button/);
+		assert.equal(f.read("01-walkthrough/transcript.srt"), original);
+		assert.doesNotMatch(f.read("report.html"), /No action items yet/);
+	},
+);
+
 test("a walk whose brief produced no items says so in the report and offers a retry", async (t) => {
 	const f = await walkWithoutItems(t);
 	assert.equal(f.status().state, "ready");

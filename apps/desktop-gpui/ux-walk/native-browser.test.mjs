@@ -13,9 +13,32 @@ import {
 	NativeBrowserEvidence,
 	OwnedWindowEvents,
 	visibleMeetCaptions,
+	walkStartUrl,
 	watchMeet,
 } from "./native-browser.mjs";
 import { finishNativeWalk, nativeWalkPrompt } from "./native-walk.mjs";
+
+test("Start URLs reject repeated schemes after desktop normalization", () => {
+	for (const target of [
+		"https://https://example.com/private",
+		"https://http//example.com/",
+		"http://HTTPS://example.com/",
+	]) {
+		assert.throws(() => walkStartUrl(target), {
+			message:
+				"The start page has two address prefixes. Enter the address with just one http or https prefix.",
+		});
+	}
+	assert.equal(
+		walkStartUrl("https://example.com/page?next=https://another.example/"),
+		"https://example.com/page?next=https://another.example/",
+	);
+	assert.equal(walkStartUrl("http://localhost:3000"), "http://localhost:3000/");
+	assert.throws(
+		() => walkStartUrl("file:///tmp/page.html"),
+		/Use an http or https start page/,
+	);
+});
 
 test("browser entrypoint validates owners through a directory alias while non-file argv imports stay inert", (t) => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ux-walk-browser-entry-"));
