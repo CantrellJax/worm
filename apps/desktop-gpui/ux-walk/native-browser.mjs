@@ -310,6 +310,17 @@ export async function flushNativeNotes(browser, evidence, events, throughMs) {
 	await events.flush();
 }
 
+export function walkStartUrl(value) {
+	const url = new URL(value);
+	if (!["http:", "https:"].includes(url.protocol))
+		throw new Error("Use an http or https start page");
+	if (["http", "https"].includes(url.hostname) && url.pathname.startsWith("//"))
+		throw new Error(
+			"The start page has two address prefixes. Enter the address with just one http or https prefix.",
+		);
+	return url.href;
+}
+
 export function meetUrl(value) {
 	const url = String(value ?? "").match(
 		/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(?=\/?(?:[?#]|$))/,
@@ -561,12 +572,10 @@ export async function runNativeBrowser(captureId, workDir) {
 						case "navigate": {
 							if (!evidence.windowId)
 								throw new Error("Select the browser window before navigation");
-							const url = new URL(message.url);
-							if (!["http:", "https:"].includes(url.protocol))
-								throw new Error("Use an http or https start page");
+							const url = walkStartUrl(message.url);
 							await browser.context
 								.pages()[0]
-								.goto(url.href, {
+								.goto(url, {
 									waitUntil: "domcontentloaded",
 									timeout: 10000,
 								})

@@ -6,6 +6,7 @@
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { expand, ROOT } from "./config.mjs";
 import {
@@ -638,6 +639,21 @@ export function mergeBriefs(
 	};
 }
 
+function claudeEnvironment() {
+	if (process.platform === "win32") return process.env;
+	const local = path.join(os.homedir(), ".local", "bin");
+	const dirs = (process.env.PATH ?? "/usr/bin:/bin")
+		.split(path.delimiter)
+		.filter((dir) => path.isAbsolute(dir));
+	if (
+		path.isAbsolute(local) &&
+		!local.includes(path.delimiter) &&
+		!dirs.includes(local)
+	)
+		dirs.push(local);
+	return { ...process.env, PATH: dirs.join(path.delimiter) || "/usr/bin:/bin" };
+}
+
 // claude -p with read-only tools (or none), no settings, MCP or session saved. Resolves to stdout.
 export function runClaude(prompt, { cwd, model, tools = "", addDir }) {
 	const args = [
@@ -656,7 +672,11 @@ export function runClaude(prompt, { cwd, model, tools = "", addDir }) {
 		"--no-session-persistence",
 	];
 	return new Promise((resolve, reject) => {
-		const p = spawn("claude", args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+		const p = spawn("claude", args, {
+			cwd,
+			env: claudeEnvironment(),
+			stdio: ["pipe", "pipe", "pipe"],
+		});
 		let o = "",
 			e = "";
 		p.stdout.on("data", (d) => {
@@ -669,12 +689,12 @@ export function runClaude(prompt, { cwd, model, tools = "", addDir }) {
 			reject(
 				new Error(
 					err.code === "ENOENT"
-						? "the claude CLI is not installed (https://claude.com/claude-code)"
+						? "Could not launch Claude Code. Check the installation (https://claude.com/claude-code) and make claude available on PATH or in ~/.local/bin, then retry notes."
 						: err.message,
 				),
 			),
 		);
-		p.on("exit", (code) =>
+		p.on("close", (code) =>
 			code === 0 && o.trim()
 				? resolve(o)
 				: reject(
@@ -683,6 +703,9 @@ export function runClaude(prompt, { cwd, model, tools = "", addDir }) {
 						),
 					),
 		);
+		p.stdin.on("error", (err) => {
+			if (err.code !== "EPIPE") reject(err);
+		});
 		p.stdin.end(prompt);
 	});
 }
