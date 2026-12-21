@@ -132,8 +132,22 @@ jobs:
       CARGO_BUILD_JOBS: '2'
       CARGO_PROFILE_DEV_DEBUG: '0'
       MACOSX_DEPLOYMENT_TARGET: '15.0'
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
+      - name: Select an installed macOS 26 or newer SDK
+        shell: bash
+        run: |
+          for app in /Applications/Xcode_26.3.app /Applications/Xcode.app /Applications/Xcode_*.app; do
+            developer="$app/Contents/Developer"
+            [[ -d "$developer" ]] || continue
+            sdk=$(DEVELOPER_DIR="$developer" xcrun --sdk macosx --show-sdk-version 2>/dev/null) || continue
+            if [[ "$sdk" =~ ^([0-9]+)(\.|$) ]] && (( BASH_REMATCH[1] >= 26 )); then
+              echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
+              echo "Using $app with macOS SDK $sdk"
+              exit 0
+            fi
+          done
+          echo "::error::Install Xcode with macOS SDK 26 or newer on this runner."
+          exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
