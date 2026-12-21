@@ -21,7 +21,7 @@ Worm combines [Cap](https://github.com/CapSoftware/Cap)'s screen recorder and ed
 
 - **Worm Mode in every mode picker.** Open a fresh Chrome window from the menu, recorder or mode picker, already selected for capture. Onboarding introduces it alongside Instant, Studio and Screenshot. Choose **Diatribe** inside Worm Mode to record just your voice and the screen under your pointer, with no browser; you get notes and action items.
 - **One settings window.** Walk defaults live in General, the output folder in Recordings, and providers in Transcription. The CLI reads the same preferences.
-- **Your transcription provider.** ElevenLabs Scribe, AssemblyAI, Descript, or no transcription. Existing Keychain entries are reused. Cap editor captions keep their local models.
+- **Your transcription provider.** ElevenLabs Scribe, AssemblyAI, Cloudflare Whisper, fal.ai, Descript, or no transcription. Solo walks use Cloudflare Whisper by default. Existing Keychain entries are reused. Cap editor captions keep their local models.
 - **Evidence an agent can read.** Video, screenshots, timestamped notes, chapters and a local report stay together. The walk's Chrome window adds semantic clicks, console warnings/errors, page exceptions and redacted failed-request diagnostics. Reports show when browser evidence is partial or unavailable.
 - **Notes and handoff in your library.** Filter recordings by Worm Mode, view a walk's notes or copy its agent prompt. Assign walk shortcuts in the existing Shortcuts settings.
 - **Local recording without an account.** Instant saves a ready-to-play video; Studio keeps its editable project. All recording-quality options are available.

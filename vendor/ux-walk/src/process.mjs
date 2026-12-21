@@ -45,7 +45,7 @@ import {
 	shotTimes,
 } from "./timeline.mjs";
 import { PROVIDERS, transcribe, transcribeSplit } from "./transcribe.mjs";
-import { callLoudness, nameByCall } from "./voices.mjs";
+import { callLoudness, hasCallSpeech, nameByCall } from "./voices.mjs";
 
 const run = promisify(execFile);
 
@@ -440,8 +440,7 @@ export async function processChapter(
 
 	// A call on its own track with speech on it: transcribe the mic and the call apart (ElevenLabs, AssemblyAI).
 	const callDb = audioTracks > 1 ? await callLoudness(ch.video) : null;
-	const callSpeech =
-		!!callDb && callDb.filter((x) => x > -45).length / callDb.length >= 0.01;
+	const callSpeech = hasCallSpeech(callDb);
 	const splitTracks =
 		callSpeech &&
 		cfg.splitTracks !== false &&

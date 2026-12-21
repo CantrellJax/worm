@@ -201,6 +201,7 @@ impl Page {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuKind {
     UxWalkProvider,
+    UxWalkSoloProvider,
     UxWalkHandoff,
     UxWalkProjects(crate::settings_ux_walk_projects::ProjectMenu),
     Countdown,
@@ -1585,9 +1586,10 @@ impl SettingsWindow {
     /// One row per option, check-marked when it is the value in force.
     fn menu_items(&self, kind: MenuKind) -> Vec<ui::MenuItem> {
         match kind {
-            MenuKind::UxWalkProvider | MenuKind::UxWalkHandoff | MenuKind::UxWalkProjects(_) => {
-                self.ux_walk_menu_items(kind)
-            }
+            MenuKind::UxWalkProvider
+            | MenuKind::UxWalkSoloProvider
+            | MenuKind::UxWalkHandoff
+            | MenuKind::UxWalkProjects(_) => self.ux_walk_menu_items(kind),
             MenuKind::Countdown => {
                 let current = self.settings.recording_countdown.unwrap_or(0);
                 COUNTDOWN_OPTIONS
@@ -1628,7 +1630,10 @@ impl SettingsWindow {
     ) {
         self.close_menu(window, cx);
         match kind {
-            MenuKind::UxWalkProvider | MenuKind::UxWalkHandoff | MenuKind::UxWalkProjects(_) => {
+            MenuKind::UxWalkProvider
+            | MenuKind::UxWalkSoloProvider
+            | MenuKind::UxWalkHandoff
+            | MenuKind::UxWalkProjects(_) => {
                 self.ux_walk_choose(kind, index, window, cx);
             }
             MenuKind::Countdown => {

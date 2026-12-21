@@ -14,6 +14,12 @@ const { readProject, withProject } = await import(
 	new URL("projects.mjs", engine)
 );
 const { glossaryPath } = await import(new URL("glossary.mjs", engine));
+const { LIVE_PROVIDERS, walkTranscriber } = await import(
+	new URL("transcribe.mjs", engine)
+);
+const { hasCallSpeech, trackLoudness } = await import(
+	new URL("voices.mjs", engine)
+);
 
 function readJson(file) {
 	try {
@@ -61,4 +67,57 @@ export function withJournalProject(file, cfg) {
 			return withRecordingProject(journal, cfg).cfg;
 	} catch {}
 	return cfg;
+}
+
+// Whether the system audio holds speech: true, false, or null when it cannot be told (an Instant
+// recording mixes it into the microphone's track).
+export async function systemAudioSpeech(directory, project) {
+	const root = project && path.join(project, "content/segments");
+	const segments =
+		root && fs.existsSync(root)
+			? fs.readdirSync(root).filter((name) => /^segment-\d+$/.test(name))
+			: [];
+	if (!segments.length)
+		return readJson(path.join(directory, "checkpoint-heartbeat.json"))
+			?.expectedAudio?.systemAudio === false
+			? false
+			: null;
+	const levels = [];
+	for (const segment of segments)
+		for (const name of ["system_audio.m4a", "system_audio.ogg"]) {
+			const file = path.join(root, segment, name);
+			if (!fs.existsSync(file)) continue;
+			const track = await trackLoudness(file, "0:a:0", { partial: true });
+			if (!track) return null;
+			for (const level of track) levels.push(level);
+		}
+	return hasCallSpeech(levels);
+}
+
+// The provider for this recording's audio as it stands now (live jobs ask again before each request,
+// so a call that starts mid-walk moves the rest of it to the selected provider).
+export async function recordingTranscriber(journal, cfg, options) {
+	const { directory, speakers, kind } = journal.request;
+	if (cfg.soloTranscriber === undefined || speakers?.length !== 1)
+		return cfg.transcriber;
+	return walkTranscriber(
+		cfg,
+		{
+			kind,
+			speakers,
+			callSpeech: await systemAudioSpeech(directory, journal.sourceProject),
+		},
+		options,
+	);
+}
+
+// A solo choice that cannot transcribe during capture (Descript, None) keeps the whole walk for after stop.
+export function withSoloLiveChoice(journal, cfg) {
+	const { speakers, kind } = journal.request;
+	return cfg.soloTranscriber &&
+		!LIVE_PROVIDERS.includes(cfg.soloTranscriber) &&
+		speakers?.length === 1 &&
+		kind !== "notes"
+		? { ...cfg, liveTranscription: false }
+		: cfg;
 }

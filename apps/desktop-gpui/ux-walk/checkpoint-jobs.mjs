@@ -22,10 +22,19 @@ export class CheckpointJobs {
 	constructor(
 		store,
 		cfg,
-		{ words, materialize, timeoutMs = 120000, media = execute, hasKey } = {},
+		{
+			words,
+			materialize,
+			timeoutMs = 120000,
+			media = execute,
+			hasKey,
+			route,
+		} = {},
 	) {
 		this.store = store;
 		this.cfg = cfg;
+		// The provider for a request now; a solo walk goes elsewhere than the configured one.
+		this.route = route ?? (() => cfg.transcriber);
 		this.words = words;
 		this.materialize = materialize ?? ((job) => this.audio(job));
 		this.timeoutMs = timeoutMs;
@@ -297,10 +306,13 @@ export class CheckpointJobs {
 		if (!keyCheckDue && !this.all().some((item) => item.state === "prepared"))
 			return;
 		this.running = (async () => {
-			const configFor = (job) =>
-				job.fallback === "cloudflare"
-					? { ...this.cfg, transcriber: "cloudflare" }
-					: this.cfg;
+			let routed;
+			const configFor = async (job) => {
+				if (job.fallback === "cloudflare")
+					return { ...this.cfg, transcriber: "cloudflare" };
+				routed ??= await this.route();
+				return { ...this.cfg, transcriber: routed };
+			};
 			const checked = new Map();
 			const available = async (cfg) => {
 				if (!checked.has(cfg.transcriber))
@@ -310,11 +322,12 @@ export class CheckpointJobs {
 			if (keyCheckDue) {
 				this.nextKeyCheckAt = Date.now() + KEY_RECHECK_MS;
 				for (const waiting of this.notSent("missing-key"))
-					if (await available(configFor(waiting))) this.requeue(waiting);
+					if (await available(await configFor(waiting)))
+						this.requeue(waiting);
 			}
 			const job = this.all().find((item) => item.state === "prepared");
 			if (!job) return;
-			const cfg = configFor(job);
+			const cfg = await configFor(job);
 			if (!(await available(cfg))) {
 				if (!keyCheckDue && this.nextKeyCheckAt <= Date.now())
 					this.nextKeyCheckAt = Date.now() + KEY_RECHECK_MS;

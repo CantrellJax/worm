@@ -9,10 +9,19 @@ const STEP = 0.1; // seconds per loudness sample
 const ACTIVE_DB = -45; // louder than this on the call track = someone on the call is talking
 
 // Loudness of the second audio track in dBFS, one value per 100 ms; null when there is no call track.
+// Someone is talking on the call track: at least 1% of its windows are above -45 dB.
+export const hasCallSpeech = (levels) =>
+  !!levels && levels.filter((x) => x > -45).length / levels.length >= 0.01;
+
 export function callLoudness(video) {
+  return trackLoudness(video, '0:a:1');
+}
+
+// One level per window of an audio stream. `partial` keeps what decoded from a file still being written.
+export function trackLoudness(video, stream, { partial = false } = {}) {
   return new Promise((resolve) => {
     const rate = 8000, per = rate * STEP;
-    const p = spawn('ffmpeg', ['-v', 'error', '-i', video, '-map', '0:a:1', '-ac', '1', '-ar', String(rate), '-f', 's16le', '-'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const p = spawn('ffmpeg', ['-v', 'error', '-i', video, '-map', stream, '-ac', '1', '-ar', String(rate), '-f', 's16le', '-'], { stdio: ['ignore', 'pipe', 'ignore'] });
     const out = [];
     let sum = 0, n = 0, carry = Buffer.alloc(0);
     p.stdout.on('data', (d) => {
@@ -26,7 +35,7 @@ export function callLoudness(video) {
       carry = b.subarray(whole);
     });
     p.on('error', () => resolve(null));
-    p.on('exit', (code) => resolve(code === 0 && out.length ? out : null));
+    p.on('exit', (code) => resolve((code === 0 || partial) && out.length ? out : null));
   });
 }
 
