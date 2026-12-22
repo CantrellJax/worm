@@ -219,6 +219,28 @@ async function cloudflareAccess(cfg, signal) {
 	return wrangler ? { wrangler } : null;
 }
 
+// A solo walk needs no speaker labels, so it goes to Cloudflare Whisper (about a tenth of the price) unless the
+// solo setting names another provider. `callSpeech` is false only when the system audio is known to hold no
+// speech. Without Cloudflare access the unset default keeps the selected provider, so no transcript is lost.
+export async function walkTranscriber(
+	cfg,
+	{ kind, speakers, callSpeech },
+	{ access = cloudflareAccess } = {},
+) {
+	const selected = cfg.transcriber;
+	if (
+		cfg.soloTranscriber === undefined ||
+		selected === "none" ||
+		kind === "notes" ||
+		speakers?.length !== 1 ||
+		callSpeech !== false
+	)
+		return selected;
+	// Only providers that can also transcribe during capture can be the solo one.
+	if (LIVE_PROVIDERS.includes(cfg.soloTranscriber)) return cfg.soloTranscriber;
+	return (await access(cfg)) ? "cloudflare" : selected;
+}
+
 export async function canTranscribe(cfg) {
 	return (
 		providerKeyPresent(cfg) ||

@@ -17,6 +17,7 @@ import { scanFragmentedAudio } from "./fragmented-audio.mjs";
 import { sourceAudioProblem } from "./native-audio.mjs";
 import { RecoveryTransport } from "./recovery-transport.mjs";
 import { acquireWalkLock, isWalkBusy } from "./walk-lock.mjs";
+import { recordingTranscriber } from "./walk-project.mjs";
 
 const local = new URL("./src/config.mjs", import.meta.url);
 const engine = fs.existsSync(local)
@@ -59,6 +60,7 @@ export class CheckpointWorker {
 		};
 		this.jobs = new CheckpointJobs(this.store, cfg, {
 			media: this.media,
+			route: () => recordingTranscriber(readJson(this.file), cfg),
 			...dependencies.jobs,
 		});
 		this.sources = {};

@@ -151,6 +151,14 @@ impl SettingsWindow {
                     )
                 })
                 .collect(),
+            MenuKind::UxWalkSoloProvider => ux_walk::solo_providers()
+                .map(|provider| {
+                    ui::MenuItem::new(
+                        provider.label,
+                        provider.id == ux_walk::text(values, "soloTranscriber"),
+                    )
+                })
+                .collect(),
             MenuKind::UxWalkHandoff => ux_walk::HANDOFFS
                 .iter()
                 .map(|(value, label)| {
@@ -174,6 +182,11 @@ impl SettingsWindow {
                 if let Some(provider) = ux_walk::PROVIDERS.get(index) {
                     self.ux_walk_write("transcriber", Value::String(provider.id.into()), cx);
                     self.ux_walk_refresh_key(window, cx);
+                }
+            }
+            MenuKind::UxWalkSoloProvider => {
+                if let Some(provider) = ux_walk::solo_providers().nth(index) {
+                    self.ux_walk_write("soloTranscriber", Value::String(provider.id.into()), cx);
                 }
             }
             MenuKind::UxWalkHandoff => {
@@ -352,6 +365,23 @@ impl SettingsWindow {
             ),
         ];
         if provider.is_some_and(|provider| provider.id != "none") {
+            let solo = ux_walk::PROVIDERS
+                .iter()
+                .find(|item| item.id == ux_walk::text(&self.ux_walk.values, "soloTranscriber"))
+                .map_or("Choose a provider", |item| item.label);
+            rows.push(
+                self.setting_row(
+                    "Solo walks",
+                    Some("One speaker and no speech on system audio. Cloudflare Whisper costs about a tenth as much and uses your Wrangler sign-in or a Cloudflare token; until you choose here, a Mac with neither uses the provider above."),
+                    self.select(
+                        "ux-walk-solo-provider",
+                        solo,
+                        MenuKind::UxWalkSoloProvider,
+                        cx,
+                    )
+                    .into_any_element(),
+                ),
+            );
             rows.push(
                 self.setting_row(
                     "API key",

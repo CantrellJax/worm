@@ -3,7 +3,11 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use serde_json::{Map, Value};
@@ -34,7 +38,7 @@ pub const PROVIDERS: &[Provider] = &[
     },
     Provider {
         id: "cloudflare",
-        label: "Cloudflare Workers AI",
+        label: "Cloudflare Whisper",
         environment: "CLOUDFLARE_API_TOKEN",
         keychain_setting: "cloudflareKeychainItem",
         keychain_default: "ux-walk-cloudflare",
@@ -61,6 +65,13 @@ pub const PROVIDERS: &[Provider] = &[
         keychain_default: "",
     },
 ];
+
+/// Solo walks may use only providers that also transcribe during capture.
+pub fn solo_providers() -> impl Iterator<Item = &'static Provider> {
+    PROVIDERS
+        .iter()
+        .filter(|provider| !matches!(provider.id, "descript" | "none"))
+}
 
 pub const HANDOFFS: &[(&str, &str)] = &[
     ("copy", "Copy agent prompt"),
@@ -111,6 +122,7 @@ pub fn text<'a>(settings: &'a Map<String, Value>, key: &str) -> &'a str {
             "url" => "https://onc4ll.com",
             "outDir" => "~/Movies/ux-walk",
             "transcriber" => "elevenlabs",
+            "soloTranscriber" => "cloudflare",
             "language" => "en",
             "cloudflareAccountId" => "246355770c9ff4630b40496b282a7b46",
             "agent" => "copy",
@@ -138,8 +150,29 @@ pub fn provider(settings: &Map<String, Value>) -> Option<Provider> {
         .find(|provider| provider.id == text(settings, "transcriber"))
 }
 
+/// The provider a walk with one speaker (`solo`) or more will use; mirrors the engine's
+/// `walkTranscriber`. `cloudflare_ready` is asked only when the unset default needs it.
+fn walk_provider_id<'a>(
+    settings: &'a Map<String, Value>,
+    solo: bool,
+    cloudflare_ready: impl FnOnce() -> bool,
+) -> &'a str {
+    let selected = text(settings, "transcriber");
+    if !solo || selected == "none" {
+        return selected;
+    }
+    match settings.get("soloTranscriber").and_then(Value::as_str) {
+        Some(chosen) if solo_providers().any(|provider| provider.id == chosen) => chosen,
+        _ if cloudflare_ready() => "cloudflare",
+        _ => selected,
+    }
+}
+
 fn validate(key: &str, value: &Value) -> Result<(), String> {
     let valid = match key {
+        "soloTranscriber" => value
+            .as_str()
+            .is_some_and(|id| solo_providers().any(|provider| provider.id == id)),
         "transcriber" => value
             .as_str()
             .is_some_and(|id| PROVIDERS.iter().any(|provider| provider.id == id)),
@@ -232,10 +265,26 @@ fn account() -> String {
 
 const NO_SAVED_KEY: &str = "No saved key";
 
-/// Runs `key_status`, which starts a process, so call it off the main thread.
-pub fn missing_key_warning(settings: &Map<String, Value>) -> Option<String> {
-    let provider = provider(settings)?;
-    key_warning(provider, key_status(settings, provider))
+/// The warning for a solo walk that also records system audio: speech on it moves the walk to the
+/// selected provider.
+pub fn missing_call_key_warning(settings: &Map<String, Value>) -> Option<String> {
+    missing_key_warning(settings, false)
+        .map(|warning| warning.replace("this walk will", "a walk with call audio will"))
+}
+
+/// Runs `key_status`, which starts a process, so call it off the main thread. `solo` is a walk
+/// with one configured speaker.
+pub fn missing_key_warning(settings: &Map<String, Value>, solo: bool) -> Option<String> {
+    let cloudflare = PROVIDERS.iter().find(|item| item.id == "cloudflare")?;
+    let ready = || key_status(settings, *cloudflare) != NO_SAVED_KEY;
+    let id = walk_provider_id(settings, solo, ready);
+    let provider = *PROVIDERS.iter().find(|item| item.id == id)?;
+    let status = key_status(settings, provider);
+    // The engine falls back to Cloudflare when ElevenLabs has no key.
+    if id == "elevenlabs" && status == NO_SAVED_KEY && ready() {
+        return None;
+    }
+    key_warning(provider, status)
 }
 
 fn key_warning(provider: Provider, status: &str) -> Option<String> {
@@ -269,9 +318,76 @@ pub fn key_status(settings: &Map<String, Value>, provider: Provider) -> &'static
             .is_ok_and(|status| status.success())
     {
         "Saved in Keychain"
+    } else if provider.id == "cloudflare" && wrangler_signed_in(settings) {
+        "Using your Wrangler sign-in"
     } else {
         NO_SAVED_KEY
     }
+}
+
+/// Whether `wrangler whoami` lists the transcription account, which the engine uses when no
+/// Cloudflare token is saved. The answer is kept for a while: asking takes a second or two.
+fn wrangler_signed_in(settings: &Map<String, Value>) -> bool {
+    static ANSWER: Mutex<Option<(Instant, String, bool)>> = Mutex::new(None);
+    if settings
+        .get("cloudflareWrangler")
+        .is_some_and(|value| value == &Value::Bool(false) || value == "false")
+    {
+        return false;
+    }
+    let account = text(settings, "cloudflareAccountId");
+    let Ok(mut answer) = ANSWER.lock() else {
+        return false;
+    };
+    if let Some((asked, of, signed_in)) = answer.as_ref() {
+        let keep = Duration::from_secs(if *signed_in { 600 } else { 60 });
+        if of == account && asked.elapsed() < keep {
+            return *signed_in;
+        }
+    }
+    let signed_in = ask_wrangler().is_some_and(|output| whoami_lists(&output, account));
+    *answer = Some((Instant::now(), account.to_string(), signed_in));
+    signed_in
+}
+
+/// `wrangler whoami --json` with the PATH the walk engine is started with.
+fn ask_wrangler() -> Option<Vec<u8>> {
+    let path = format!(
+        "/opt/homebrew/bin:/usr/local/bin:{}",
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let wrangler = std::env::split_paths(&path)
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join("wrangler"))
+        .find(|candidate| candidate.is_file())?;
+    let mut child = Command::new(wrangler)
+        .args(["whoami", "--json"])
+        .current_dir(std::env::temp_dir())
+        .env("PATH", path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let asked = Instant::now();
+    while child.try_wait().ok()?.is_none() {
+        if asked.elapsed() > Duration::from_secs(15) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    child.wait_with_output().ok().map(|output| output.stdout)
+}
+
+fn whoami_lists(output: &[u8], account: &str) -> bool {
+    serde_json::from_slice::<Value>(output).is_ok_and(|user| {
+        user["loggedIn"] == true
+            && user["accounts"]
+                .as_array()
+                .is_some_and(|accounts| accounts.iter().any(|item| item["id"] == account))
+    })
 }
 
 fn security_argument(value: &str) -> Result<String, String> {
@@ -383,6 +499,34 @@ mod tests {
             None
         );
         assert_eq!(key_warning(provider("none"), NO_SAVED_KEY), None);
+    }
+
+    #[test]
+    fn solo_walks_default_to_cloudflare_and_keep_an_explicit_choice() {
+        let settings = |json: &str| serde_json::from_str::<Map<String, Value>>(json).unwrap();
+        let existing = settings(r#"{"transcriber":"elevenlabs"}"#);
+        assert_eq!(walk_provider_id(&existing, true, || true), "cloudflare");
+        assert_eq!(walk_provider_id(&existing, false, || true), "elevenlabs");
+        assert_eq!(walk_provider_id(&existing, true, || false), "elevenlabs");
+        assert_eq!(text(&existing, "soloTranscriber"), "cloudflare");
+        let chosen = settings(r#"{"soloTranscriber":"assemblyai"}"#);
+        assert_eq!(walk_provider_id(&chosen, true, || true), "assemblyai");
+        let off = settings(r#"{"transcriber":"none"}"#);
+        assert_eq!(walk_provider_id(&off, true, || true), "none");
+        let fixture = Fixture::new();
+        for refused in ["unknown", "descript", "none"] {
+            assert!(update_file(&fixture.0, "soloTranscriber", json!(refused)).is_err());
+        }
+        assert!(update_file(&fixture.0, "soloTranscriber", json!("elevenlabs")).is_ok());
+    }
+
+    #[test]
+    fn a_wrangler_sign_in_counts_only_for_the_transcription_account() {
+        let signed_in = br#"{"loggedIn":true,"accounts":[{"id":"abc","name":"A"}]}"#;
+        assert!(whoami_lists(signed_in, "abc"));
+        assert!(!whoami_lists(signed_in, "other"));
+        assert!(!whoami_lists(br#"{"loggedIn":false}"#, "abc"));
+        assert!(!whoami_lists(b"not json", "abc"));
     }
 
     #[test]

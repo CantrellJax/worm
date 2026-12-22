@@ -47,10 +47,17 @@ pub(super) struct RecorderWalk {
 fn watch_transcription_key(cx: &mut Context<MainWindow>) -> Task<()> {
     cx.spawn(async move |this, cx| {
         loop {
-            let Ok((idle, transcribes)) = this.update(cx, |this, cx| {
+            let Ok((idle, transcribes, walk)) = this.update(cx, |this, cx| {
                 (
                     this.session.read(cx).phase == Phase::Idle,
                     this.walk.selected || this.notes_on(cx),
+                    this.walk.selected.then(|| {
+                        (
+                            this.walk.diatribe,
+                            this.system_audio,
+                            this.walk.speakers.read(cx).text().to_string(),
+                        )
+                    }),
                 )
             }) else {
                 return;
@@ -64,7 +71,29 @@ fn watch_transcription_key(cx: &mut Context<MainWindow>) -> Task<()> {
                             settings
                                 .as_ref()
                                 .filter(|_| transcribes)
-                                .and_then(crate::ux_walk::missing_key_warning),
+                                .and_then(|settings| {
+                                    let (solo, calls) = walk.map_or(
+                                        (false, false),
+                                        |(diatribe, system_audio, typed)| {
+                                            // An Instant diatribe mixes system audio into the
+                                            // microphone track, so it is never known to be solo.
+                                            let solo = !(diatribe && system_audio)
+                                                && one_speaker(settings, diatribe, &typed);
+                                            (solo, solo && system_audio)
+                                        },
+                                    );
+                                    crate::ux_walk::missing_key_warning(settings, solo).or_else(
+                                        || {
+                                            calls
+                                                .then(|| {
+                                                    crate::ux_walk::missing_call_key_warning(
+                                                        settings,
+                                                    )
+                                                })
+                                                .flatten()
+                                        },
+                                    )
+                                }),
                             settings.as_ref().is_some_and(|settings| {
                                 crate::ux_walk::enabled(settings, crate::ux_walk::RECORDING_NOTES)
                             }),
@@ -96,6 +125,28 @@ fn watch_transcription_key(cx: &mut Context<MainWindow>) -> Task<()> {
             cx.background_executor().timer(Duration::from_secs(5)).await;
         }
     })
+}
+
+/// Whether the next walk or diatribe names exactly one speaker: the recorder's field when a walk
+/// asks who is speaking, else the saved names.
+fn one_speaker(
+    settings: &serde_json::Map<String, serde_json::Value>,
+    diatribe: bool,
+    typed: &str,
+) -> bool {
+    let saved = crate::ux_walk::text(settings, "speakers");
+    let names = if !diatribe && crate::ux_walk::enabled(settings, "askSpeakers") {
+        typed
+    } else if saved.is_empty() {
+        crate::ux_walk::text(settings, "me")
+    } else {
+        saved
+    };
+    names
+        .split(',')
+        .filter(|name| !name.trim().is_empty())
+        .count()
+        == 1
 }
 
 /// The saved projects and the one a new recording starts in. Small file reads only.

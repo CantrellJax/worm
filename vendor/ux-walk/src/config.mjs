@@ -24,6 +24,9 @@ const DEFAULTS = {
   windowSize: '1440,960',
   trace: true,
   transcriber: 'elevenlabs', // elevenlabs | assemblyai | cloudflare | fal | descript | none (src/transcribe.mjs)
+  // Solo walks (one configured speaker, no speech on the system audio): '' = cloudflare when this Mac can use it,
+  // else `transcriber`; a transcriber id = that one. `transcriber: 'none'` still turns everything off.
+  soloTranscriber: '',
   elevenlabsKeychainItem: 'ux-walk-elevenlabs',
   assemblyaiKeychainItem: 'ux-walk-assemblyai',
   cloudflareKeychainItem: 'ux-walk-cloudflare',

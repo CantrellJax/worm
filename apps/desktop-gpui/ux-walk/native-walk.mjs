@@ -23,7 +23,13 @@ import { RecoveryTransport } from "./recovery-transport.mjs";
 import { restoreRecovery } from "./restore-checkpoint.mjs";
 import { walkModeName } from "./walk-brand.mjs";
 import { acquireWalkLock } from "./walk-lock.mjs";
-import { withJournalProject, withRecordingProject } from "./walk-project.mjs";
+import {
+	recordingTranscriber,
+	withJournalProject,
+	systemAudioSpeech,
+	withRecordingProject,
+	withSelectedLiveLimit,
+} from "./walk-project.mjs";
 
 const local = new URL("./src/cap.mjs", import.meta.url);
 const engine = fs.existsSync(local)
@@ -678,7 +684,21 @@ export async function finishNativeWalk(file, loaded, dependencies = {}) {
 	const journal = readJournal(file);
 	const directory = journal.request.directory;
 	// The recording's project layers its glossary, source folder and notes over the config.
-	const { cfg, project: projectId } = withRecordingProject(journal, loaded);
+	const { cfg: configured, project: projectId } = withRecordingProject(
+		journal,
+		loaded,
+	);
+	// A solo walk is transcribed by another provider than the configured one.
+	const cfg = {
+		...withSelectedLiveLimit(configured),
+		transcriber: await recordingTranscriber(journal, configured, {
+			access: dependencies.cloudflareAccess,
+		}),
+		quietSystemAudio:
+			configured.soloTranscriber !== undefined &&
+			journal.request.speakers?.length === 1 &&
+			(await systemAudioSpeech(directory, journal.sourceProject)) === false,
+	};
 	const processingLease = await holdProcessing(file, directory, {
 		waitMs: dependencies.reconcileStopTail
 			? (dependencies.reconcileWaitMs ?? 150000)
@@ -1125,7 +1145,7 @@ export async function finishNativeWalk(file, loaded, dependencies = {}) {
 			processingOwned = false;
 			await processingLease.release();
 			// This lease no longer owns status writes; let the new guarded attempt handle its own errors.
-			return finishNativeWalk(file, cfg, {
+			return finishNativeWalk(file, loaded, {
 				...dependencies,
 				reconcileStopTail: true,
 			});
