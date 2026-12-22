@@ -7,11 +7,13 @@ export const DEFAULT_BRAND = fork.slug;
 // an id it does not know on a share, so the page would silently wear the default.
 export const BRAND_IDS = [DEFAULT_BRAND, "jacks", "sengi", "mezze", "potluck"];
 
+// By zm project, or by project/area where an area is a product of its own.
 const PROJECT_BRANDS = {
 	oncall: "jacks",
 	sengi: "sengi",
 	zm: "mezze",
-	potluck: "potluck",
+	"zm/potluck": "potluck",
+	"zm/worm": DEFAULT_BRAND,
 };
 
 export function checkBrand(brand) {
@@ -28,17 +30,28 @@ function show(zm, kind, id) {
 	return JSON.parse(result.output);
 }
 
-// Asks and work items name their project by id; its slug is in the project.
-function projectSlugs(zm, { asks, workItem, project }) {
-	const ids = asks.map((askId) => showAsk(zm, askId).project);
-	if (workItem && !project) ids.push(show(zm, "work", workItem).project);
-	const slugs = [...new Set(ids)].map((id) => {
-		if (!id) throw new Error("zm named no project for an ask or work item");
-		return show(zm, "project", id).slug;
+// Asks and work items name their project by id; its slug is in the project. An
+// ask filed on a work item seldom names an area itself: its item does.
+function places(zm, { asks, workItem, project }) {
+	const found = asks.map((askId) => {
+		const ask = showAsk(zm, askId);
+		const work = !ask.area && ask.subject?.work;
+		return work ? { ...ask, area: show(zm, "work", work).area } : ask;
 	});
-	if (project) slugs.push(project.split("/")[0]);
-	return [...new Set(slugs)];
+	if (workItem && !project) found.push(show(zm, "work", workItem));
+	const names = found.map(({ project: id, area }) => {
+		if (!id) throw new Error("zm named no project for an ask or work item");
+		const { slug } = show(zm, "project", id);
+		return area ? `${slug}/${area}` : slug;
+	});
+	if (project) names.push(project);
+	return [...new Set(names)];
 }
+
+const placeBrand = (place) =>
+	[place, place.split("/")[0]]
+		.filter((name) => Object.hasOwn(PROJECT_BRANDS, name))
+		.map((name) => PROJECT_BRANDS[name])[0];
 
 export function pageBrand(zm, { brand, project, workItem, asks = [] }) {
 	if (brand !== undefined) return checkBrand(brand);
@@ -47,17 +60,17 @@ export function pageBrand(zm, { brand, project, workItem, asks = [] }) {
 			`Nothing was shared: cannot tell which brand this page should wear (${why}). Pass --brand with one of ${BRAND_IDS.join(", ")}.`,
 		);
 	};
-	let slugs;
+	let names;
 	try {
-		slugs = projectSlugs(zm, { asks, workItem, project });
+		names = places(zm, { asks, workItem, project });
 	} catch (error) {
 		stop(error.message);
 	}
-	if (!slugs.length) return DEFAULT_BRAND;
-	const unknown = slugs.filter((slug) => !Object.hasOwn(PROJECT_BRANDS, slug));
+	if (!names.length) return DEFAULT_BRAND;
+	const unknown = names.filter((name) => !placeBrand(name));
 	if (unknown.length) stop(`no brand is set for project ${unknown.join(", ")}`);
-	const brands = new Set(slugs.map((slug) => PROJECT_BRANDS[slug]));
+	const brands = new Set(names.map(placeBrand));
 	if (brands.size > 1)
-		stop(`it belongs to projects with different brands: ${slugs.join(", ")}`);
+		stop(`it belongs to projects with different brands: ${names.join(", ")}`);
 	return [...brands][0];
 }

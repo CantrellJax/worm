@@ -19,12 +19,12 @@ const PROJECTS = {
 	"01PROJECTONCALL": "oncall",
 	"01PROJECTSENGI": "sengi",
 	"01PROJECTZM": "zm",
-	"01PROJECTPOTLUCK": "potluck",
 	"01PROJECTHOME": "home",
 };
-const ask = (id, project) => ({
+const ask = (id, project, more) => ({
 	id,
 	project,
+	...more,
 	status: "open",
 	for: { group: "Synthetic Clinic", contact: "Test contact" },
 	card: {
@@ -41,11 +41,15 @@ const ASKS = {
 	ONCALL2: ask("ONCALL2", "01PROJECTONCALL"),
 	SENGI1: ask("SENGI1", "01PROJECTSENGI"),
 	ZM1: ask("ZM1", "01PROJECTZM"),
-	POTLUCK1: ask("POTLUCK1", "01PROJECTPOTLUCK"),
+	POTLUCK1: ask("POTLUCK1", "01PROJECTZM", { area: "potluck" }),
+	POTLUCK2: ask("POTLUCK2", "01PROJECTZM", {
+		subject: { work: "zm-pot1" },
+	}),
 	HOME1: ask("HOME1", "01PROJECTHOME"),
 };
 const WORK = {
 	"oncall-abc1": { id: "bd:oncall-abc1", project: "01PROJECTONCALL" },
+	"zm-pot1": { id: "bd:zm-pot1", project: "01PROJECTZM", area: "potluck" },
 	"home-abc1": { id: "bd:home-abc1", project: "01PROJECTHOME" },
 };
 
@@ -171,6 +175,7 @@ test("each project's asks give its product's brand", async () => {
 		["SENGI1", "sengi"],
 		["ZM1", "mezze"],
 		["POTLUCK1", "potluck"],
+		["POTLUCK2", "potluck"],
 	]) {
 		const page = await shared("ask-page", id);
 		assert.equal(page.brand, brand);
@@ -301,6 +306,29 @@ test("an unknown brand is refused before anything is uploaded, naming the brands
 		(await response.json()).error,
 		`A brand is one of ${BRAND_IDS.join(", ")}.`,
 	);
+});
+
+test("an option the script does not know is refused, not read as taking the next ask", async () => {
+	await refused(
+		/no option --brand=sengi/,
+		"ask-page",
+		"--brand=sengi",
+		"ONCALL1",
+		"ONCALL2",
+	);
+	await refused(/no option --Brand/, "share-page", "page.html", "--Brand", "sengi");
+	await refused(/--work-item needs a value/, "share-page", "page.html", "--work-item", "");
+});
+
+test("a page with asks or comments published to a space in the default brand says so", async () => {
+	const item = ["--work-item", "oncall-abc1", "--contact", "Test contact"];
+	const plain = await run("space-publish", "brand-plain", "page.html", ...item);
+	assert.equal(plain.code, 0, plain.stderr);
+	assert.match(plain.stderr, new RegExp(`see the ${fork.slug} name`));
+	const jacks = await run("space-publish", "brand-named", "page.html", ...item);
+	assert.equal(jacks.code, 0, jacks.stderr);
+	assert.equal(jacks.stderr, "");
+	assert.match(jacks.stdout, /^brand: jacks$/m);
 });
 
 test("space-publish refuses --brand, since a space keeps the brand it was made with", async () => {

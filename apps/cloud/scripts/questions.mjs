@@ -15,7 +15,12 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BRAND_IDS, checkBrand, pageBrand } from "./brands.mjs";
+import {
+	BRAND_IDS,
+	checkBrand,
+	DEFAULT_BRAND,
+	pageBrand,
+} from "./brands.mjs";
 import {
 	parseNotify,
 	relayComments,
@@ -70,6 +75,9 @@ Options: --host https://server (default: the sharing config). The owner credenti
 comes from CAP_UX_UPLOAD_TOKEN or the macOS keychain entry the app saves.`;
 
 const FLAGS = new Set(["--dry-run"]);
+// Every option the usage names. An unknown one would swallow the word after it,
+// such as an ask id, and share a page without it.
+const OPTIONS = new Set(USAGE.match(/--[a-z][a-z-]*/g));
 
 export function options(args) {
 	const positional = [];
@@ -77,8 +85,12 @@ export function options(args) {
 	for (let i = 0; i < args.length; i += 1) {
 		if (FLAGS.has(args[i])) named[args[i].slice(2)] = true;
 		else if (args[i].startsWith("--")) {
+			if (!OPTIONS.has(args[i]))
+				throw new Error(
+					`There is no option ${args[i]}. Write an option and its value as two words; questions.mjs with no command lists them.`,
+				);
 			const value = args[i + 1];
-			if (value === undefined || value.startsWith("--"))
+			if (!value || value.startsWith("--"))
 				throw new Error(`${args[i]} needs a value.`);
 			named[args[i].slice(2)] = value;
 			i += 1;
@@ -693,6 +705,7 @@ async function main() {
 		if (named.captions) throw new Error("--captions is for a film (.mp4).");
 		const spec = named.spec && JSON.parse(readFileSync(named.spec, "utf8"));
 		const comments = commentBinding(named);
+		const wears = (await api(spacePath(positional[0]))).brand ?? DEFAULT_BRAND;
 		const shared = await publishSpace(
 			api,
 			origin,
@@ -713,8 +726,12 @@ async function main() {
 			process.exitCode = 1;
 		}
 		console.log(
-			`version: ${shared.version}\nexpires: ${shared.expiresAt}\nlink: ${shared.link} (open it with the key you were given)`,
+			`version: ${shared.version}\nbrand: ${wears}\nexpires: ${shared.expiresAt}\nlink: ${shared.link} (open it with the key you were given)`,
 		);
+		if (wears === DEFAULT_BRAND && (spec || comments))
+			console.error(
+				`Readers of this space see the ${wears} name, and a space's brand cannot change. For another product's, make a new space with --brand.`,
+			);
 	} else if (command === "space-reader" && positional.length === 1) {
 		if (!named.name) throw new Error("--name is required.");
 		const reader = await spaceReader(api, positional[0], named.name);
