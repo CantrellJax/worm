@@ -15,6 +15,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { BRAND_IDS, checkBrand, DEFAULT_BRAND, pageBrand } from "./brands.mjs";
 import {
 	parseNotify,
 	relayComments,
@@ -25,15 +26,17 @@ import { binding, render } from "./questions-page.mjs";
 import { relay, specFromAsks, zmCli } from "./relay.mjs";
 
 const USAGE = `Usage: questions.mjs <command> [options]
-  share <spec.json> [--days 1-30] [--title text]   build the page and share it; prints the link
-  ask-page <ask id>... [--title text] [--intro text] [--html-file f] [--days 1-30] [--out spec.json]
+  share <spec.json> [--days 1-30] [--title text] [--brand id]   build the page and share it;
+      prints the link
+  ask-page <ask id>... [--title text] [--intro text] [--html-file f] [--days 1-30] [--brand id]
+      [--out spec.json]
       build the page from open zm asks held for a contact and share it (--out: write the spec only)
   share-page <page.html> [--spec questions.json] [--work-item ID --contact name [--project slug]]
-      [--days 1-30] [--title text] [--description text] [--card preview.png]
+      [--days 1-30] [--title text] [--description text] [--card preview.png] [--brand id]
       share a page you built; questions bind its zm asks, a work item takes its comments
   space-create <slug> --title text [--description text] [--preview card.png] [--work-item ID
-      --contact name [--project slug]] [--days 1-30, default 30]
-      make a review space; prints its link with the key
+      --contact name [--project slug]] [--days 1-30, default 30] [--brand id]
+      make a review space; prints its link with the key; its brand cannot be changed later
   space-publish <slug> <page.html> [--title text] [--description text] [--preview card.png]
       [--spec questions.json] [--work-item ID --contact name [--project slug]]
       publish the page as the space's new version
@@ -60,10 +63,16 @@ const USAGE = `Usage: questions.mjs <command> [options]
   pending [--share ID] [--state pending|recorded|all]   answers waiting to be recorded (JSON)
   recorded <share id> <ask id> <revision>   mark one answer recorded
   revoke <share id>   end the link (answers already given stay readable to the owner)
+Brands: --brand is one of ${BRAND_IDS.join(", ")}. Without it, share, ask-page, share-page and
+space-create use the brand of the zm project the asks or work item belong to, or --project names,
+and stop when that gives no single brand. A page with none of these wears ${BRAND_IDS[0]}.
 Options: --host https://server (default: the sharing config). The owner credential
 comes from CAP_UX_UPLOAD_TOKEN or the macOS keychain entry the app saves.`;
 
 const FLAGS = new Set(["--dry-run"]);
+// Every option the usage names. An unknown one would swallow the word after it,
+// such as an ask id, and share a page without it.
+const OPTIONS = new Set(USAGE.match(/--[a-z][a-z-]*/g));
 
 export function options(args) {
 	const positional = [];
@@ -71,8 +80,12 @@ export function options(args) {
 	for (let i = 0; i < args.length; i += 1) {
 		if (FLAGS.has(args[i])) named[args[i].slice(2)] = true;
 		else if (args[i].startsWith("--")) {
+			if (!OPTIONS.has(args[i]))
+				throw new Error(
+					`There is no option ${args[i]}. Write an option and its value as two words; questions.mjs with no command lists them.`,
+				);
 			const value = args[i + 1];
-			if (value === undefined || value.startsWith("--"))
+			if (!value || value.startsWith("--"))
 				throw new Error(`${args[i]} needs a value.`);
 			named[args[i].slice(2)] = value;
 			i += 1;
@@ -145,11 +158,12 @@ export function client(origin) {
 	};
 }
 
-export function sharePage(api, origin, spec, { days = 1, title } = {}) {
+export function sharePage(api, origin, spec, { days = 1, title, brand } = {}) {
 	return shareHtml(api, origin, new TextEncoder().encode(render(spec)), {
 		days,
 		title: title ?? "Questions",
 		questions: binding(spec),
+		brand,
 	});
 }
 
@@ -165,6 +179,7 @@ export async function shareHtml(
 		comments,
 		card,
 		space,
+		brand,
 	} = {},
 ) {
 	const created = await api("/api/v1/shares", {
@@ -178,6 +193,7 @@ export async function shareHtml(
 			...(questions?.length ? { questions } : {}),
 			...(comments ? { comments } : {}),
 			...(space ? { space } : {}),
+			...(brand ? { brand } : {}),
 		}),
 	});
 	let completed;
@@ -232,7 +248,7 @@ const putSpacePreview = (api, slug, png) =>
 
 export async function createSpace(
 	api,
-	{ slug, title, description, days, comments, preview },
+	{ slug, title, description, days, comments, preview, brand },
 ) {
 	if (preview) checkPreview(preview);
 	const space = await api("/api/v1/spaces", {
@@ -243,6 +259,7 @@ export async function createSpace(
 			...(description ? { description } : {}),
 			...(days ? { expiresInDays: Number(days) } : {}),
 			...(comments ? { comments } : {}),
+			...(brand ? { brand } : {}),
 		}),
 	});
 	if (!preview) return space;
@@ -523,6 +540,14 @@ function commentBinding(named) {
 		: undefined;
 }
 
+const brandFor = (named, spec) =>
+	pageBrand(zmCli(), {
+		brand: named.brand,
+		project: named.project,
+		workItem: named["work-item"],
+		asks: spec ? binding(spec).map(({ askId }) => askId) : [],
+	});
+
 export async function pending(api, { share, state = "pending" } = {}) {
 	const query = new URLSearchParams({ state });
 	if (share) query.set("share", share);
@@ -549,6 +574,11 @@ async function main() {
 		console.log(USAGE);
 		return;
 	}
+	if (named.brand !== undefined) {
+		if (command === "space-publish")
+			throw new Error("A space wears the brand it was made with.");
+		checkBrand(named.brand);
+	}
 	if (command === "ask-page" && named.out) {
 		const spec = specFromAsks(zmCli(), positional, {
 			...named,
@@ -556,7 +586,7 @@ async function main() {
 		});
 		writeFileSync(named.out, `${JSON.stringify(spec, null, 2)}\n`);
 		console.log(
-			`wrote ${named.out}; share it with: questions.mjs share ${named.out}`,
+			`wrote ${named.out}; share it with: questions.mjs share ${named.out}${named.brand ? ` --brand ${named.brand}` : ""}`,
 		);
 		return;
 	}
@@ -567,9 +597,10 @@ async function main() {
 			...named,
 			html: named["html-file"] && readFileSync(named["html-file"], "utf8"),
 		});
-		const shared = await sharePage(api, origin, spec, named);
+		const brand = brandFor(named, spec);
+		const shared = await sharePage(api, origin, spec, { ...named, brand });
 		console.log(
-			`id: ${shared.id}\nexpires: ${shared.expiresAt}\nlink: ${shared.link}`,
+			`id: ${shared.id}\nbrand: ${brand}\nexpires: ${shared.expiresAt}\nlink: ${shared.link}`,
 		);
 	} else if (command === "relay" && positional.length === 0) {
 		const zm = zmCli();
@@ -614,6 +645,7 @@ async function main() {
 			process.exitCode = 1;
 	} else if (command === "space-create" && positional.length === 1) {
 		const comments = commentBinding(named);
+		const brand = brandFor(named);
 		const space = await createSpace(api, {
 			slug: positional[0],
 			title: named.title,
@@ -621,6 +653,7 @@ async function main() {
 			days: named.days,
 			comments,
 			preview: named.preview && readFileSync(named.preview),
+			brand,
 		});
 		if (space.previewError) {
 			console.error(
@@ -629,7 +662,7 @@ async function main() {
 			process.exitCode = 1;
 		}
 		console.log(
-			`space: ${space.slug}\nexpires: ${new Date(space.expiresAt).toISOString()}\nlink: ${space.url}\nThe key after # is shown only now; keep the link private.`,
+			`space: ${space.slug}\nbrand: ${brand}\nexpires: ${new Date(space.expiresAt).toISOString()}\nlink: ${space.url}\nThe key after # is shown only now; keep the link private.`,
 		);
 	} else if (
 		command === "space-publish" &&
@@ -667,6 +700,7 @@ async function main() {
 		if (named.captions) throw new Error("--captions is for a film (.mp4).");
 		const spec = named.spec && JSON.parse(readFileSync(named.spec, "utf8"));
 		const comments = commentBinding(named);
+		const wears = (await api(spacePath(positional[0]))).brand ?? DEFAULT_BRAND;
 		const shared = await publishSpace(
 			api,
 			origin,
@@ -687,8 +721,12 @@ async function main() {
 			process.exitCode = 1;
 		}
 		console.log(
-			`version: ${shared.version}\nexpires: ${shared.expiresAt}\nlink: ${shared.link} (open it with the key you were given)`,
+			`version: ${shared.version}\nbrand: ${wears}\nexpires: ${shared.expiresAt}\nlink: ${shared.link} (open it with the key you were given)`,
 		);
+		if (wears === DEFAULT_BRAND && (spec || comments))
+			console.error(
+				`Readers of this space see the ${wears} name, and a space's brand cannot change. For another product's, make a new space with --brand.`,
+			);
 	} else if (command === "space-reader" && positional.length === 1) {
 		if (!named.name) throw new Error("--name is required.");
 		const reader = await spaceReader(api, positional[0], named.name);
@@ -710,11 +748,13 @@ async function main() {
 	} else if (command === "share-page" && positional.length === 1) {
 		const spec = named.spec && JSON.parse(readFileSync(named.spec, "utf8"));
 		commentBinding(named);
+		const brand = brandFor(named, spec);
 		const shared = await shareHtml(api, origin, readFileSync(positional[0]), {
 			days: named.days ?? 1,
 			title: named.title,
 			description: named.description,
 			card: named.card && readFileSync(named.card),
+			brand,
 			...(spec ? { questions: binding(spec) } : {}),
 			...(named["work-item"]
 				? {
@@ -727,7 +767,7 @@ async function main() {
 				: {}),
 		});
 		console.log(
-			`id: ${shared.id}\nexpires: ${shared.expiresAt}\nlink: ${shared.link}`,
+			`id: ${shared.id}\nbrand: ${brand}\nexpires: ${shared.expiresAt}\nlink: ${shared.link}`,
 		);
 	} else if (command === "comments" && positional.length === 0) {
 		console.log(
@@ -743,9 +783,10 @@ async function main() {
 		);
 	} else if (command === "share" && positional.length === 1) {
 		const spec = JSON.parse(readFileSync(positional[0], "utf8"));
-		const shared = await sharePage(api, origin, spec, named);
+		const brand = brandFor(named, spec);
+		const shared = await sharePage(api, origin, spec, { ...named, brand });
 		console.log(
-			`id: ${shared.id}\nexpires: ${shared.expiresAt}\nlink: ${shared.link}`,
+			`id: ${shared.id}\nbrand: ${brand}\nexpires: ${shared.expiresAt}\nlink: ${shared.link}`,
 		);
 	} else if (command === "pending" && positional.length === 0)
 		console.log(JSON.stringify(await pending(api, named), null, 2));

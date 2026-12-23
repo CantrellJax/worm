@@ -316,7 +316,11 @@ The platform roadmap and capture handoff contract are in [CLOUD-PLATFORM.md](../
 
 ### Share brands
 
-A share can wear a product's brand (`worm`, `jacks`, `sengi`, `mezze`, `potluck`; `src/brands.ts`): the viewer's name, icon, home link and top bar, the tab icon, the og/twitter tags and `/s/<id>/card`. Name it on create with an optional `brand` (unknown ids are ignored; none keeps the default look), or set it later with the upload credential: `PUT /api/v1/shares/<id>/brand` with `{"brand":"sengi"}` (`{"brand":null}` clears it; unknown ids are a 400). `cap upload <file> --brand <id>` passes it on create. Re-brand an existing link:
+A share can wear a product's brand (`worm`, `jacks`, `sengi`, `mezze`, `potluck`; `src/brands.ts`): the viewer's name, icon, home link and top bar, the tab icon, the og/twitter tags and `/s/<id>/card`. Name it on create with an optional `brand` (unknown ids are ignored; none keeps the default look), or set it later with the upload credential: `PUT /api/v1/shares/<id>/brand` with `{"brand":"sengi"}` (`{"brand":null}` clears it; unknown ids are a 400). `cap upload <file> --brand <id>` passes it on create.
+
+`scripts/questions.mjs` picks the brand for `share`, `ask-page`, `share-page` and `space-create` and prints it as `brand:`. `--brand <id>` names one; an unknown id is refused before anything is uploaded. Without it, the brand follows the zm project the page's asks or work item belong to, or `--project`: `oncall` wears `jacks`, `sengi` wears `sengi`, `zm` wears `mezze` (its `potluck` area wears `potluck`, its `worm` area `worm`; the table is in `scripts/brands.mjs`). When that gives no single brand (another project, projects with different brands, or an ask zm cannot show), it stops before sharing and asks for `--brand`. A page with no ask, work item or `--project` keeps the default look. A space keeps the brand it was made with, so `space-publish` refuses `--brand`; make a new space to change it.
+
+Re-brand an existing link (not a space):
 
 ```sh
 curl -fsS -X PUT "https://capux.jaxtrell.workers.dev/api/v1/shares/<id>/brand" -H "Authorization: Bearer $UPLOAD_TOKEN" -H "Content-Type: application/json" -d '{"brand":"sengi"}'
