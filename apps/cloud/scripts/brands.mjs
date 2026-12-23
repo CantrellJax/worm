@@ -13,7 +13,7 @@ const PROJECT_BRANDS = {
 	sengi: "sengi",
 	zm: "mezze",
 	"zm/potluck": "potluck",
-	"zm/worm": DEFAULT_BRAND,
+	[`zm/${DEFAULT_BRAND}`]: DEFAULT_BRAND,
 };
 
 export function checkBrand(brand) {
