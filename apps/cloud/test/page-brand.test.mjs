@@ -316,8 +316,20 @@ test("an option the script does not know is refused, not read as taking the next
 		"ONCALL1",
 		"ONCALL2",
 	);
-	await refused(/no option --Brand/, "share-page", "page.html", "--Brand", "sengi");
-	await refused(/--work-item needs a value/, "share-page", "page.html", "--work-item", "");
+	await refused(
+		/no option --Brand/,
+		"share-page",
+		"page.html",
+		"--Brand",
+		"sengi",
+	);
+	await refused(
+		/--work-item needs a value/,
+		"share-page",
+		"page.html",
+		"--work-item",
+		"",
+	);
 });
 
 test("a page with asks or comments published to a space in the default brand says so", async () => {

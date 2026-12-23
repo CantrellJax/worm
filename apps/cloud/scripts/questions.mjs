@@ -15,12 +15,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-	BRAND_IDS,
-	checkBrand,
-	DEFAULT_BRAND,
-	pageBrand,
-} from "./brands.mjs";
+import { BRAND_IDS, checkBrand, DEFAULT_BRAND, pageBrand } from "./brands.mjs";
 import {
 	parseNotify,
 	relayComments,
