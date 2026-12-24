@@ -176,6 +176,7 @@ test("relay answers each pending ask as the contact, marks it recorded, and reco
 			"answer",
 			"--as",
 			"contact",
+			"--contact=Test contact",
 			"--text=Made-up reason",
 			"--",
 			"ASK1",
@@ -186,12 +187,22 @@ test("relay answers each pending ask as the contact, marks it recorded, and reco
 			"answer",
 			"--as",
 			"contact",
+			"--contact=Test contact",
 			"--text=The contact could not answer this on the page.",
 			"--",
 			"ASK2",
 			"needs_context",
 		],
-		["ask", "answer", "--as", "contact", "--text=Only words", "--", "ASK3"],
+		[
+			"ask",
+			"answer",
+			"--as",
+			"contact",
+			"--contact=Test contact",
+			"--text=Only words",
+			"--",
+			"ASK3",
+		],
 	]);
 	assert.deepEqual(asks.ASK1.decision, {
 		decision: "b",
@@ -206,6 +217,59 @@ test("relay answers each pending ask as the contact, marks it recorded, and reco
 	calls.length = 0;
 	const again = await relay(api, zm, { share: id, settleMs: 0, log: () => {} });
 	assert.equal(again.recorded, 0);
+	assert.equal(calls.filter((args) => args[1] === "answer").length, 0);
+});
+
+test("a relay that may not send an ask back records \"I can't answer this\" as the contact's words", async () => {
+	const asks = {
+		ASKJ: heldAsk("ASKJ", "Made-up question with a note?"),
+		ASKK: heldAsk("ASKK", "Made-up question without one?"),
+	};
+	const { zm, calls } = fakeZm(asks);
+	const shared = await sharePage(
+		api,
+		ORIGIN,
+		specFromAsks(zm, ["ASKJ", "ASKK"]),
+		{
+			days: 1,
+		},
+	);
+	const id = await answer(shared.link, "ASKJ", {
+		key: "needs_context",
+		text: "Ask the program director",
+	});
+	await answer(shared.link, "ASKK", { key: "needs_context" });
+	const pass = (scope) =>
+		relay(api, zm, { share: id, settleMs: 0, log: () => {}, ...scope });
+	const unmarked = (path, init) =>
+		path.endsWith("/recorded")
+			? Promise.reject(new Error("made-up outage"))
+			: api(path, init);
+	const lost = await relay(unmarked, zm, {
+		share: id,
+		settleMs: 0,
+		sendBack: false,
+		log: () => {},
+	});
+	assert.equal(lost.failed, 2);
+	assert.deepEqual(
+		[asks.ASKJ, asks.ASKK].map(({ decision }) => decision),
+		[
+			{
+				decision: "other",
+				text: "I can't answer this. Ask the program director",
+				answered_as: "contact",
+			},
+			{
+				decision: "other",
+				text: "I can't answer this.",
+				answered_as: "contact",
+			},
+		],
+	);
+	// A relay under an owner's login then finds them answered, and only marks them.
+	calls.length = 0;
+	assert.equal((await pass()).recorded, 2);
 	assert.equal(calls.filter((args) => args[1] === "answer").length, 0);
 });
 

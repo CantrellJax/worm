@@ -60,12 +60,23 @@ function sentText(answer) {
 	);
 }
 
-export function answerArgs(answer) {
-	const text = sentText(answer);
+/** "I can't answer this" as the contact's own words, for a relay that may not send an ask back. */
+const cantAnswer = (answer) =>
+	["I can't answer this.", answer.text].filter(Boolean).join(" ");
+
+/**
+ * `contact` is who the ask is held for: zm takes a CI job's answer only when it
+ * names them. Such a job may not send an ask back to its asker either
+ * (`sendBack: false`), so "I can't answer this" goes in as what they said.
+ */
+export function answerArgs(answer, { contact, sendBack = true } = {}) {
+	const said = !sendBack && answer.key === "needs_context";
+	const text = said ? cantAnswer(answer) : sentText(answer);
 	const args = ["ask", "answer", "--as", "contact"];
+	if (contact) args.push(`--contact=${contact}`);
 	if (text) args.push(`--text=${text}`);
 	args.push("--", answer.askId);
-	if (answer.key) args.push(answer.key);
+	if (answer.key && !said) args.push(answer.key);
 	return args;
 }
 
@@ -77,17 +88,24 @@ const cleaned = (text) =>
 
 function sameDecision(decision, answer) {
 	if (!decision || decision.answered_as !== "contact") return false;
-	const expected = answer.key ?? "other";
+	const holds = (key, text) =>
+		decision.decision === key && cleaned(decision.text) === cleaned(text);
 	return (
-		decision.decision === expected &&
-		cleaned(decision.text) === cleaned(sentText(answer))
+		holds(answer.key ?? "other", sentText(answer)) ||
+		(answer.key === "needs_context" && holds("other", cantAnswer(answer)))
 	);
 }
 
 export async function relay(
 	api,
 	zm,
-	{ share, dryRun = false, log = console.log, settleMs = SETTLE_MS } = {},
+	{
+		share,
+		dryRun = false,
+		log = console.log,
+		settleMs = SETTLE_MS,
+		sendBack = true,
+	} = {},
 ) {
 	const query = new URLSearchParams({ state: "pending" });
 	if (share) query.set("share", share);
@@ -114,7 +132,7 @@ export async function relay(
 				summary.waiting += 1;
 				continue;
 			}
-			await relayOne(api, zm, answer, { dryRun, log, summary });
+			await relayOne(api, zm, answer, { dryRun, log, summary, sendBack });
 		}
 		if (!more || typeof next !== "string" || next === query.get("after")) break;
 		query.set("after", next);
@@ -122,7 +140,7 @@ export async function relay(
 	return summary;
 }
 
-async function relayOne(api, zm, answer, { dryRun, log, summary }) {
+async function relayOne(api, zm, answer, { dryRun, log, summary, sendBack }) {
 	const label = `${answer.askId} (share ${answer.shareId}, revision ${answer.revision})`;
 	let ask;
 	try {
@@ -133,6 +151,7 @@ async function relayOne(api, zm, answer, { dryRun, log, summary }) {
 		return;
 	}
 	const alreadyRelayed = sameDecision(ask.decision, answer);
+	const args = answerArgs(answer, { contact: ask.for?.contact, sendBack });
 	if (!alreadyRelayed && ask.status !== "open") {
 		log(`SKIPPED ${label}: the ask is ${ask.status}; the answer stays pending`);
 		summary.skipped += 1;
@@ -142,14 +161,12 @@ async function relayOne(api, zm, answer, { dryRun, log, summary }) {
 		log(
 			alreadyRelayed
 				? `WOULD MARK ${label}: zm already holds this answer`
-				: `WOULD RUN zm ${answerArgs(answer)
-						.map((arg) => JSON.stringify(arg))
-						.join(" ")}`,
+				: `WOULD RUN zm ${args.map((arg) => JSON.stringify(arg)).join(" ")}`,
 		);
 		return;
 	}
 	if (!alreadyRelayed) {
-		const result = zm(answerArgs(answer));
+		const result = zm(args);
 		if (!result.ok) {
 			log(`FAILED ${label}: zm ask answer: ${result.output}`);
 			summary.failed += 1;
