@@ -47,6 +47,8 @@ function fakeZm(asks) {
 		if (verb === "answer") {
 			if (ask.status !== "open") return { ok: false, output: "409 decided" };
 			const textFlag = args.find((arg) => arg.startsWith("--text="));
+			if (Buffer.byteLength(textFlag ?? "") > 2000 + "--text=".length)
+				return { ok: false, output: "an answer is at most 2000 bytes" };
 			const text = textFlag
 				? textFlag
 						.slice(7)
@@ -176,6 +178,7 @@ test("relay answers each pending ask as the contact, marks it recorded, and reco
 			"answer",
 			"--as",
 			"contact",
+			"--contact=Test contact",
 			"--text=Made-up reason",
 			"--",
 			"ASK1",
@@ -186,12 +189,22 @@ test("relay answers each pending ask as the contact, marks it recorded, and reco
 			"answer",
 			"--as",
 			"contact",
+			"--contact=Test contact",
 			"--text=The contact could not answer this on the page.",
 			"--",
 			"ASK2",
 			"needs_context",
 		],
-		["ask", "answer", "--as", "contact", "--text=Only words", "--", "ASK3"],
+		[
+			"ask",
+			"answer",
+			"--as",
+			"contact",
+			"--contact=Test contact",
+			"--text=Only words",
+			"--",
+			"ASK3",
+		],
 	]);
 	assert.deepEqual(asks.ASK1.decision, {
 		decision: "b",
@@ -207,6 +220,72 @@ test("relay answers each pending ask as the contact, marks it recorded, and reco
 	const again = await relay(api, zm, { share: id, settleMs: 0, log: () => {} });
 	assert.equal(again.recorded, 0);
 	assert.equal(calls.filter((args) => args[1] === "answer").length, 0);
+});
+
+test("a relay that may not send an ask back records \"I can't answer this\" as the contact's words", async () => {
+	const asks = {
+		ASKJ: heldAsk("ASKJ", "Made-up question with a note?"),
+		ASKK: heldAsk("ASKK", "Made-up question without one?"),
+		ASKL: heldAsk("ASKL", "Made-up question with a very long note?"),
+	};
+	const fits = `${"\u00e9".repeat(989)}x`; // 1979 bytes: the sentence just fits too
+	const { zm, calls } = fakeZm(asks);
+	const shared = await sharePage(
+		api,
+		ORIGIN,
+		specFromAsks(zm, Object.keys(asks)),
+		{
+			days: 1,
+		},
+	);
+	const id = await answer(shared.link, "ASKJ", {
+		key: "needs_context",
+		text: "Ask the program director",
+	});
+	await answer(shared.link, "ASKK", { key: "needs_context" });
+	await answer(shared.link, "ASKL", {
+		key: "needs_context",
+		text: `${fits}y`,
+	});
+	const pass = (scope) =>
+		relay(api, zm, { share: id, settleMs: 0, log: () => {}, ...scope });
+	const unmarked = (path, init) =>
+		path.endsWith("/recorded")
+			? Promise.reject(new Error("made-up outage"))
+			: api(path, init);
+	const lost = await relay(unmarked, zm, {
+		share: id,
+		settleMs: 0,
+		sendBack: false,
+		log: () => {},
+	});
+	assert.equal(lost.failed, 3);
+	assert.deepEqual(
+		Object.values(asks).map(({ decision }) => decision),
+		[
+			{
+				decision: "other",
+				text: "I can't answer this. Ask the program director",
+				answered_as: "contact",
+			},
+			{
+				decision: "other",
+				text: "I can't answer this.",
+				answered_as: "contact",
+			},
+			{ decision: "other", text: `${fits}y`, answered_as: "contact" },
+		],
+	);
+	// A relay under an owner's login then finds them answered, and only marks them.
+	calls.length = 0;
+	assert.equal((await pass()).recorded, 3);
+	assert.equal(calls.filter((args) => args[1] === "answer").length, 0);
+	assert.ok(
+		answerArgs(
+			{ askId: "ASKJ", key: "needs_context", text: fits },
+			{ sendBack: false },
+		).includes(`--text=I can't answer this. ${fits}`),
+	);
 });
 
 test("a choice waits ten minutes for its note, and the two are recorded together", async (t) => {
