@@ -93,7 +93,7 @@ const REFUSALS = {
 };
 const DIFFERENT =
 	"We already received a different answer to this question, so this one was not saved. Reload the page to see it.";
-const SEEN_AFTER_MS = 1000;
+const SEEN_AFTER_MS = 3000;
 const VISIBLE = /[^\p{Z}\p{C}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u;
 const encoder = new TextEncoder();
 

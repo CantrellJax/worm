@@ -672,12 +672,14 @@ test("one slot: once shown the answer, a page's next save goes in, from any addr
 	const space = await newSpace(setOf([id]));
 	await publish(space.slug, "v1");
 	const day = 24 * 60 * 60 * 1000;
-	for (const [turn, later] of [1000, 60 * 1000, 20 * day].entries()) {
+	for (const [turn, later] of [3000, 60 * 1000, 20 * day].entries()) {
 		const revision = turn * 2;
 		await read(await say(id, answered({ revision })));
 		const pick = { askId: ASK_ONE, key: "b" };
 		const save = (how) => web(space.slug, space.key, pick, how);
 		assert.equal((await save()).status, 412);
+		// Quick taps can all arrive before the message is drawn.
+		assert.equal((await save({ later: 2000 })).status, 412);
 		assert.equal((await read(await save({ later }))).revision, revision + 2);
 	}
 });
