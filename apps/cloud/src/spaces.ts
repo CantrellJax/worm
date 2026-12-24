@@ -523,9 +523,15 @@ async function setQuestions(
 	slug: string,
 	ownerId: string,
 ): Promise<Response> {
-	await ownedSpace(env, slug, ownerId);
+	const { space: before } = await ownedSpace(env, slug, ownerId);
 	const live = parseLiveSet(await readJson(request, LIVE_SET_LIMIT));
 	await claimPrograms(env, slug, live.programRefs);
+	const had = new Set(before.live?.questions.map(({ askId }) => askId));
+	await renewAnswers(
+		env,
+		before.id,
+		live.questions.filter(({ askId }) => !had.has(askId)),
+	);
 	await update(env, slug, ownerId, (space) => ({ ...space, live }));
 	return response(live);
 }
@@ -661,10 +667,18 @@ async function refreshWaiting(env: SpaceDeps, space: Space): Promise<void> {
 	} while (cursor);
 }
 
+async function renewAnswers(
+	env: SpaceDeps,
+	spaceId: string,
+	questions: { askId: string }[],
+): Promise<void> {
+	for (const { askId } of questions)
+		await rewrite(env, answerObject(spaceId, askId));
+}
+
 async function refreshLive(env: SpaceDeps, space: Space): Promise<void> {
 	if (!space.live) return;
-	for (const { askId } of space.live.questions)
-		await rewrite(env, answerObject(space.id, askId));
+	await renewAnswers(env, space.id, space.live.questions);
 	await claimPrograms(env, space.slug, space.live.programRefs);
 }
 

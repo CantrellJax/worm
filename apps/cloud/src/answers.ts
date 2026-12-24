@@ -59,6 +59,12 @@ interface Answer {
 	by?: { name: string; ref: string };
 }
 
+interface Stored {
+	answer: Answer;
+	etag: string;
+	shown?: string;
+}
+
 type AnswerEnv = {
 	MEDIA: R2Bucket;
 	ANSWER_LIMIT?: RateLimit;
@@ -86,6 +92,10 @@ const REFUSALS = {
 	changed: "This answer changed meanwhile. Try again.",
 	closed: "This question is closed and takes no more answers.",
 };
+const DIFFERENT =
+	"We already received a different answer to this question, so this one was not saved. Reload the page to see it.";
+const SHOWN = { from: 3000, until: 10 * 60 * 1000 };
+const VISIBLE = /[^\p{Z}\p{C}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u;
 const encoder = new TextEncoder();
 
 export function answerToken(readToken: string): Promise<string> {
@@ -315,10 +325,14 @@ async function stored(
 	env: AnswerEnv,
 	shareId: string,
 	askId: string,
-): Promise<{ answer: Answer; etag: string } | undefined> {
+): Promise<Stored | undefined> {
 	const object = await env.MEDIA.get(answerObject(shareId, askId));
 	if (!object) return;
-	return { answer: await object.json<Answer>(), etag: object.etag };
+	return {
+		answer: await object.json<Answer>(),
+		etag: object.etag,
+		shown: object.customMetadata?.shown,
+	};
 }
 
 function view(answer: Answer) {
@@ -390,7 +404,7 @@ async function save(
 	shareId: string,
 	askId: string,
 	given: Pick<Answer, "key" | "text" | "by">,
-	seen?: number,
+	seen: number,
 ): Promise<
 	| { answer: Answer; refused?: undefined }
 	| { answer?: Answer; refused: "recorded" | "changed" }
@@ -399,8 +413,7 @@ async function save(
 	const revision = earlier?.answer.revision ?? 0;
 	if (earlier?.answer.recordedAt !== undefined)
 		return { answer: earlier.answer, refused: "recorded" };
-	if (seen !== undefined && seen !== revision)
-		return { answer: earlier?.answer, refused: "changed" };
+	if (seen !== revision) return { answer: earlier?.answer, refused: "changed" };
 	const answer: Answer = {
 		shareId,
 		askId,
@@ -426,6 +439,45 @@ async function save(
 	};
 }
 
+function received(body: Record<string, unknown>, answer?: Answer): string {
+	const same =
+		(body.key ?? undefined) === answer?.key &&
+		cleanText(body.text) === answer?.text;
+	return same ? REFUSALS.recorded : DIFFERENT;
+}
+
+// A page does not say what it saw, so the server notes which browser it has
+// shown another person's answer. Published pages can repeat a refused save at
+// once by themselves; only a later one is somebody choosing again.
+async function shownTo(
+	request: Request,
+	env: AnswerEnv,
+	{ answer, etag, shown }: Stored,
+): Promise<boolean> {
+	const browser = await hash(
+		[
+			bearer(request),
+			request.headers.get("CF-Connecting-IP"),
+			request.headers.get("User-Agent"),
+		].join(" "),
+	);
+	const now = Date.now();
+	const [last, at] = shown?.split(" ") ?? [];
+	const since = last === browser ? now - Number(at) : Number.POSITIVE_INFINITY;
+	if (since >= SHOWN.from && since <= SHOWN.until) return true;
+	// The same bytes keep the same etag, so nobody else's save is disturbed.
+	if (since > SHOWN.until)
+		await env.MEDIA.put(
+			answerObject(answer.shareId, answer.askId),
+			JSON.stringify(answer),
+			{
+				customMetadata: { state: "pending", shown: `${browser} ${now}` },
+				onlyIf: { etagMatches: etag },
+			},
+		);
+	return false;
+}
+
 async function submit(
 	request: Request,
 	env: AnswerEnv,
@@ -434,19 +486,37 @@ async function submit(
 	const body = await readBody(request);
 	const askId = askOf(body);
 	const question = openQuestion(share, askId);
-	if (!question) {
-		if (!share.live)
-			throw new HttpError(400, "That question is not part of this page.");
-		const earlier = await stored(env, share.id, askId);
+	if (!question && !share.live)
+		throw new HttpError(400, "That question is not part of this page.");
+	const given = question && chosen(body, question);
+	const earlier = await stored(env, share.id, askId);
+	if (earlier?.answer.recordedAt !== undefined)
+		throw new HttpError(409, received(body, earlier.answer));
+	if (!given) throw new HttpError(409, REFUSALS.closed);
+	if (earlier?.answer.by && !(await shownTo(request, env, earlier))) {
+		const { by, key, text } = earlier.answer;
+		const label =
+			key === NEEDS_CONTEXT
+				? "I can't answer this"
+				: share.live?.questions
+						.find((item) => item.askId === askId)
+						?.choices.find((choice) => choice.key === key)?.label;
+		const answer = [label, text].filter(Boolean).join(": ");
+		// 412, because published pages repeat a 409 or lock the question on one.
 		throw new HttpError(
-			409,
-			earlier?.answer.recordedAt === undefined
-				? REFUSALS.closed
-				: REFUSALS.recorded,
+			412,
+			`${by.name} already answered this: “${answer}”. Yours was not saved. To replace it, choose or save again.`,
 		);
 	}
-	const saved = await save(env, share.id, askId, chosen(body, question));
-	if (saved.refused) throw new HttpError(409, REFUSALS[saved.refused]);
+	const seen = earlier?.answer.revision ?? 0;
+	const saved = await save(env, share.id, askId, given, seen);
+	if (saved.refused)
+		throw new HttpError(
+			409,
+			saved.refused === "recorded"
+				? received(body, saved.answer)
+				: REFUSALS.changed,
+		);
 	return response(pageView(saved.answer));
 }
 
@@ -501,6 +571,8 @@ async function programSubmit(
 	if (typeof ref !== "string" || !PERSON_REF.test(ref))
 		throw new HttpError(400, "Say who answered: by takes a name and a ref.");
 	const by = { name: plainLine(name, 80, "A name"), ref };
+	if (!VISIBLE.test(by.name))
+		throw new HttpError(400, "A name needs something visible in it.");
 	const question = openQuestion(space, askId);
 	if (!question) return refuse("closed");
 	const given = { ...chosen(body, question), by };

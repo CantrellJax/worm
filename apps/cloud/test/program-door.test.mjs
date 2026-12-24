@@ -15,6 +15,10 @@ const ASK_ONE = "01SYNTHETICASK00000000000A";
 const ASK_TWO = "01SYNTHETICASK00000000000B";
 const ASK_OLD = "01SYNTHETICASK00000000000C";
 const PERSON = { name: "Synthetic Chief", ref: "user_synthetic-1" };
+const RECORDED =
+	"This answer has already been recorded and can no longer change.";
+const DIFFERENT =
+	"We already received a different answer to this question, so this one was not saved. Reload the page to see it.";
 const encoder = new TextEncoder();
 const runtimes = [];
 let nextSlug = 1;
@@ -70,6 +74,7 @@ const api = async (path, init = {}) => {
 const answerToken = (key) =>
 	createHash("sha256").update(`share-answer/1:${key}`).digest("hex");
 
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const page = (text) =>
 	encoder.encode(`<!doctype html><title>x</title><p>${text}</p>`);
 
@@ -141,10 +146,10 @@ const answered = (extra = {}) => ({
 	...extra,
 });
 
-const web = (slug, key, body) =>
+const web = (slug, key, body, ip = freshIp()) =>
 	call(`/api/v1/spaces/${slug}/answers`, answerToken(key), {
 		...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
-		headers: { Origin: "null" },
+		headers: { Origin: "null", "CF-Connecting-IP": ip },
 	});
 
 const read = async (response, status = 200) => {
@@ -444,6 +449,9 @@ test("program door: a bad answer is 400 and stores nothing", async () => {
 		answered({ by: { name: "Synthetic Chief" } }),
 		answered({ by: { ...PERSON, name: "x".repeat(81) } }),
 		answered({ by: { ...PERSON, name: "two\nlines" } }),
+		...["\u200b", "\u3164\u2800", " \ud800 ", "\u0301"].map((name) =>
+			answered({ by: { ...PERSON, name } }),
+		),
 		answered({ by: { ...PERSON, ref: "x".repeat(65) } }),
 		answered({ by: { ...PERSON, ref: "a b" } }),
 	])
@@ -461,12 +469,14 @@ test("program door: a bad answer is 400 and stores nothing", async () => {
 		).status,
 		405,
 	);
-	await read(
-		await say(
-			id,
-			answered({ askId: ASK_TWO, key: "needs_context", text: "?" }),
-		),
-	);
+	for (const [revision, name] of ["李", "नेहा", "Zoë \u200d", "🙂"].entries()) {
+		const by = { ...PERSON, name };
+		const body = { askId: ASK_TWO, key: "needs_context", text: "?" };
+		const saved = await read(
+			await say(id, answered({ ...body, by, revision })),
+		);
+		assert.deepEqual(saved.by, { ...by, name: name.trim() });
+	}
 });
 
 test("one slot: the door and the page show and replace each other's answer until it is recorded", async () => {
@@ -481,9 +491,11 @@ test("one slot: the door and the page show and replace each other's answer until
 	assert.equal(JSON.stringify(onPage).includes(PERSON.ref), false);
 	assert.equal("programRefs" in onPage, false);
 
-	const second = await read(
-		await web(space.slug, space.key, { askId: ASK_ONE, key: "b" }),
-	);
+	const ip = freshIp();
+	const pick = { askId: ASK_ONE, key: "b" };
+	await read(await web(space.slug, space.key, pick, ip), 412);
+	await wait(3100);
+	const second = await read(await web(space.slug, space.key, pick, ip));
 	assert.equal(second.revision, 2);
 	assert.equal("by" in second, false);
 	const seen = await read(await door(id));
@@ -506,9 +518,7 @@ test("one slot: the door and the page show and replace each other's answer until
 			await web(space.slug, space.key, { askId: ASK_ONE, key: "b" }),
 			409,
 		),
-		{
-			error: "This answer has already been recorded and can no longer change.",
-		},
+		{ error: DIFFERENT },
 	);
 	const reader = await api(`/api/v1/spaces/${space.slug}/readers`, {
 		method: "POST",
@@ -565,11 +575,99 @@ test("a closed question takes no answer from either place", async () => {
 	);
 
 	await record(space, ASK_ONE, 1);
-	const received = await read(
-		await web(space.slug, space.key, { askId: ASK_ONE, key: "b" }),
-		409,
-	);
-	assert.match(received.error, /recorded/);
+	for (const [key, error] of [
+		["a", RECORDED],
+		["b", DIFFERENT],
+	])
+		assert.deepEqual(
+			await read(
+				await web(space.slug, space.key, { askId: ASK_ONE, key }),
+				409,
+			),
+			{ error },
+		);
+});
+
+test("one slot: a page never replaces another person's answer before showing it", async () => {
+	const id = randomUUID();
+	const space = await newSpace(setOf([id]));
+	await publish(space.slug, "v1");
+	const given = await read(await say(id, answered({ text: "Synthetic note" })));
+	const media = await runtime.getR2Bucket("MEDIA");
+	const slot = `answers/${space.id}/${ASK_ONE}.json`;
+	const before = await media.head(slot);
+	const pick = { askId: ASK_ONE, key: "b", text: null };
+	const [ip, other] = [freshIp(), freshIp()];
+
+	// Not 409: published pages repeat a 409 by themselves, or lock on one.
+	const refused = await read(await web(space.slug, space.key, pick, ip), 412);
+	assert.deepEqual(refused, {
+		error:
+			"Synthetic Chief already answered this: “Schedule one: Synthetic note”. Yours was not saved. To replace it, choose or save again.",
+	});
+	for (let again = 0; again < 3; again += 1)
+		assert.equal((await web(space.slug, space.key, pick, ip)).status, 412);
+	assert.deepEqual((await read(await door(id))).answers, [given]);
+	const after = await media.head(slot);
+	assert.equal(after.etag, before.etag);
+	assert.equal(after.customMetadata.state, "pending");
+	assert.equal(JSON.stringify(after.customMetadata).includes(ip), false);
+
+	await wait(3100);
+	assert.equal((await web(space.slug, space.key, pick, other)).status, 412);
+	assert.equal((await web(space.slug, space.key, pick, ip)).status, 412);
+	await wait(3100);
+	const mine = await read(await web(space.slug, space.key, pick, ip));
+	assert.deepEqual([mine.key, mine.revision], ["b", 2]);
+	assert.equal((await read(await door(id))).answers[0].by, null);
+	await read(await web(space.slug, space.key, { ...pick, key: "a" }, other));
+
+	// A newer answer from the app has to be shown again.
+	await read(await say(id, answered({ revision: 3 })));
+	assert.equal((await web(space.slug, space.key, pick, ip)).status, 412);
+	await read(await say(id, answered({ key: "b", revision: 4 })));
+});
+
+test("a page hears that its answer was recorded only when it was", async () => {
+	const space = await newSpace();
+	await publish(space.slug, "v1", [
+		{ askId: ASK_ONE, choices: ["a", "b"], allowText: true },
+	]);
+	const save = (body) =>
+		web(space.slug, space.key, { askId: ASK_ONE, ...body });
+	await read(await save({ key: "a", text: "Synthetic note" }));
+	await record(space, ASK_ONE, 1);
+	for (const [body, error] of [
+		[{ key: "a", text: " Synthetic note " }, RECORDED],
+		[{ key: "b", text: "Synthetic note" }, DIFFERENT],
+		[{ key: "a", text: null }, DIFFERENT],
+		[{ key: null, text: "Synthetic note" }, DIFFERENT],
+	])
+		assert.deepEqual(await read(await save(body), 409), { error });
+	assert.doesNotMatch(DIFFERENT, /recorded/);
+});
+
+test("a question joining the set renews its saved answer, and only then", async () => {
+	const space = await newSpace();
+	await publish(space.slug, "v1", [
+		{ askId: ASK_ONE, choices: ["a", "b"], allowText: true },
+	]);
+	await read(await web(space.slug, space.key, { askId: ASK_ONE, key: "a" }));
+	const media = await runtime.getR2Bucket("MEDIA");
+	const slot = `answers/${space.id}/${ASK_ONE}.json`;
+	const body = await (await media.get(slot)).text();
+	const renews = async (set) => {
+		const { uploaded } = await media.head(slot);
+		await wait(20);
+		await read(await put(space.slug, set));
+		assert.equal(await (await media.get(slot)).text(), body);
+		return (await media.head(slot)).uploaded > uploaded;
+	};
+	const without = setOf([], { questions: [question(ASK_TWO)] });
+	assert.equal(await renews(setOf([])), true);
+	assert.equal(await renews(setOf([])), false);
+	assert.equal(await renews(without), false);
+	assert.equal(await renews(setOf([])), true);
 });
 
 test("publishing keeps the live set and the saved answers", async () => {
@@ -582,7 +680,7 @@ test("publishing keeps the live set and the saved answers", async () => {
 	const kept = [`programs/${id}.json`, `answers/${space.id}/${ASK_ONE}.json`];
 	const uploaded = async (key) => (await media.head(key)).uploaded.getTime();
 	const written = await Promise.all(kept.map(uploaded));
-	await new Promise((resolve) => setTimeout(resolve, 20));
+	await wait(20);
 	assert.equal((await publish(space.slug, "v2")).version, 2);
 	assert.deepEqual(await read(await door(id)), before);
 	assert.equal(
