@@ -629,7 +629,7 @@ async function main() {
 			release();
 		}
 		console.log(
-			`answers: recorded ${answers.recorded}, skipped ${answers.skipped}, failed ${answers.failed}${answers.more ? "; more are waiting, run it again" : ""}`,
+			`answers: recorded ${answers.recorded}, waiting for a note ${answers.waiting}, skipped ${answers.skipped}, failed ${answers.failed}${answers.more ? "; more are waiting, run it again" : ""}`,
 		);
 		console.log(
 			`comments: recorded ${comments.recorded}, failed ${comments.failed}${comments.more ? "; more are waiting, run it again" : ""}`,
