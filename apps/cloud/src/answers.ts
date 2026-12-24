@@ -62,7 +62,6 @@ interface Answer {
 interface Stored {
 	answer: Answer;
 	etag: string;
-	shown?: string;
 }
 
 type AnswerEnv = {
@@ -94,7 +93,7 @@ const REFUSALS = {
 };
 const DIFFERENT =
 	"We already received a different answer to this question, so this one was not saved. Reload the page to see it.";
-const SHOWN = { from: 3000, until: 10 * 60 * 1000 };
+const SEEN_AFTER_MS = 1000;
 const VISIBLE = /[^\p{Z}\p{C}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u;
 const encoder = new TextEncoder();
 
@@ -328,11 +327,7 @@ async function stored(
 ): Promise<Stored | undefined> {
 	const object = await env.MEDIA.get(answerObject(shareId, askId));
 	if (!object) return;
-	return {
-		answer: await object.json<Answer>(),
-		etag: object.etag,
-		shown: object.customMetadata?.shown,
-	};
+	return { answer: await object.json<Answer>(), etag: object.etag };
 }
 
 function view(answer: Answer) {
@@ -404,16 +399,17 @@ async function save(
 	shareId: string,
 	askId: string,
 	given: Pick<Answer, "key" | "text" | "by">,
-	seen: number,
+	earlier: Stored | undefined,
+	seen?: number,
 ): Promise<
 	| { answer: Answer; refused?: undefined }
 	| { answer?: Answer; refused: "recorded" | "changed" }
 > {
-	const earlier = await stored(env, shareId, askId);
 	const revision = earlier?.answer.revision ?? 0;
 	if (earlier?.answer.recordedAt !== undefined)
 		return { answer: earlier.answer, refused: "recorded" };
-	if (seen !== revision) return { answer: earlier?.answer, refused: "changed" };
+	if (seen !== undefined && seen !== revision)
+		return { answer: earlier?.answer, refused: "changed" };
 	const answer: Answer = {
 		shareId,
 		askId,
@@ -446,35 +442,24 @@ function received(body: Record<string, unknown>, answer?: Answer): string {
 	return same ? REFUSALS.recorded : DIFFERENT;
 }
 
-// A page does not say what it saw, so the server notes which browser it has
-// shown another person's answer. Published pages can repeat a refused save at
-// once by themselves; only a later one is somebody choosing again.
+// A page does not say what it saw, so the server notes each browser it has
+// shown another person's answer. A published page can have its next save
+// already waiting; one that close behind the refusal is not a new choice.
 async function shownTo(
 	request: Request,
 	env: AnswerEnv,
-	{ answer, etag, shown }: Stored,
+	{ shareId, askId, revision }: Answer,
 ): Promise<boolean> {
 	const browser = await hash(
-		[
-			bearer(request),
-			request.headers.get("CF-Connecting-IP"),
-			request.headers.get("User-Agent"),
-		].join(" "),
+		`${bearer(request)} ${request.headers.get("User-Agent")}`,
 	);
-	const now = Date.now();
-	const [last, at] = shown?.split(" ") ?? [];
-	const since = last === browser ? now - Number(at) : Number.POSITIVE_INFINITY;
-	if (since >= SHOWN.from && since <= SHOWN.until) return true;
-	// The same bytes keep the same etag, so nobody else's save is disturbed.
-	if (since > SHOWN.until)
-		await env.MEDIA.put(
-			answerObject(answer.shareId, answer.askId),
-			JSON.stringify(answer),
-			{
-				customMetadata: { state: "pending", shown: `${browser} ${now}` },
-				onlyIf: { etagMatches: etag },
-			},
-		);
+	const note = `shown/${shareId}/${askId}/${revision}/${browser}`;
+	const shown = await env.MEDIA.head(note);
+	if (shown) return Date.now() - shown.uploaded.getTime() >= SEEN_AFTER_MS;
+	// The refusal must be read even if its note could not be written.
+	await env.MEDIA.put(note, "", {
+		onlyIf: { etagDoesNotMatch: "*" },
+	}).catch(() => undefined);
 	return false;
 }
 
@@ -493,7 +478,7 @@ async function submit(
 	if (earlier?.answer.recordedAt !== undefined)
 		throw new HttpError(409, received(body, earlier.answer));
 	if (!given) throw new HttpError(409, REFUSALS.closed);
-	if (earlier?.answer.by && !(await shownTo(request, env, earlier))) {
+	if (earlier?.answer.by && !(await shownTo(request, env, earlier.answer))) {
 		const { by, key, text } = earlier.answer;
 		const label =
 			key === NEEDS_CONTEXT
@@ -502,14 +487,17 @@ async function submit(
 						.find((item) => item.askId === askId)
 						?.choices.find((choice) => choice.key === key)?.label;
 		const answer = [label, text].filter(Boolean).join(": ");
+		// Tapping the choice already picked sends nothing on a published page.
+		const again = question?.allowText
+			? "press Save note"
+			: "pick another choice, then yours again";
 		// 412, because published pages repeat a 409 or lock the question on one.
 		throw new HttpError(
 			412,
-			`${by.name} already answered this: “${answer}”. Yours was not saved. To replace it, choose or save again.`,
+			`${by.name} already answered this: “${answer}”. Yours was not saved. To use yours instead, ${again}.`,
 		);
 	}
-	const seen = earlier?.answer.revision ?? 0;
-	const saved = await save(env, share.id, askId, given, seen);
+	const saved = await save(env, share.id, askId, given, earlier);
 	if (saved.refused)
 		throw new HttpError(
 			409,
@@ -576,7 +564,8 @@ async function programSubmit(
 	const question = openQuestion(space, askId);
 	if (!question) return refuse("closed");
 	const given = { ...chosen(body, question), by };
-	const saved = await save(env, space.id, askId, given, revision);
+	const earlier = await stored(env, space.id, askId);
+	const saved = await save(env, space.id, askId, given, earlier, revision);
 	return saved.refused
 		? refuse(saved.refused, saved.answer)
 		: response(programView(saved.answer));

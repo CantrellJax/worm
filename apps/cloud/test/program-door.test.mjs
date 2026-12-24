@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { createSpace, publishSpace } from "../scripts/questions.mjs";
 import { relay } from "../scripts/relay.mjs";
@@ -25,12 +25,47 @@ let nextSlug = 1;
 let nextIp = 1;
 const freshIp = () => `203.0.113.${nextIp++}`;
 
+// Passes straight through, unless a test asks for a later clock or slow storage.
+const WRAPPER = `import worker from "./worker.js";
+const now = Date.now;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export default {
+	fetch(request, env, ctx) {
+		const asked = request.headers.get("X-Test");
+		const { later = 0, get = 0, put = 0 } = asked ? JSON.parse(asked) : {};
+		Date.now = () => now() + later;
+		if (!get && !put) return worker.fetch(request, env, ctx);
+		const MEDIA = {
+			head: (...args) => env.MEDIA.head(...args),
+			async get(...args) {
+				const object = await env.MEDIA.get(...args);
+				await wait(get);
+				return object;
+			},
+			async put(...args) {
+				await wait(put);
+				return env.MEDIA.put(...args);
+			},
+		};
+		return worker.fetch(request, { ...env, MEDIA }, ctx);
+	},
+};`;
+
 function worker(bindings, ratelimits = {}) {
 	const runtime = new Miniflare(
 		convertV4MiniflareOptions({
 			name: `program-door-test-${runtimes.length}`,
-			modules: true,
-			scriptPath: fileURLToPath(new URL("../dist/index.js", import.meta.url)),
+			modules: [
+				{ type: "ESModule", path: "wrapper.js", contents: WRAPPER },
+				{
+					type: "ESModule",
+					path: "worker.js",
+					contents: readFileSync(
+						new URL("../dist/index.js", import.meta.url),
+						"utf8",
+					),
+				},
+			],
 			compatibilityDate: "2026-10-25",
 			r2Buckets: ["MEDIA"],
 			ratelimits,
@@ -146,10 +181,15 @@ const answered = (extra = {}) => ({
 	...extra,
 });
 
-const web = (slug, key, body, ip = freshIp()) =>
+const web = (slug, key, body, { ip = freshIp(), agent = "One", ...how } = {}) =>
 	call(`/api/v1/spaces/${slug}/answers`, answerToken(key), {
 		...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
-		headers: { Origin: "null", "CF-Connecting-IP": ip },
+		headers: {
+			Origin: "null",
+			"CF-Connecting-IP": ip,
+			"User-Agent": agent,
+			"X-Test": JSON.stringify(how),
+		},
 	});
 
 const read = async (response, status = 200) => {
@@ -491,11 +531,11 @@ test("one slot: the door and the page show and replace each other's answer until
 	assert.equal(JSON.stringify(onPage).includes(PERSON.ref), false);
 	assert.equal("programRefs" in onPage, false);
 
-	const ip = freshIp();
 	const pick = { askId: ASK_ONE, key: "b" };
-	await read(await web(space.slug, space.key, pick, ip), 412);
-	await wait(3100);
-	const second = await read(await web(space.slug, space.key, pick, ip));
+	await read(await web(space.slug, space.key, pick), 412);
+	const second = await read(
+		await web(space.slug, space.key, pick, { later: 5000 }),
+	);
 	assert.equal(second.revision, 2);
 	assert.equal("by" in second, false);
 	const seen = await read(await door(id));
@@ -597,35 +637,77 @@ test("one slot: a page never replaces another person's answer before showing it"
 	const slot = `answers/${space.id}/${ASK_ONE}.json`;
 	const before = await media.head(slot);
 	const pick = { askId: ASK_ONE, key: "b", text: null };
-	const [ip, other] = [freshIp(), freshIp()];
+	const save = (how) => web(space.slug, space.key, pick, how);
+	const count = async () =>
+		(await media.list({ prefix: `shown/${space.id}/` })).objects.length;
 
 	// Not 409: published pages repeat a 409 by themselves, or lock on one.
-	const refused = await read(await web(space.slug, space.key, pick, ip), 412);
-	assert.deepEqual(refused, {
+	assert.deepEqual(await read(await save(), 412), {
 		error:
-			"Synthetic Chief already answered this: “Schedule one: Synthetic note”. Yours was not saved. To replace it, choose or save again.",
+			"Synthetic Chief already answered this: “Schedule one: Synthetic note”. Yours was not saved. To use yours instead, press Save note.",
 	});
+	// A save that was already on its way is not somebody choosing again.
 	for (let again = 0; again < 3; again += 1)
-		assert.equal((await web(space.slug, space.key, pick, ip)).status, 412);
+		assert.equal((await save()).status, 412);
 	assert.deepEqual((await read(await door(id))).answers, [given]);
-	const after = await media.head(slot);
-	assert.equal(after.etag, before.etag);
-	assert.equal(after.customMetadata.state, "pending");
-	assert.equal(JSON.stringify(after.customMetadata).includes(ip), false);
+	assert.equal((await media.head(slot)).etag, before.etag);
+	assert.equal(await count(), 1);
 
-	await wait(3100);
-	assert.equal((await web(space.slug, space.key, pick, other)).status, 412);
-	assert.equal((await web(space.slug, space.key, pick, ip)).status, 412);
-	await wait(3100);
-	const mine = await read(await web(space.slug, space.key, pick, ip));
+	// Another browser is shown it too, and that costs the first one nothing.
+	assert.equal((await save({ agent: "Two", later: 5000 })).status, 412);
+	const mine = await read(await save({ later: 5000 }));
 	assert.deepEqual([mine.key, mine.revision], ["b", 2]);
 	assert.equal((await read(await door(id))).answers[0].by, null);
-	await read(await web(space.slug, space.key, { ...pick, key: "a" }, other));
+	await read(await save({ agent: "Three" }));
 
 	// A newer answer from the app has to be shown again.
 	await read(await say(id, answered({ revision: 3 })));
-	assert.equal((await web(space.slug, space.key, pick, ip)).status, 412);
+	assert.equal((await save({ later: 5000 })).status, 412);
 	await read(await say(id, answered({ key: "b", revision: 4 })));
+	assert.equal(await count(), 3);
+});
+
+test("one slot: once shown the answer, a page's next save goes in, from any address and at any time", async () => {
+	const id = randomUUID();
+	const space = await newSpace(setOf([id]));
+	await publish(space.slug, "v1");
+	const day = 24 * 60 * 60 * 1000;
+	for (const [turn, later] of [1000, 60 * 1000, 20 * day].entries()) {
+		const revision = turn * 2;
+		await read(await say(id, answered({ revision })));
+		const pick = { askId: ASK_ONE, key: "b" };
+		const save = (how) => web(space.slug, space.key, pick, how);
+		assert.equal((await save()).status, 412);
+		assert.equal((await read(await save({ later }))).revision, revision + 2);
+	}
+});
+
+test("one slot: a refusal says what works on a published page", async () => {
+	const id = randomUUID();
+	const space = await newSpace(
+		setOf([id], { questions: [question(ASK_ONE, { allowText: false })] }),
+	);
+	await publish(space.slug, "v1");
+	await read(await say(id, answered()));
+	const pick = { askId: ASK_ONE, key: "b" };
+	assert.deepEqual(await read(await web(space.slug, space.key, pick), 412), {
+		error:
+			"Synthetic Chief already answered this: “Schedule one”. Yours was not saved. To use yours instead, pick another choice, then yours again.",
+	});
+});
+
+test("two quick saves from one page meet only while one is being written", async () => {
+	const space = await newSpace();
+	await publish(space.slug, "v1", [
+		{ askId: ASK_ONE, choices: ["a", "b"], allowText: true },
+	]);
+	const save = (key) =>
+		web(space.slug, space.key, { askId: ASK_ONE, key }, { get: 400, put: 200 });
+	const first = save("a");
+	await wait(800);
+	const second = save("b");
+	assert.equal((await read(await first)).revision, 1);
+	assert.equal((await read(await second)).revision, 2);
 });
 
 test("a page hears that its answer was recorded only when it was", async () => {
