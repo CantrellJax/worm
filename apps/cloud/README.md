@@ -70,6 +70,8 @@ All JSON is bounded. Writes require `Authorization: Bearer <owner-upload-credent
 | POST /api/v1/spaces | Owner: make a review space (see [Review spaces](#review-spaces)) from `slug`, `title`, optional `description`, `comments` binding and `expiresInDays` (1–30, default 30); returns `url` with the key, shown only this once |
 | GET or DELETE /api/v1/spaces/SLUG | Owner: the space with its versions and readers, or revoke it |
 | POST /api/v1/spaces/SLUG/readers, DELETE /api/v1/spaces/SLUG/readers/READER_ID | Owner: a person-bound reader link (`name`), or end one |
+| PUT /api/v1/spaces/SLUG/questions | Owner: replace the space's live question set (see [Live questions and the program door](#live-questions-and-the-program-door)) |
+| GET or POST /api/v1/programs/PROGRAM_ID/answers | Program key: read a program's live questions, decided list and answers, or save one answer |
 | PUT or DELETE /api/v1/spaces/SLUG/card | Owner: set (PNG, at most 1 MiB) or remove the space's preview image |
 | GET or HEAD /SLUG/card | A live space's preview image, with no credential: the uploaded PNG, or the drawn card |
 | GET /api/v1/spaces/SLUG/versions/N | Owner: an earlier version's page, as a sandboxed download |
@@ -92,7 +94,7 @@ Playback URL for another app's video player: share link `https://HOST/s/ID#TOKEN
 
 The create response's link is not readable until completion. The viewer capability is distinct from the upload credential and stored as a hash. Possessing a viewing link never authorizes uploads or revocation. Revocation has an independent tombstone so a concurrent completion cannot restore access. Expiry is enforced on every read; the bucket lifecycle later removes stored objects. Clients verify the final media's size before reporting success, revoke incomplete/failed attempts, and keep local files.
 
-Supported media: video/mp4, image/png, image/jpeg and text/html. Maximum media size: 20 GB; 8 MiB for an HTML page. Link expiry: 1–30 days. Multipart size: 8 MiB. Raw traces, cookies, local configuration, API keys, notes and reports are not accepted as upload media. The current service has one administrative upload credential and an optional [publish-only key](#publish-only-key), not tenant accounts or a public upload form.
+Supported media: video/mp4, image/png, image/jpeg and text/html. Maximum media size: 20 GB; 8 MiB for an HTML page. Link expiry: 1–30 days. Multipart size: 8 MiB. Raw traces, cookies, local configuration, API keys, notes and reports are not accepted as upload media. The current service has one administrative upload credential, an optional [publish-only key](#publish-only-key) and an optional [program key](#live-questions-and-the-program-door), not tenant accounts or a public upload form.
 
 ## HTML pages
 
@@ -192,6 +194,22 @@ zm work comment --project zm -- zm-abc1 "REPLY [space comment gw-schedule/COMMEN
 node scripts/questions.mjs space-show gw-schedule
 node scripts/questions.mjs space-revoke gw-schedule
 ```
+
+### Live questions and the program door
+
+A space can hold its own question set, so questions open and close without publishing the page again, and an app can show the same questions and answers inside its own accounts.
+
+`PUT /api/v1/spaces/SLUG/questions` (owner credential only) takes `{questions, decided, programRefs}` and replaces the whole set:
+
+- `questions`: at most 20 of `{askId, question, choices: [{key, label}], recommended?, allowText}`, 2 to 4 choices keyed a to d; a question is at most 2,000 characters and a label 400. The list may be empty.
+- `decided`: at most 40 of `{askId, question, answer, note?, by, at?}`, `by` being `you` or `our team`; an answer is at most 400 characters and a note 4,000. An ask is in one list only.
+- `programRefs`: at most 20 program ids (UUIDs). An empty list closes the door below at once. A program is on one live space at a time (409).
+
+Publishing keeps the set, and never touches saved answers except to rewrite those of open questions, so the 31-day rule does not remove them. Setting the questions does the same for a question that joins the set. Once a space has a set, the set decides which questions take answers, whatever the page version binds; a question that has left it is refused with 409. The page's `GET .../answers` then also returns `questions` and `decided`, and `by: {name}` on an answer given through the door. A space without a set behaves as before.
+
+The door is `/api/v1/programs/PROGRAM_ID/answers`, opened only by the program key: `npx wrangler secret put PROGRAM_TOKEN` (at least 32 characters and different from the other two credentials; otherwise the door stays shut). That key opens nothing else, and no other credential opens the door. `GET` returns `{questions, decided, answers}`. `POST` takes `{askId, key?, text?, by: {name, ref}, revision}`, where `revision` is the one the person was looking at (0 for none), and returns the saved answer, or 409 with a `code`: `recorded`, `changed` (with the current `answer`) or `closed`. A program no live space lists is 404, whatever the reason. Each program takes about 300 requests a minute (`PROGRAM_LIMIT`).
+
+There is one answer per question and space, until the relay records it; then both places refuse a change. The door replaces an answer only when its `revision` is current. The page sends no revision, so its first save over an answer given through the door is refused with 412, naming the person, what they answered and how to replace it. The same browser's next save replaces it, from any address and however much later, unless the answer has changed since. A save within three seconds of that refusal is refused too: published pages can have one already waiting, and quick taps can arrive before the message is drawn. To know the browser, an empty object under `shown/` is named by a hash of its answer token and user agent, with the answer's revision; the 31-day rule removes it. A page save that differs from a recorded answer is told so, not that it was recorded. `by.ref`, the app's own id for the person, goes only to the door and the owner, never to the page.
 
 ### Films in a space
 

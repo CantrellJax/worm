@@ -10,6 +10,7 @@ import {
 	answerToken,
 	ownerAnswers,
 	parseQuestions,
+	programAnswers,
 	type Question,
 	recipientAnswers,
 } from "./answers";
@@ -35,6 +36,7 @@ import {
 	attachVersion,
 	type Caller,
 	checkPublishable,
+	programSpace,
 	publicSpace,
 	publishLimited,
 	type Space,
@@ -47,6 +49,7 @@ import {
 type RuntimeEnv = Env & {
 	UPLOAD_TOKEN?: string;
 	PUBLISH_TOKEN?: string;
+	PROGRAM_TOKEN?: string;
 	PUBLISH_COMMENTS_WORK_ITEM?: string;
 	PUBLISH_COMMENTS_PROJECT?: string;
 	PUBLISH_BRAND?: string;
@@ -186,6 +189,19 @@ async function caller(request: Request, env: RuntimeEnv): Promise<Caller> {
 		(await equal(token, env.PUBLISH_TOKEN));
 	if (publish) return { id: SELF_HOSTED_OWNER, publish: true };
 	return { id: await owner(request, env), publish: false };
+}
+
+// The program key opens only the program routes, and only when it is a
+// credential of its own: one equal to another key opens nothing here.
+async function programKey(request: Request, env: RuntimeEnv): Promise<void> {
+	const token = bearer(request);
+	const opens =
+		!!env.PROGRAM_TOKEN &&
+		env.PROGRAM_TOKEN.length >= 32 &&
+		(await equal(token, env.PROGRAM_TOKEN)) &&
+		!(await equal(token, env.UPLOAD_TOKEN ?? "")) &&
+		!(await equal(token, env.PUBLISH_TOKEN ?? ""));
+	if (!opens) throw new HttpError(401, "Invalid program credential.");
 }
 
 async function deny(request: Request, env: RuntimeEnv): Promise<never> {
@@ -1029,6 +1045,10 @@ async function route(request: Request, env: RuntimeEnv): Promise<Response> {
 			downloadPage: (share) => downloadPage(env, share),
 			putCard: (id, tombstone) => putCard(request, env, id, true, tombstone),
 		});
+	if (url.pathname.startsWith("/api/v1/programs/")) {
+		await programKey(request, env);
+		return programAnswers(request, env, url, (id) => programSpace(env, id));
+	}
 	if (url.pathname === "/healthz")
 		return response({ product: "capux", protocol: 1 });
 	if (url.pathname === "/api/v1/shares" && request.method === "POST")

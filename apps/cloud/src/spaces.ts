@@ -1,4 +1,10 @@
-import { answerToken, recipientAnswers } from "./answers";
+import {
+	answerObject,
+	answerToken,
+	type LiveSet,
+	parseLiveSet,
+	recipientAnswers,
+} from "./answers";
 import { BRANDS, knownBrand } from "./brands";
 import {
 	COMMENT_LIMITS,
@@ -13,6 +19,7 @@ import {
 	equal,
 	HttpError,
 	hash,
+	plainLine,
 	response,
 } from "./shared";
 
@@ -42,6 +49,7 @@ export interface Space {
 	readers: Reader[];
 	versions: SpaceVersion[];
 	comments?: CommentBinding;
+	live?: LiveSet;
 	days: number;
 	createdAt: number;
 	expiresAt: number;
@@ -118,6 +126,7 @@ const READER_LIMIT = 50;
 const DEFAULT_DAYS = 30;
 const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const BODY_LIMIT = 16 * 1024;
+const LIVE_SET_LIMIT = 1024 * 1024;
 
 export const validSlug = (slug: string) =>
 	slug.length >= SLUG_LENGTH.min &&
@@ -126,6 +135,7 @@ export const validSlug = (slug: string) =>
 	!RESERVED.has(slug);
 
 const spaceObject = (slug: string) => `spaces/${slug}.json`;
+const programObject = (program: string) => `programs/${program}.json`;
 const tombstone = (slug: string) => `revoked-spaces/${slug}`;
 
 // 128 random bits as exactly 22 base62 digits (62^22 > 2^128).
@@ -146,26 +156,14 @@ const readerId = () =>
 		byte.toString(16).padStart(2, "0"),
 	).join("");
 
-function plainLine(value: unknown, limit: number, label: string): string {
-	if (
-		typeof value !== "string" ||
-		// biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point
-		/[\u0000-\u001f\u007f-\u009f‪-‮⁦-⁩]/.test(value) ||
-		!value.trim() ||
-		value.trim().length > limit
-	)
-		throw new HttpError(
-			400,
-			`${label} is one plain line of at most ${limit} characters.`,
-		);
-	return value.trim();
-}
-
-async function readJson(request: Request): Promise<Record<string, unknown>> {
+async function readJson(
+	request: Request,
+	limit = BODY_LIMIT,
+): Promise<Record<string, unknown>> {
 	try {
 		const value: unknown = JSON.parse(
 			new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-				await boundedBody(request, BODY_LIMIT),
+				await boundedBody(request, limit),
 			),
 		);
 		if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -269,6 +267,43 @@ export const publicSpace = async (
 	env: SpaceDeps,
 	slug: string,
 ): Promise<Space | undefined> => liveSpace(await stored(env, slug));
+
+const lists = (space: Space | undefined, program: string) =>
+	!!space?.live?.programRefs.includes(program);
+
+// The pointer only finds the space; the space's own list decides, so taking a
+// program off it shuts the door whatever the pointer still says.
+export async function programSpace(
+	env: SpaceDeps,
+	program: string,
+): Promise<Space | undefined> {
+	const pointer = await env.MEDIA.get(programObject(program));
+	if (!pointer) return;
+	const { slug } = await pointer.json<{ slug: string }>();
+	const space = await publicSpace(env, slug);
+	return lists(space, program) ? space : undefined;
+}
+
+async function claimPrograms(
+	env: SpaceDeps,
+	slug: string,
+	programs: string[],
+): Promise<void> {
+	for (const program of programs) {
+		const key = programObject(program);
+		const pointer = await env.MEDIA.get(key);
+		const held = (await pointer?.json<{ slug: string }>())?.slug;
+		if (held && held !== slug && lists(await publicSpace(env, held), program))
+			throw new HttpError(409, "Another live space already has that program.");
+		const written = await env.MEDIA.put(key, JSON.stringify({ slug }), {
+			onlyIf: pointer
+				? { etagMatches: pointer.etag }
+				: { etagDoesNotMatch: "*" },
+		});
+		if (!written)
+			throw new HttpError(409, "The program changed meanwhile. Try again.");
+	}
+}
 
 const readerOf = async (space: Space, key: string) =>
 	KEY.test(key) ? match(space, await hash(key), "keyHash") : undefined;
@@ -467,6 +502,7 @@ function ownerView(space: Space, origin: string) {
 		comments: space.comments ?? null,
 		publishKey: space.publishKey ?? false,
 		brand: space.brand ?? null,
+		...(space.live ? { programRefs: space.live.programRefs } : {}),
 		days: space.days,
 		createdAt: space.createdAt,
 		expiresAt: space.expiresAt,
@@ -479,6 +515,25 @@ function ownerView(space: Space, origin: string) {
 			revokedAt: reader.revokedAt ?? null,
 		})),
 	};
+}
+
+async function setQuestions(
+	request: Request,
+	env: SpaceDeps,
+	slug: string,
+	ownerId: string,
+): Promise<Response> {
+	const { space: before } = await ownedSpace(env, slug, ownerId);
+	const live = parseLiveSet(await readJson(request, LIVE_SET_LIMIT));
+	await claimPrograms(env, slug, live.programRefs);
+	const had = new Set(before.live?.questions.map(({ askId }) => askId));
+	await renewAnswers(
+		env,
+		before.id,
+		live.questions.filter(({ askId }) => !had.has(askId)),
+	);
+	await update(env, slug, ownerId, (space) => ({ ...space, live }));
+	return response(live);
 }
 
 async function addReader(
@@ -580,8 +635,18 @@ export async function checkPublishable(
 }
 
 // R2's retention rule counts from each object's last write, so publishing
-// rewrites the comments still waiting for a reply to keep them past 31 days.
+// rewrites what the space still needs to keep it past 31 days.
 const REFRESH_LIMIT = COMMENT_LIMITS.waitingPerSpace;
+
+async function rewrite(env: SpaceDeps, key: string): Promise<void> {
+	const object = await env.MEDIA.get(key);
+	if (!object) return;
+	await env.MEDIA.put(key, await object.arrayBuffer(), {
+		httpMetadata: object.httpMetadata,
+		customMetadata: object.customMetadata,
+		onlyIf: { etagMatches: object.etag },
+	});
+}
 
 async function refreshWaiting(env: SpaceDeps, space: Space): Promise<void> {
 	let cursor: string | undefined;
@@ -596,27 +661,25 @@ async function refreshWaiting(env: SpaceDeps, space: Space): Promise<void> {
 			if (object.customMetadata?.state === "addressed") continue;
 			if (rewritten >= REFRESH_LIMIT) return;
 			rewritten += 1;
-			const current = await env.MEDIA.get(object.key);
-			if (!current) continue;
-			await env.MEDIA.put(object.key, await current.arrayBuffer(), {
-				customMetadata: current.customMetadata,
-				onlyIf: { etagMatches: current.etag },
-			});
+			await rewrite(env, object.key);
 		}
 		cursor = page.truncated ? page.cursor : undefined;
 	} while (cursor);
 }
 
-// An uploaded preview image outlives the retention rule the same way.
-async function refreshCard(env: SpaceDeps, space: Space): Promise<void> {
-	const key = `cards/${space.id}`;
-	const card = await env.MEDIA.get(key);
-	if (!card) return;
-	await env.MEDIA.put(key, await card.arrayBuffer(), {
-		httpMetadata: card.httpMetadata,
-		customMetadata: card.customMetadata,
-		onlyIf: { etagMatches: card.etag },
-	});
+async function renewAnswers(
+	env: SpaceDeps,
+	spaceId: string,
+	questions: { askId: string }[],
+): Promise<void> {
+	for (const { askId } of questions)
+		await rewrite(env, answerObject(spaceId, askId));
+}
+
+async function refreshLive(env: SpaceDeps, space: Space): Promise<void> {
+	if (!space.live) return;
+	await renewAnswers(env, space.id, space.live.questions);
+	await claimPrograms(env, space.slug, space.live.programRefs);
 }
 
 export async function attachVersion(
@@ -644,9 +707,10 @@ export async function attachVersion(
 		};
 	});
 	if (!version) throw new HttpError(500, "The version was not recorded.");
-	// The version is already live; a storage error while extending comment
-	// retention must not fail the publish and leave the client revoking it.
-	await refreshCard(env, space).catch(() => undefined);
+	// The version is already live; a storage error while extending retention
+	// must not fail the publish and leave the client revoking it.
+	await rewrite(env, `cards/${space.id}`).catch(() => undefined);
+	await refreshLive(env, space).catch(() => undefined);
 	await refreshWaiting(env, space).catch(() => undefined);
 	return { space, version };
 }
@@ -677,6 +741,7 @@ function recipientShare(
 		ready: true,
 		...(space.comments ? { comments: space.comments } : {}),
 		...(share.questions ? { questions: share.questions } : {}),
+		...(space.live ? { live: space.live } : {}),
 		space: {
 			slug: space.slug,
 			version: version.n,
@@ -742,7 +807,7 @@ export async function spaces(
 		);
 	}
 	const found =
-		/^\/api\/v1\/spaces\/([a-z0-9-]{1,40})(?:\/(access|metadata|page|card|comments|answers|readers(?:\/([a-f0-9]{8}))?|versions\/(\d{1,6})|(media|captions)\/(\d{1,6})))?$/.exec(
+		/^\/api\/v1\/spaces\/([a-z0-9-]{1,40})(?:\/(access|metadata|page|card|comments|answers|questions|readers(?:\/([a-f0-9]{8}))?|versions\/(\d{1,6})|(media|captions)\/(\d{1,6})))?$/.exec(
 			url.pathname,
 		);
 	if (!found) throw new HttpError(404, "Not found.");
@@ -751,6 +816,7 @@ export async function spaces(
 	if (
 		!action ||
 		action === "card" ||
+		action === "questions" ||
 		action.startsWith("readers") ||
 		versionNumber
 	) {
@@ -777,6 +843,8 @@ export async function spaces(
 			await env.MEDIA.delete(`cards/${space.id}`);
 			return new Response(null, { status: 204 });
 		}
+		if (action === "questions" && request.method === "PUT")
+			return setQuestions(request, env, slug, ownerId);
 		if (action === "readers" && request.method === "POST")
 			return addReader(request, env, slug, ownerId, routes.origin);
 		if (reader && READER_ID.test(reader) && request.method === "DELETE")
@@ -805,7 +873,11 @@ export async function spaces(
 			if (!space || !author) throw new HttpError(404, UNAVAILABLE);
 			const { share, version } = await current(space, routes);
 			const view = recipientShare(space, share, version, author);
-			if (action === "comments" ? !view.comments : !view.questions?.length)
+			if (
+				action === "comments"
+					? !view.comments
+					: !(view.questions?.length || view.live)
+			)
 				throw new HttpError(404, UNAVAILABLE);
 			return view;
 		};
@@ -842,7 +914,7 @@ export async function spaces(
 			version: version.n,
 			publishedAt: version.publishedAt,
 			expiresAt: space.expiresAt,
-			questions: !!share.questions?.length && !author.by,
+			questions: !!(share.questions?.length || space.live) && !author.by,
 			comments: !!space.comments,
 			captions:
 				share.contentType === VIDEO &&
