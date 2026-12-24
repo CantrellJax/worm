@@ -60,9 +60,17 @@ function sentText(answer) {
 	);
 }
 
-/** "I can't answer this" as the contact's own words, for a relay that may not send an ask back. */
-const cantAnswer = (answer) =>
-	["I can't answer this.", answer.text].filter(Boolean).join(" ");
+/** The most zm takes of an answer, and the most a page does (src/answers.ts). */
+const TEXT_BYTES = 2000;
+
+/**
+ * "I can't answer this" as the contact's own words, for a relay that may not
+ * send an ask back. A note too long to take the sentence as well goes alone.
+ */
+function cantAnswer({ text }) {
+	const said = ["I can't answer this.", text].filter(Boolean).join(" ");
+	return Buffer.byteLength(said) > TEXT_BYTES ? text : said;
+}
 
 /**
  * `contact` is who the ask is held for: zm takes a CI job's answer only when it
