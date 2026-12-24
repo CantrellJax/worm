@@ -12,6 +12,7 @@
 	},
 	"devDependencies": {
 		"esbuild": "0.28.2",
+		"jsdom": "27.0.1",
 		"miniflare": "5.20261019.2-beta",
 		"rrweb-player": "2.2.0",
 		"typescript": "5.8.3",

@@ -783,6 +783,41 @@ test("publishing keeps the live set and the saved answers", async () => {
 	assert.equal(meta.questions, true);
 });
 
+test("an answer whose question left the set reads back on the page with the words it answered", async () => {
+	const id = randomUUID();
+	const space = await newSpace(setOf([id]));
+	await publish(space.slug, "v1");
+	await read(
+		await web(space.slug, space.key, { askId: ASK_ONE, key: "b", text: "why" }),
+	);
+	await read(
+		await web(space.slug, space.key, { askId: ASK_TWO, key: "needs_context" }),
+	);
+	const shown = async () =>
+		Object.fromEntries(
+			(await read(await web(space.slug, space.key))).answers.map(
+				({ askId, answeredAt, ...answer }) => [askId, answer],
+			),
+		);
+	const open = await shown();
+	assert.deepEqual(open[ASK_ONE], {
+		key: "b",
+		text: "why",
+		revision: 1,
+		recorded: false,
+	});
+	await record(space, ASK_TWO, 1);
+	await read(await put(space.slug, setOf([id], { questions: [] })));
+	const { question: asked } = question(ASK_ONE);
+	assert.deepEqual(await shown(), {
+		[ASK_ONE]: { ...open[ASK_ONE], question: asked, choice: "Schedule two" },
+		[ASK_TWO]: { ...open[ASK_TWO], recorded: true, question: asked },
+	});
+	assert.deepEqual((await read(await door(id))).answers, []);
+	const listed = await api(`/api/v1/answers?share=${space.id}`);
+	assert.equal("question" in listed.answers[0], false);
+});
+
 test("a space with no live set reads and answers exactly as before", async () => {
 	const space = await newSpace();
 	await publish(space.slug, "v1", [
