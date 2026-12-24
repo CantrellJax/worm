@@ -43,6 +43,7 @@ async function open(t, questions, read) {
 	const dom = new JSDOM(render({ title: "Synthetic", questions }), {
 		url: `https://sharing.test/api/v1/spaces/x/page#answer=${TOKEN}`,
 		runScripts: "dangerously",
+		pretendToBeVisual: true,
 		beforeParse(window) {
 			window.TextEncoder = TextEncoder;
 			window.fetch = async (_url, { method, body }) => {

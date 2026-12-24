@@ -136,27 +136,131 @@ button:disabled{background:#a1a1a6}
 .status{font-size:.92em;color:#515154}
 .status.saved{color:#1b7f3b;font-weight:600}
 .status.error{color:#b00020}
-.count{font-size:.85em;color:#86868b}`;
+.count{font-size:.85em;color:#86868b}
+h2{font-size:1.1em;margin:28px 0 0}
+.asked{font-weight:600;white-space:pre-wrap;margin:0 0 8px}
+.said{margin:0;font-weight:500}
+.note{margin:4px 0 0;white-space:pre-wrap}
+p.status{margin:8px 0 0}
+#decided{overflow-wrap:anywhere}`;
 
 // One constant script, so the server's per-script hash never depends on the
-// questions; everything it needs is read from the markup.
+// questions; everything it needs is read from the markup, or from the space's
+// live set when it has one. That set can change under a reader, so a card they
+// have something unsent in is never moved, replaced or removed.
 const SCRIPT = `(function(){
 var token=(/(?:^#|&)answer=([0-9a-f]{64})(?:&|$)/.exec(location.hash)||[])[1];
 var endpoint=location.pathname.replace(/\\/page$/,"/answers");
-var sections=[].slice.call(document.querySelectorAll("section.q"));
-function status(s,text,kind){var el=s.querySelector(".status");el.textContent=text;el.className="status"+(kind?" "+kind:"");}
-function lock(s,locked){[].forEach.call(s.querySelectorAll("input,textarea,button"),function(el){el.disabled=locked;});}
+var CANT="I can't answer this";
+var list=document.getElementById("questions"),closed=document.getElementById("decided"),lead=document.getElementById("lead"),notice=document.getElementById("notice");
+var reads=0,built={};
+function all(query,root){return [].slice.call(root.querySelectorAll(query));}
+function el(tag,props,kids){var e=document.createElement(tag);Object.keys(props).forEach(function(key){e[key]=props[key];});(kids||[]).forEach(function(kid){e.append(kid);});return e;}
+function status(s,text,kind){var line=s.querySelector(".status");line.textContent=text;line.className="status"+(kind?" "+kind:"");}
+function box(s){return s.querySelector("textarea");}
+function typed(s){return box(s)&&s.dataset.edited?box(s).value.trim():"";}
+function unsent(s){return s.dataset.busy||s.dataset.changed||typed(s)||(box(s)&&box(s)===document.activeElement);}
+function lock(s,on){all("input,button",s).forEach(function(e){e.disabled=on;});if(box(s)){box(s).readOnly=on&&!!typed(s);box(s).disabled=on&&!typed(s);}}
 function call(method,body){return fetch(endpoint,{method:method,credentials:"omit",headers:body?{"Authorization":"Bearer "+token,"Content-Type":"application/json"}:{"Authorization":"Bearer "+token},body:body?JSON.stringify(body):undefined}).then(function(r){return r.json().catch(function(){return{};}).then(function(j){if(!r.ok){var e=new Error(j.error||"Could not save. Try again.");e.status=r.status;throw e;}return j;});});}
-function show(s,a){if(a.key){var input=s.querySelector('input[value="'+a.key+'"]');if(input)input.checked=true;}var box=s.querySelector("textarea");if(box&&a.text!==null&&document.activeElement!==box)box.value=a.text;if(a.recorded){lock(s,true);status(s,"Saved and received. Thank you.","saved");}else status(s,"Saved","saved");}
-function save(s){var picked=s.querySelector("input:checked");var box=s.querySelector("textarea");var text=box?box.value.trim():"";if(!picked&&!text){status(s,"Pick a choice or write an answer.","error");return;}var body={askId:s.dataset.ask};if(picked)body.key=picked.value;if(text)body.text=text;status(s,"Saving\\u2026");call("POST",body).then(function(a){show(s,a);}).catch(function(e){if(e.status===409)lock(s,true);status(s,e.message,"error");});}
-sections.forEach(function(s){
-[].forEach.call(s.querySelectorAll("input[type=radio]"),function(input){input.addEventListener("change",function(){save(s);});});
-var box=s.querySelector("textarea");var button=s.querySelector("button");var count=s.querySelector(".count");
-if(box){box.addEventListener("input",function(){var n=new TextEncoder().encode(box.value).length;count.textContent=n+" / 2000";status(s,"Not saved yet");});}
-if(button)button.addEventListener("click",function(){save(s);});
+function show(s,a){
+var picked=s.querySelector("input:checked"),mine=box(s)&&s.dataset.edited&&box(s).value.trim()!==(a.text||"");
+var lost=(mine&&typed(s))||(s.dataset.changed&&picked&&picked.value!==a.key);
+s.revision=a.revision;if(!lost)delete s.dataset.changed;
+all("input",s).forEach(function(input){input.checked=input.value===a.key;});
+if(box(s)&&!mine){delete s.dataset.edited;if(box(s).value.trim()!==(a.text||""))box(s).value=a.text||"";}
+if(a.recorded){lock(s,true);status(s,lost?"We already received an answer to this. Yours was not saved.":"Saved and received. Thank you.",lost?"error":"saved");}
+else if(!mine)status(s,"Saved"+(a.by?" \\u00b7 "+a.by.name:""),"saved");
+}
+function save(s){
+if(s.dataset.busy){s.dataset.again="1";return;}
+var picked=s.querySelector("input:checked"),text=box(s)?box(s).value.trim():"";
+if(!picked&&!text){status(s,"Pick a choice or write an answer.","error");return;}
+var body={askId:s.dataset.ask};if(picked)body.key=picked.value;if(text)body.text=text;
+s.dataset.busy=s.dataset.changed="1";status(s,"Saving\\u2026");
+call("POST",body).then(function(a){if(s.dataset.again)return;delete s.dataset.changed;if(box(s)&&box(s).value.trim()===text)delete s.dataset.edited;show(s,a);}).catch(function(e){status(s,e.message,"error");if(e.status===409)load();}).finally(function(){delete s.dataset.busy;if(s.dataset.again){delete s.dataset.again;save(s);}});
+}
+function wire(s){
+all("input[type=radio]",s).forEach(function(input){input.addEventListener("change",function(){save(s);});});
+if(box(s))box(s).addEventListener("input",function(){s.dataset.edited="1";s.querySelector(".count").textContent=new TextEncoder().encode(box(s).value).length+" / 2000";status(s,"Not saved yet");});
+if(s.querySelector("button"))s.querySelector("button").addEventListener("click",function(){save(s);});
+return s;
+}
+function build(q){
+var parts=[el("legend",{})];
+q.choices.concat({key:"needs_context",label:CANT+(q.allowText?" (say why below)":"")}).forEach(function(choice){
+var cant=choice.key==="needs_context";
+var words=el("span",{},cant?[choice.label]:[el("span",{className:"key",textContent:choice.key+")"})," "+choice.label]);
+if(choice.key===q.recommended)words.append(el("span",{className:"tag",textContent:"Suggested"}));
+parts.push(el("label",{className:"choice"+(cant?" cant":"")},[el("input",{type:"radio",name:"q-"+q.askId,value:choice.key}),words]));
 });
-if(!token){document.getElementById("notice").hidden=false;sections.forEach(function(s){lock(s,true);});return;}
-call("GET").then(function(r){(r.answers||[]).forEach(function(a){var s=sections.filter(function(x){return x.dataset.ask===a.askId;})[0];if(s)show(s,a);});}).catch(function(e){document.getElementById("notice").textContent=e.message;document.getElementById("notice").hidden=false;});
+var line=el("span",{className:"status"}),row=[line];line.setAttribute("role","status");line.setAttribute("aria-live","polite");
+if(q.allowText){var note=el("textarea",{maxLength:2000,placeholder:"Anything to add? (optional)"});note.setAttribute("aria-label","Your answer in your own words");parts.push(note);row=[el("button",{type:"button",textContent:"Save note"}),line,el("span",{className:"count"})];}
+var s=el("section",{className:"q"},[el("fieldset",{},parts.concat(el("div",{className:"row"},row)))]);
+s.dataset.ask=q.askId;
+return wire(s);
+}
+function place(questions){
+var had=[].slice.call(list.children),old={};
+had.forEach(function(s){old[s.dataset.ask]=s;});
+var cards=questions.map(function(q){var s=old[q.askId]||build(q);s.question=q.question;delete old[q.askId];return s;});
+had.forEach(function(s,i){if(!old[s.dataset.ask])return;if(unsent(s))cards.splice(i,0,s);else s.remove();});
+if(cards.some(function(s,i){return list.children[i]!==s;})){
+var at=cards.findIndex(function(s){return s.contains(document.activeElement);});
+cards.forEach(function(s,i){if(i<at)cards[at].before(s);else if(i!==at)list.append(s);});
+}
+cards.forEach(function(s,i){s.querySelector("legend").textContent=(i+1)+". "+s.question;});
+}
+function when(at){var day=new Date(at||NaN);return isNaN(day)?"":" on "+day.toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"});}
+function follow(set,answers){
+var open={},done={},cards=[],waiting=[];
+set.questions.forEach(function(q){open[q.askId]=q;});
+set.decided.forEach(function(d){done[d.askId]=d;});
+var again=function(a,question){return set.questions.concat(set.decided).some(function(x){return x.askId!==a.askId&&x.question===question;});};
+var said=function(a){return a.key==="needs_context"?CANT:a.choice||(built[a.askId]&&built[a.askId].labels[a.key])||"";};
+var card=function(question,lines){return el("section",{className:"q"},[el("p",{className:"asked",textContent:question})].concat(lines.filter(function(line){return line[1];}).map(function(line){return el("p",{className:line[0],textContent:line[1]});})));};
+var early=function(a){var words=[said(a),a.text].filter(Boolean).join(": ");return "We closed this before we received "+(a.by?a.by.name+"\\u2019s":"your")+" answer"+(words?": \\u201c"+words+"\\u201d":".");};
+var late={},cant={};
+answers.forEach(function(a){
+var d=done[a.askId],question=d?d.question:a.question||(built[a.askId]&&built[a.askId].question);
+if(open[a.askId]||!question)return;
+if(!a.recorded){if(d&&d.by==="you"&&d.answer===said(a)&&(d.note||"")===(a.text||""))return;late[a.askId]=a;if(!d)cards.push(card(question,[["status","This question is closed."],["status",early(a)]]));}
+else if(a.key==="needs_context"&&(!d||d.by==="you")&&!again(a,question)){cant[a.askId]=a;waiting.push(card(question,[["said",CANT],["note",a.text],["status",(a.by?a.by.name:"You")+" answered"+when(a.answeredAt)+". Waiting on us."]]));}
+});
+var decided=set.decided.filter(function(d){return !cant[d.askId];}).map(function(d){return card(d.question,[["said",d.answer],["note",d.by==="you"?d.note:""],["status",(d.by==="you"?"You answered":"Our team answered")+when(d.at)],["status",late[d.askId]?early(late[d.askId]):""]]);}).concat(cards);
+place(set.questions);
+all("section",list).forEach(function(s){
+if(s.dataset.busy)return;
+if(!open[s.dataset.ask]){s.dataset.shut="1";lock(s,true);status(s,(done[s.dataset.ask]?"This was already answered.":"This question is closed.")+(typed(s)||s.dataset.changed?" Not saved.":""),"error");}
+else if(s.dataset.shut){delete s.dataset.shut;lock(s,false);status(s,typed(s)||s.dataset.changed?"Not saved yet":"");}
+});
+closed.replaceChildren.apply(closed,waiting.concat(decided.length?[el("h2",{textContent:"Decided"})]:[],decided));
+lead.hidden=!set.questions.length&&closed.children.length+list.children.length>0;
+lead.textContent=list.children.length?leadText:"No questions right now.";
+}
+function load(){
+var read=++reads;
+call("GET").then(function(r){
+if(read!==reads)return;
+var answers=r.answers||[];
+notice.hidden=true;
+if(Array.isArray(r.questions)&&Array.isArray(r.decided))follow(r,answers);
+answers.forEach(function(a){
+var s=all("section",list).filter(function(x){return x.dataset.ask===a.askId;})[0];
+if(s&&!s.dataset.busy&&!s.dataset.shut&&a.revision>=(s.revision||0)&&(a.recorded||!s.dataset.changed))show(s,a);
+});
+}).catch(function(e){if(read!==reads)return;notice.textContent=e.message;notice.hidden=false;});
+}
+var leadText=lead.textContent;
+all("section",list).forEach(function(s){
+var labels={};
+all("label",s).forEach(function(label){var key=label.querySelector(".key");if(key)labels[label.querySelector("input").value]=key.nextSibling.textContent.trim();});
+built[s.dataset.ask]={question:s.querySelector("legend").textContent.replace(/^\\d+\\. /,""),labels:labels};
+wire(s);
+if(!token)lock(s,true);
+});
+if(!token){notice.hidden=false;return;}
+load();
+document.addEventListener("visibilitychange",function(){if(!document.hidden)load();});
 })();`;
 
 export function render(spec) {
@@ -188,8 +292,11 @@ ${box}${row}</fieldset></section>`;
 <style>${STYLE}</style></head><body><main>
 <h1>${escape(page.title)}</h1>
 ${page.intro ? `<p class="intro">${escape(page.intro)}</p>\n` : ""}<p class="notice" id="notice" hidden>Open the full link from your message to answer these questions.</p>
-<p class="intro">Each answer saves when you tap a choice. You can change it until it has been received.</p>
-${page.html ? `<div class="extra">${page.html}</div>\n` : ""}${questions}
+<p class="intro" id="lead">Each answer saves when you tap a choice. You can change it until it has been received.</p>
+${page.html ? `<div class="extra">${page.html}</div>\n` : ""}<div id="questions">
+${questions}
+</div>
+<div id="decided"></div>
 </main><script>${SCRIPT}</script></body></html>
 `;
 }

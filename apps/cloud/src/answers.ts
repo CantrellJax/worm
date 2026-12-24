@@ -57,6 +57,7 @@ interface Answer {
 	answeredAt: number;
 	recordedAt?: number;
 	by?: { name: string; ref: string };
+	asked?: { question: string; choice?: string };
 }
 
 interface Stored {
@@ -242,8 +243,9 @@ export function parseLiveSet(body: Record<string, unknown>): LiveSet {
 	return { questions, decided, programRefs };
 }
 
+const answerPrefix = (shareId: string) => `answers/${shareId}/`;
 export const answerObject = (shareId: string, askId: string) =>
-	`answers/${shareId}/${askId}.json`;
+	`${answerPrefix(shareId)}${askId}.json`;
 
 export function allowedOrigin(request: Request): string | undefined {
 	const origin = request.headers.get("Origin");
@@ -372,6 +374,20 @@ function openQuestion(
 	return found && { ...found, choices: found.choices.map(({ key }) => key) };
 }
 
+function wordsOf(
+	{ live }: Pick<AnswerShare, "live">,
+	askId: string,
+	key?: string,
+): Answer["asked"] {
+	const found = live?.questions.find((item) => item.askId === askId);
+	return (
+		found && {
+			question: found.question,
+			choice: found.choices.find((choice) => choice.key === key)?.label,
+		}
+	);
+}
+
 function chosen(
 	body: Record<string, unknown>,
 	question: Question,
@@ -398,7 +414,7 @@ async function save(
 	env: AnswerEnv,
 	shareId: string,
 	askId: string,
-	given: Pick<Answer, "key" | "text" | "by">,
+	given: Pick<Answer, "key" | "text" | "by" | "asked">,
 	earlier: Stored | undefined,
 	seen?: number,
 ): Promise<
@@ -483,9 +499,7 @@ async function submit(
 		const label =
 			key === NEEDS_CONTEXT
 				? "I can't answer this"
-				: share.live?.questions
-						.find((item) => item.askId === askId)
-						?.choices.find((choice) => choice.key === key)?.label;
+				: wordsOf(share, askId, key)?.choice;
 		const answer = [label, text].filter(Boolean).join(": ");
 		// Tapping the choice already picked sends nothing on a published page.
 		const again = question?.allowText
@@ -497,7 +511,8 @@ async function submit(
 			`${by.name} already answered this: “${answer}”. Yours was not saved. To use yours instead, ${again}.`,
 		);
 	}
-	const saved = await save(env, share.id, askId, given, earlier);
+	const asked = wordsOf(share, askId, given.key);
+	const saved = await save(env, share.id, askId, { ...given, asked }, earlier);
 	if (saved.refused)
 		throw new HttpError(
 			409,
@@ -522,13 +537,26 @@ async function savedAnswers(
 
 async function current(env: AnswerEnv, share: AnswerShare): Promise<Response> {
 	const { questions = [], live } = share;
-	const answers = await savedAnswers(env, share.id, [
-		...questions,
-		...(live?.questions ?? []),
-	]);
+	if (!live) {
+		const answers = await savedAnswers(env, share.id, questions);
+		return response({ answers: answers.map(pageView) });
+	}
+	// An answer outlives its question's place in the set, and then carries the
+	// words it answered, so the page can still say what became of it.
+	const prefix = answerPrefix(share.id);
+	const { objects } = await env.MEDIA.list({ prefix });
+	const answers = await savedAnswers(
+		env,
+		share.id,
+		objects.map(({ key }) => ({ askId: key.slice(prefix.length, -5) })),
+	);
 	return response({
-		answers: answers.map(pageView),
-		...(live ? { questions: live.questions, decided: live.decided } : {}),
+		answers: answers.map((answer) => ({
+			...pageView(answer),
+			...(openQuestion(share, answer.askId) ? {} : answer.asked),
+		})),
+		questions: live.questions,
+		decided: live.decided,
 	});
 }
 
@@ -563,7 +591,8 @@ async function programSubmit(
 		throw new HttpError(400, "A name needs something visible in it.");
 	const question = openQuestion(space, askId);
 	if (!question) return refuse("closed");
-	const given = { ...chosen(body, question), by };
+	const picked = chosen(body, question);
+	const given = { ...picked, by, asked: wordsOf(space, askId, picked.key) };
 	const earlier = await stored(env, space.id, askId);
 	const saved = await save(env, space.id, askId, given, earlier, revision);
 	return saved.refused
@@ -675,7 +704,7 @@ async function list(env: AnswerEnv, url: URL): Promise<Response> {
 			400,
 			"Use share=ID, state=pending, recorded or all, and after=the next value from a previous page.",
 		);
-	const prefix = share ? `answers/${share}/` : "answers/";
+	const prefix = share ? answerPrefix(share) : "answers/";
 	const keys: string[] = [];
 	let cursor: string | undefined;
 	let more = false;
