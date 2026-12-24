@@ -135,6 +135,43 @@ test("questions page: a list that changes takes no typed words with it", async (
 	assert.deepEqual(page.asked(), ["ONE", "NEW", "TWO"]);
 });
 
+test("questions page: new words under the same ask id come with their own choices", async (t) => {
+	const swapped = ask("ONE", {
+		question: "The other way round?",
+		choices: [
+			{ key: "a", label: "No" },
+			{ key: "b", label: "Yes" },
+		],
+	});
+	const live = { answers: [], questions: [swapped], decided: [] };
+	const page = await open(t, [ask("ONE")], live);
+	assert.deepEqual(page.asked(), ["ONE"]);
+	assert.match(
+		page.card("ONE").textContent,
+		/1\. The other way round\?a\) Nob\) Yes/,
+	);
+	const typed = page.type("ONE", "words for this one");
+	page.server.read = {
+		...live,
+		answers: [saved("ONE")],
+		questions: [ask("ONE")],
+	};
+	await page.back();
+	assert.deepEqual(page.asked(), ["ONE", "ONE"]);
+	const [old, now] = page.document.querySelectorAll("#questions section");
+	assert.equal(old.querySelector("textarea"), typed);
+	assert.equal(typed.value, "words for this one");
+	assert.equal(typed.readOnly, true);
+	assert.match(
+		old.textContent,
+		/The other way round\?.*We changed this question\. Not saved\./s,
+	);
+	assert.match(now.textContent, /2\. Made-up question ONE\?.*Saved/s);
+	assert.equal(now.querySelector("textarea").value, "");
+	assert.equal(now.querySelector("input:checked").value, "b");
+	assert.equal(old.querySelector("input:checked"), null);
+});
+
 test("questions page: an answer we closed first is said, and one they could not give waits on us", async (t) => {
 	const page = await open(t, [ask("ONE")], {
 		answers: [
@@ -147,11 +184,20 @@ test("questions page: an answer we closed first is said, and one they could not 
 				question: "Hard one?",
 			}),
 			saved("OURS", { recorded: true, question: "Received?", choice: "No" }),
+			saved("WROTE", { key: null, text: "in my words" }),
 		],
 		questions: [],
-		decided: [closed("ONE")],
+		decided: [
+			closed("ONE"),
+			closed("WROTE", {
+				answer: "Answered in writing",
+				note: "in my words",
+				by: "you",
+			}),
+		],
 	});
-	const [waiting, one, gone, ...rest] = page.answered();
+	const [waiting, one, wrote, gone, ...rest] = page.answered();
+	assert.doesNotMatch(wrote, /We closed this/);
 	assert.match(
 		waiting,
 		/Hard one\?.*I can't answer this.*ask the director.*Waiting on us/,

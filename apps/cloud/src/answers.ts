@@ -388,6 +388,34 @@ function wordsOf(
 	);
 }
 
+const sameJson = (one: unknown, other: unknown) =>
+	JSON.stringify(one) === JSON.stringify(other);
+
+// An ask keeps its words: an open page still shows them, and a saved answer was
+// given to them, so new words under the old id would turn a "yes" into a "no".
+export async function keepsWords(
+	env: AnswerEnv,
+	shareId: string,
+	before: LiveSet | undefined,
+	live: LiveSet,
+): Promise<void> {
+	for (const { askId, question, choices } of live.questions) {
+		const was = before?.questions.find((item) => item.askId === askId);
+		const answer = was
+			? undefined
+			: (await stored(env, shareId, askId))?.answer;
+		if (
+			(was && !sameJson([was.question, was.choices], [question, choices])) ||
+			(answer?.asked &&
+				!sameJson(answer.asked, wordsOf({ live }, askId, answer.key)))
+		)
+			throw new HttpError(
+				409,
+				`Question ${askId} has other words than before. Ask a reworded question under a new ask id.`,
+			);
+	}
+}
+
 function chosen(
 	body: Record<string, unknown>,
 	question: Question,
@@ -545,11 +573,10 @@ async function current(env: AnswerEnv, share: AnswerShare): Promise<Response> {
 	// words it answered, so the page can still say what became of it.
 	const prefix = answerPrefix(share.id);
 	const { objects } = await env.MEDIA.list({ prefix });
-	const answers = await savedAnswers(
-		env,
-		share.id,
-		objects.map(({ key }) => ({ askId: key.slice(prefix.length, -5) })),
-	);
+	const answers = await savedAnswers(env, share.id, [
+		...live.questions,
+		...objects.map(({ key }) => ({ askId: key.slice(prefix.length, -5) })),
+	]);
 	return response({
 		answers: answers.map((answer) => ({
 			...pageView(answer),

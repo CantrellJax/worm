@@ -191,19 +191,20 @@ q.choices.concat({key:"needs_context",label:CANT+(q.allowText?" (say why below)"
 var cant=choice.key==="needs_context";
 var words=el("span",{},cant?[choice.label]:[el("span",{className:"key",textContent:choice.key+")"})," "+choice.label]);
 if(choice.key===q.recommended)words.append(el("span",{className:"tag",textContent:"Suggested"}));
-parts.push(el("label",{className:"choice"+(cant?" cant":"")},[el("input",{type:"radio",name:"q-"+q.askId,value:choice.key}),words]));
+parts.push(el("label",{className:"choice"+(cant?" cant":"")},[el("input",{type:"radio",name:"q-"+q.askId+"-"+reads,value:choice.key}),words]));
 });
 var line=el("span",{className:"status"}),row=[line];line.setAttribute("role","status");line.setAttribute("aria-live","polite");
 if(q.allowText){var note=el("textarea",{maxLength:2000,placeholder:"Anything to add? (optional)"});note.setAttribute("aria-label","Your answer in your own words");parts.push(note);row=[el("button",{type:"button",textContent:"Save note"}),line,el("span",{className:"count"})];}
 var s=el("section",{className:"q"},[el("fieldset",{},parts.concat(el("div",{className:"row"},row)))]);
-s.dataset.ask=q.askId;
+s.dataset.ask=q.askId;s.question=q.question;
 return wire(s);
 }
+function words(s){return [s.dataset.ask,s.question,!!box(s)].concat(all("label",s).map(function(label){return label.textContent;})).join("\\n");}
 function place(questions){
 var had=[].slice.call(list.children),old={};
-had.forEach(function(s){old[s.dataset.ask]=s;});
-var cards=questions.map(function(q){var s=old[q.askId]||build(q);s.question=q.question;delete old[q.askId];return s;});
-had.forEach(function(s,i){if(!old[s.dataset.ask])return;if(unsent(s))cards.splice(i,0,s);else s.remove();});
+had.forEach(function(s){old[words(s)]=s;});
+var cards=questions.map(function(q){var made=build(q),s=old[words(made)]||made;s.closed=false;delete old[words(s)];return s;});
+had.forEach(function(s,i){if(old[words(s)]!==s)return;s.closed=true;if(unsent(s))cards.splice(i,0,s);else s.remove();});
 if(cards.some(function(s,i){return list.children[i]!==s;})){
 var at=cards.findIndex(function(s){return s.contains(document.activeElement);});
 cards.forEach(function(s,i){if(i<at)cards[at].before(s);else if(i!==at)list.append(s);});
@@ -223,14 +224,14 @@ var late={},cant={};
 answers.forEach(function(a){
 var d=done[a.askId],question=d?d.question:a.question||(built[a.askId]&&built[a.askId].question);
 if(open[a.askId]||!question)return;
-if(!a.recorded){if(d&&d.by==="you"&&d.answer===said(a)&&(d.note||"")===(a.text||""))return;late[a.askId]=a;if(!d)cards.push(card(question,[["status","This question is closed."],["status",early(a)]]));}
+if(!a.recorded){if(d&&d.by==="you"&&(!a.key||d.answer===said(a))&&(d.note||"")===(a.text||""))return;late[a.askId]=a;if(!d)cards.push(card(question,[["status","This question is closed."],["status",early(a)]]));}
 else if(a.key==="needs_context"&&(!d||d.by==="you")&&!again(a,question)){cant[a.askId]=a;waiting.push(card(question,[["said",CANT],["note",a.text],["status",(a.by?a.by.name:"You")+" answered"+when(a.answeredAt)+". Waiting on us."]]));}
 });
 var decided=set.decided.filter(function(d){return !cant[d.askId];}).map(function(d){return card(d.question,[["said",d.answer],["note",d.by==="you"?d.note:""],["status",(d.by==="you"?"You answered":"Our team answered")+when(d.at)],["status",late[d.askId]?early(late[d.askId]):""]]);}).concat(cards);
 place(set.questions);
 all("section",list).forEach(function(s){
 if(s.dataset.busy)return;
-if(!open[s.dataset.ask]){s.dataset.shut="1";lock(s,true);status(s,(done[s.dataset.ask]?"This was already answered.":"This question is closed.")+(typed(s)||s.dataset.changed?" Not saved.":""),"error");}
+if(s.closed){s.dataset.shut="1";lock(s,true);status(s,(done[s.dataset.ask]?"This was already answered.":open[s.dataset.ask]?"We changed this question.":"This question is closed.")+(typed(s)||s.dataset.changed?" Not saved.":""),"error");}
 else if(s.dataset.shut){delete s.dataset.shut;lock(s,false);status(s,typed(s)||s.dataset.changed?"Not saved yet":"");}
 });
 closed.replaceChildren.apply(closed,waiting.concat(decided.length?[el("h2",{textContent:"Decided"})]:[],decided));
@@ -245,8 +246,8 @@ var answers=r.answers||[];
 notice.hidden=true;
 if(Array.isArray(r.questions)&&Array.isArray(r.decided))follow(r,answers);
 answers.forEach(function(a){
-var s=all("section",list).filter(function(x){return x.dataset.ask===a.askId;})[0];
-if(s&&!s.dataset.busy&&!s.dataset.shut&&a.revision>=(s.revision||0)&&(a.recorded||!s.dataset.changed))show(s,a);
+var s=all("section",list).filter(function(x){return x.dataset.ask===a.askId&&!x.closed;})[0];
+if(s&&!s.dataset.busy&&a.revision>=(s.revision||0)&&(a.recorded||!s.dataset.changed))show(s,a);
 });
 }).catch(function(e){if(read!==reads)return;notice.textContent=e.message;notice.hidden=false;});
 }
@@ -254,7 +255,8 @@ var leadText=lead.textContent;
 all("section",list).forEach(function(s){
 var labels={};
 all("label",s).forEach(function(label){var key=label.querySelector(".key");if(key)labels[label.querySelector("input").value]=key.nextSibling.textContent.trim();});
-built[s.dataset.ask]={question:s.querySelector("legend").textContent.replace(/^\\d+\\. /,""),labels:labels};
+s.question=s.querySelector("legend").textContent.replace(/^\\d+\\. /,"");
+built[s.dataset.ask]={question:s.question,labels:labels};
 wire(s);
 if(!token)lock(s,true);
 });
