@@ -1,6 +1,7 @@
 import {
 	answerObject,
 	answerToken,
+	keepsWords,
 	type LiveSet,
 	parseLiveSet,
 	recipientAnswers,
@@ -525,6 +526,7 @@ async function setQuestions(
 ): Promise<Response> {
 	const { space: before } = await ownedSpace(env, slug, ownerId);
 	const live = parseLiveSet(await readJson(request, LIVE_SET_LIMIT));
+	await keepsWords(env, before.id, before.live, live);
 	await claimPrograms(env, slug, live.programRefs);
 	const had = new Set(before.live?.questions.map(({ askId }) => askId));
 	await renewAnswers(

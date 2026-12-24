@@ -108,6 +108,8 @@ The page is served with its own Content Security Policy instead of the site's, i
 
 A page share can carry questions for its one recipient, each bound to a zm ask, and take their answers on the page: a choice, an optional written answer (at most 2,000 bytes), or "I can't answer this" (`needs_context`).
 
+In a space with a live question set (below), the page follows that set on load and when its tab is shown again: a closed question moves under Decided, a new one appears, and a card with something unsent in it stays put, with the words it was written for. An answer whose question closed before it was recorded says so, and a recorded "I can't answer this" stays listed as waiting until the same question is open or decided again. Without a set, or when the read fails, the page shows the questions it was built with.
+
 Build and share one from a JSON spec, with no external assets:
 
 ```sh
@@ -205,7 +207,7 @@ A space can hold its own question set, so questions open and close without publi
 - `decided`: at most 40 of `{askId, question, answer, note?, by, at?}`, `by` being `you` or `our team`; an answer is at most 400 characters and a note 4,000. An ask is in one list only.
 - `programRefs`: at most 20 program ids (UUIDs). An empty list closes the door below at once. A program is on one live space at a time (409).
 
-Publishing keeps the set, and never touches saved answers except to rewrite those of open questions, so the 31-day rule does not remove them. Setting the questions does the same for a question that joins the set. Once a space has a set, the set decides which questions take answers, whatever the page version binds; a question that has left it is refused with 409. The page's `GET .../answers` then also returns `questions` and `decided`, and `by: {name}` on an answer given through the door. A space without a set behaves as before.
+Publishing keeps the set, and never touches saved answers except to rewrite those of open questions, so the 31-day rule does not remove them. Setting the questions does the same for a question that joins the set. Once a space has a set, the set decides which questions take answers, whatever the page version binds; a question that has left it is refused with 409. A question keeps its words for as long as it has its ask id: a set that gives an open or already answered ask another question or other choices is refused with 409, so ask a reworded one under a new id. The page's `GET .../answers` then also returns `questions` and `decided`, and `by: {name}` on an answer given through the door. It lists every answer the space still holds; one whose question has left `questions` carries the `question` and `choice` it answered, saved with the answer (an answer saved before this has neither). A space without a set behaves as before.
 
 The door is `/api/v1/programs/PROGRAM_ID/answers`, opened only by the program key: `npx wrangler secret put PROGRAM_TOKEN` (at least 32 characters and different from the other two credentials; otherwise the door stays shut). That key opens nothing else, and no other credential opens the door. `GET` returns `{questions, decided, answers}`. `POST` takes `{askId, key?, text?, by: {name, ref}, revision}`, where `revision` is the one the person was looking at (0 for none), and returns the saved answer, or 409 with a `code`: `recorded`, `changed` (with the current `answer`) or `closed`. A program no live space lists is 404, whatever the reason. Each program takes about 300 requests a minute (`PROGRAM_LIMIT`).
 

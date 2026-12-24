@@ -783,6 +783,93 @@ test("publishing keeps the live set and the saved answers", async () => {
 	assert.equal(meta.questions, true);
 });
 
+test("an answer whose question left the set reads back on the page with the words it answered", async () => {
+	const id = randomUUID();
+	const space = await newSpace(setOf([id]));
+	await publish(space.slug, "v1");
+	await read(
+		await web(space.slug, space.key, { askId: ASK_ONE, key: "b", text: "why" }),
+	);
+	await read(
+		await web(space.slug, space.key, { askId: ASK_TWO, key: "needs_context" }),
+	);
+	const shown = async () =>
+		Object.fromEntries(
+			(await read(await web(space.slug, space.key))).answers.map(
+				({ askId, answeredAt, ...answer }) => [askId, answer],
+			),
+		);
+	const open = await shown();
+	assert.deepEqual(open[ASK_ONE], {
+		key: "b",
+		text: "why",
+		revision: 1,
+		recorded: false,
+	});
+	await record(space, ASK_TWO, 1);
+	await read(await put(space.slug, setOf([id], { questions: [] })));
+	const { question: asked } = question(ASK_ONE);
+	assert.deepEqual(await shown(), {
+		[ASK_ONE]: { ...open[ASK_ONE], question: asked, choice: "Schedule two" },
+		[ASK_TWO]: { ...open[ASK_TWO], recorded: true, question: asked },
+	});
+	assert.deepEqual((await read(await door(id))).answers, []);
+	const listed = await api(`/api/v1/answers?share=${space.id}`);
+	assert.equal("question" in listed.answers[0], false);
+});
+
+test("a question keeps its words for as long as it has its ask id", async () => {
+	const space = await newSpace(setOf([]));
+	await publish(space.slug, "v1");
+	await read(await web(space.slug, space.key, { askId: ASK_ONE, key: "a" }));
+	const swapped = question(ASK_ONE, {
+		choices: [
+			{ key: "a", label: "Schedule two" },
+			{ key: "b", label: "Schedule one" },
+		],
+	});
+	const reworded = question(ASK_ONE, { question: "Which should it not use?" });
+	const others = [question(ASK_TWO, { allowText: false })];
+	const refuses = async () => {
+		for (const changed of [swapped, reworded]) {
+			const set = setOf([], { questions: [changed, ...others] });
+			const { error } = await read(await put(space.slug, set), 409);
+			assert.match(error, new RegExp(`${ASK_ONE}.*new ask id`));
+		}
+	};
+	await refuses();
+	// Gone from the set, its saved answer still goes with the old words.
+	await read(await put(space.slug, setOf([], { questions: others })));
+	await refuses();
+	const same = question(ASK_ONE, { recommended: "a", allowText: false });
+	await read(
+		await put(space.slug, setOf([], { questions: [same, ...others] })),
+	);
+});
+
+test("a page read holds an open question's answer however many others the space holds", async () => {
+	const space = await newSpace(setOf([]));
+	await publish(space.slug, "v1");
+	const last = "zzzz-synthetic-ask";
+	const set = setOf([], { questions: [question(last)] });
+	await read(await put(space.slug, set));
+	await read(await web(space.slug, space.key, { askId: last, key: "a" }));
+	const media = await runtime.getR2Bucket("MEDIA");
+	const { objects } = await media.list({ prefix: `answers/${space.id}/` });
+	const body = await (await media.get(objects[0].key)).text();
+	for (let at = 0; at < 1000; at += 100)
+		await Promise.all(
+			Array.from({ length: 100 }, (_, i) =>
+				media.put(
+					`answers/${space.id}/a${at + i}.json`,
+					JSON.stringify({ ...JSON.parse(body), askId: `a${at + i}` }),
+				),
+			),
+		);
+	const { answers } = await read(await web(space.slug, space.key));
+	assert.ok(answers.some(({ askId }) => askId === last));
+});
+
 test("a space with no live set reads and answers exactly as before", async () => {
 	const space = await newSpace();
 	await publish(space.slug, "v1", [
