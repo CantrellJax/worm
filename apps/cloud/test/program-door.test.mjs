@@ -826,7 +826,11 @@ test("the relay records an answer given through the door", async () => {
 					output: JSON.stringify({ id: args.at(-1), status: "open" }),
 				}
 			: { ok: true, output: "{}" };
-	const summary = await relay(api, zm, { share: space.id, log: () => {} });
+	const summary = await relay(api, zm, {
+		share: space.id,
+		settleMs: 0,
+		log: () => {},
+	});
 	assert.equal(summary.recorded, 1);
 	const { answers } = await read(await door(id));
 	assert.equal(answers[0].recorded, true);

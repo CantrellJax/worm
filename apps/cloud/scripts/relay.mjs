@@ -5,6 +5,8 @@ const ASK_ID = /^[0-9A-Za-z_][0-9A-Za-z_-]{0,63}$/;
 const SHARE_ID = /^[a-f0-9-]{36}$/;
 const KEYS = new Set(["a", "b", "c", "d", "needs_context"]);
 const PAGE_LIMIT = 50;
+/** A page saves a choice the moment it is picked and its note with a later press, and a recorded answer takes no more changes. */
+const SETTLE_MS = 10 * 60_000;
 
 export function zmCli(bin = process.env.ZM_BIN ?? "zm") {
 	return (args) => {
@@ -85,11 +87,17 @@ function sameDecision(decision, answer) {
 export async function relay(
 	api,
 	zm,
-	{ share, dryRun = false, log = console.log } = {},
+	{ share, dryRun = false, log = console.log, settleMs = SETTLE_MS } = {},
 ) {
 	const query = new URLSearchParams({ state: "pending" });
 	if (share) query.set("share", share);
-	const summary = { recorded: 0, skipped: 0, failed: 0, more: false };
+	const summary = {
+		recorded: 0,
+		waiting: 0,
+		skipped: 0,
+		failed: 0,
+		more: false,
+	};
 	for (let page = 0; ; page += 1) {
 		if (page === PAGE_LIMIT) {
 			summary.more = true;
@@ -100,6 +108,10 @@ export async function relay(
 			if (!validAnswer(answer)) {
 				log("FAILED an answer the server returned is malformed; skipped");
 				summary.failed += 1;
+				continue;
+			}
+			if (Math.abs(Date.now() - answer.answeredAt) < settleMs) {
+				summary.waiting += 1;
 				continue;
 			}
 			await relayOne(api, zm, answer, { dryRun, log, summary });

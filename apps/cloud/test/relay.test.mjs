@@ -153,13 +153,18 @@ test("relay answers each pending ask as the contact, marks it recorded, and reco
 	const dry = await relay(api, zm, {
 		share: id,
 		dryRun: true,
+		settleMs: 0,
 		log: (l) => lines.push(l),
 	});
 	assert.equal(dry.recorded, 0);
 	assert.ok(calls.every((args) => args[1] === "show"));
 	assert.equal((await api(`/api/v1/answers?share=${id}`)).answers.length, 4);
 
-	const first = await relay(api, zm, { share: id, log: (l) => lines.push(l) });
+	const first = await relay(api, zm, {
+		share: id,
+		settleMs: 0,
+		log: (l) => lines.push(l),
+	});
 	assert.deepEqual(
 		{ recorded: first.recorded, skipped: first.skipped, failed: first.failed },
 		{ recorded: 3, skipped: 1, failed: 0 },
@@ -199,9 +204,34 @@ test("relay answers each pending ask as the contact, marks it recorded, and reco
 	);
 
 	calls.length = 0;
-	const again = await relay(api, zm, { share: id, log: () => {} });
+	const again = await relay(api, zm, { share: id, settleMs: 0, log: () => {} });
 	assert.equal(again.recorded, 0);
 	assert.equal(calls.filter((args) => args[1] === "answer").length, 0);
+});
+
+test("a choice waits ten minutes for its note, and the two are recorded together", async (t) => {
+	const asks = { ASKN: heldAsk("ASKN", "Made-up question with a note?") };
+	const { zm, calls } = fakeZm(asks);
+	const spec = specFromAsks(zm, ["ASKN"]);
+	calls.length = 0;
+	const shared = await sharePage(api, ORIGIN, spec, { days: 1 });
+	const id = await answer(shared.link, "ASKN", { key: "b" });
+	const pass = () => relay(api, zm, { share: id, log: () => {} });
+
+	const early = await pass();
+	assert.deepEqual([early.recorded, early.waiting], [0, 1]);
+	assert.equal(calls.length, 0);
+
+	await answer(shared.link, "ASKN", { key: "b", text: "Made-up detail" });
+	const written = Date.now();
+	const clock = t.mock.method(Date, "now", () => written + 9 * 60_000);
+	assert.equal((await pass()).waiting, 1);
+	clock.mock.mockImplementation(() => written - 5_000);
+	assert.equal((await pass()).waiting, 1, "a clock behind the server's");
+	clock.mock.mockImplementation(() => written + 11 * 60_000);
+	const late = await pass();
+	assert.deepEqual([late.recorded, late.waiting], [1, 0]);
+	assert.equal(asks.ASKN.decision.text, "Made-up detail");
 });
 
 test("relay re-run after zm took the answer but marking failed only marks it", async () => {
@@ -213,7 +243,11 @@ test("relay re-run after zm took the answer but marking failed only marks it", a
 	const id = await answer(shared.link, "ASK9", { key: "a" });
 	zm(answerArgs({ askId: "ASK9", key: "a", text: null }));
 	calls.length = 0;
-	const result = await relay(api, zm, { share: id, log: () => {} });
+	const result = await relay(api, zm, {
+		share: id,
+		settleMs: 0,
+		log: () => {},
+	});
 	assert.equal(result.recorded, 1);
 	assert.equal(calls.filter((args) => args[1] === "answer").length, 0);
 });
@@ -244,7 +278,7 @@ test("relay pages past answers it has to skip, and zm's own text cleaning does n
 				key: "a",
 				...(id === "ASKZ" ? { text: "Yes\u200b please" } : {}),
 			});
-	const first = await relay(api, zm, { log: () => {} });
+	const first = await relay(api, zm, { settleMs: 0, log: () => {} });
 	assert.equal(first.skipped >= 45, true);
 	assert.equal(asks.ASKZ.decision.decision, "a");
 	assert.equal(asks.ASKZ.decision.text, "Yes please");
@@ -261,7 +295,7 @@ test("relay pages past answers it has to skip, and zm's own text cleaning does n
 	});
 	zm(answerArgs({ askId: "ASKY", key: "b", text: "Fine\u200b by me" }));
 	calls.length = 0;
-	const rerun = await relay(api, zm, { share: id, log: () => {} });
+	const rerun = await relay(api, zm, { share: id, settleMs: 0, log: () => {} });
 	assert.equal(rerun.recorded, 1);
 	assert.equal(calls.filter((args) => args[1] === "answer").length, 0);
 });
