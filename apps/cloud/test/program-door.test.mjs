@@ -1,0 +1,665 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { convertV4MiniflareOptions, Miniflare } from "miniflare";
+import { createSpace, publishSpace } from "../scripts/questions.mjs";
+import { relay } from "../scripts/relay.mjs";
+
+const owner = "synthetic-owner-token-with-at-least-32-bytes";
+const publisher = "synthetic-publish-token-with-at-least-32-bytes";
+const program = "synthetic-program-token-with-at-least-32-bytes";
+const unknown = "synthetic-unknown-token-with-at-least-32-bytes";
+const ORIGIN = "https://sharing.test";
+const ASK_ONE = "01SYNTHETICASK00000000000A";
+const ASK_TWO = "01SYNTHETICASK00000000000B";
+const ASK_OLD = "01SYNTHETICASK00000000000C";
+const PERSON = { name: "Synthetic Chief", ref: "user_synthetic-1" };
+const encoder = new TextEncoder();
+const runtimes = [];
+let nextSlug = 1;
+let nextIp = 1;
+const freshIp = () => `203.0.113.${nextIp++}`;
+
+function worker(bindings, ratelimits = {}) {
+	const runtime = new Miniflare(
+		convertV4MiniflareOptions({
+			name: `program-door-test-${runtimes.length}`,
+			modules: true,
+			scriptPath: fileURLToPath(new URL("../dist/index.js", import.meta.url)),
+			compatibilityDate: "2026-10-25",
+			r2Buckets: ["MEDIA"],
+			ratelimits,
+			bindings,
+		}),
+	);
+	runtimes.push(runtime);
+	return runtime;
+}
+
+let runtime;
+before(() => {
+	runtime = worker({
+		UPLOAD_TOKEN: owner,
+		PUBLISH_TOKEN: publisher,
+		PROGRAM_TOKEN: program,
+	});
+});
+after(async () => {
+	for (const each of runtimes) await each.dispose();
+});
+
+const call = (path, token, init = {}, on = runtime) =>
+	on.dispatchFetch(`${ORIGIN}${path}`, {
+		redirect: "manual",
+		...init,
+		headers: {
+			...(token ? { Authorization: `Bearer ${token}` } : {}),
+			"CF-Connecting-IP": freshIp(),
+			...init.headers,
+		},
+	});
+
+const api = async (path, init = {}) => {
+	const response = await call(path, owner, init);
+	const body = response.status === 204 ? {} : await response.json();
+	if (!response.ok) throw new Error(`${response.status} ${body.error}`);
+	return body;
+};
+
+const answerToken = (key) =>
+	createHash("sha256").update(`share-answer/1:${key}`).digest("hex");
+
+const page = (text) =>
+	encoder.encode(`<!doctype html><title>x</title><p>${text}</p>`);
+
+const question = (askId, extra = {}) => ({
+	askId,
+	question: "Which made-up schedule should the test team use?",
+	choices: [
+		{ key: "a", label: "Schedule one" },
+		{ key: "b", label: "Schedule two" },
+	],
+	recommended: "b",
+	allowText: true,
+	...extra,
+});
+const DECIDED = {
+	askId: ASK_OLD,
+	question: "Should the synthetic report go out weekly?",
+	answer: "Yes",
+	note: "Synthetic note",
+	by: "our team",
+	at: "2026-12-20T10:00:00.000Z",
+};
+const setOf = (programRefs, extra = {}) => ({
+	questions: [question(ASK_ONE), question(ASK_TWO, { allowText: false })],
+	decided: [DECIDED],
+	programRefs,
+	...extra,
+});
+
+const put = (slug, body, token = owner) =>
+	call(`/api/v1/spaces/${slug}/questions`, token, {
+		method: "PUT",
+		body: JSON.stringify(body),
+	});
+
+async function newSpace(set) {
+	const slug = `door-space-${nextSlug++}`;
+	const created = await createSpace(api, { slug, title: "Synthetic review" });
+	if (set) {
+		const response = await put(slug, set);
+		assert.equal(response.status, 200, await response.clone().text());
+	}
+	return { slug, id: created.id, key: created.url.split("#")[1] };
+}
+
+const publish = (slug, text, questions) =>
+	publishSpace(api, ORIGIN, slug, page(text), {
+		title: "Synthetic review",
+		...(questions ? { questions } : {}),
+	});
+
+const door = (id, token = program, on = runtime) =>
+	call(`/api/v1/programs/${id}/answers`, token, {}, on);
+const say = (id, body, token = program, on = runtime) =>
+	call(
+		`/api/v1/programs/${id}/answers`,
+		token,
+		{
+			method: "POST",
+			body: typeof body === "string" ? body : JSON.stringify(body),
+		},
+		on,
+	);
+const answered = (extra = {}) => ({
+	askId: ASK_ONE,
+	key: "a",
+	by: PERSON,
+	revision: 0,
+	...extra,
+});
+
+const web = (slug, key, body) =>
+	call(`/api/v1/spaces/${slug}/answers`, answerToken(key), {
+		...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+		headers: { Origin: "null" },
+	});
+
+const read = async (response, status = 200) => {
+	assert.equal(response.status, status, await response.clone().text());
+	return response.json();
+};
+const raw = async (response) => ({
+	status: response.status,
+	text: await response.text(),
+});
+const record = (space, askId, revision) =>
+	api(`/api/v1/answers/${space.id}/${askId}/recorded`, {
+		method: "POST",
+		body: JSON.stringify({ revision }),
+	});
+
+async function editSpace(slug, change) {
+	const media = await runtime.getR2Bucket("MEDIA");
+	const key = `spaces/${slug}.json`;
+	const space = await (await media.get(key)).json();
+	await media.put(key, JSON.stringify({ ...space, ...change }));
+}
+
+test("program door: only the program token opens it", async () => {
+	const id = randomUUID();
+	const space = await newSpace(setOf([id]));
+	await publish(space.slug, "v1");
+	await read(await door(id));
+	const reader = await api(`/api/v1/spaces/${space.slug}/readers`, {
+		method: "POST",
+		body: JSON.stringify({ name: "Synthetic reader" }),
+	});
+	const readerKey = reader.url.split("#")[1];
+	const expected = await raw(await door(id, unknown));
+	assert.equal(expected.status, 401);
+	for (const token of [
+		"",
+		owner,
+		publisher,
+		space.key,
+		answerToken(space.key),
+		readerKey,
+		answerToken(readerKey),
+		`${program}x`,
+	]) {
+		assert.deepEqual(await raw(await door(id, token)), expected);
+		assert.deepEqual(await raw(await say(id, answered(), token)), expected);
+		assert.deepEqual(await raw(await door(randomUUID(), token)), expected);
+	}
+	assert.deepEqual((await read(await door(id))).answers, []);
+});
+
+test("program door: the program token opens no other route", async () => {
+	const id = randomUUID();
+	const space = await newSpace(setOf([id]));
+	const { id: shareId } = await publish(space.slug, "v1");
+	await read(await say(id, answered()));
+	const at = `/api/v1/spaces/${space.slug}`;
+	const json = (method, body) => ({ method, body: JSON.stringify(body) });
+	for (const [path, init] of [
+		["/api/v1/spaces", json("POST", { slug: "door-made", title: "x" })],
+		[at],
+		[at, { method: "DELETE" }],
+		[`${at}/questions`, json("PUT", setOf([]))],
+		[`${at}/questions`],
+		[`${at}/card`, { method: "PUT", body: "x" }],
+		[`${at}/readers`, json("POST", { name: "x" })],
+		[`${at}/versions/1`],
+		[`${at}/metadata`],
+		[`${at}/page`],
+		[`${at}/access`, { method: "POST" }],
+		[`${at}/answers`, { headers: { Origin: "null" } }],
+		[`${at}/comments`, { headers: { Origin: "null" } }],
+		[
+			"/api/v1/shares",
+			json("POST", {
+				title: "x",
+				contentType: "text/html",
+				size: 10,
+				space: space.slug,
+			}),
+		],
+		[`/api/v1/shares/${shareId}`, { method: "DELETE" }],
+		[`/api/v1/shares/${shareId}/page`],
+		[`/api/v1/shares/${shareId}/metadata`],
+		[`/api/v1/shares/${shareId}/answers`, { headers: { Origin: "null" } }],
+		["/api/v1/answers"],
+		[
+			`/api/v1/answers/${space.id}/${ASK_ONE}/recorded`,
+			json("POST", { revision: 1 }),
+		],
+		["/api/v1/comments"],
+		["/api/v1/feedback"],
+		["/api/v1/recovery"],
+	]) {
+		const mine = await raw(await call(path, program, init));
+		const label = `${init?.method ?? "GET"} ${path}`;
+		assert.deepEqual(mine, await raw(await call(path, unknown, init)), label);
+		assert.ok([401, 404].includes(mine.status), `${label} ${mine.status}`);
+	}
+	assert.equal((await read(await door(id))).answers.length, 1);
+});
+
+test("program door: a wrong, unlisted, expired or revoked program is one 404", async () => {
+	const expected = await raw(await door(randomUUID()));
+	assert.equal(expected.status, 404);
+	const shut = async (id) => {
+		assert.deepEqual(await raw(await door(id)), expected);
+		assert.deepEqual(await raw(await say(id, answered())), expected);
+		assert.deepEqual(await raw(await say(id, "{not json")), expected);
+	};
+	await shut("not-a-program");
+	await shut("00000000-0000-0000-0000-00000000000g");
+
+	const dropped = randomUUID();
+	const kept = randomUUID();
+	const space = await newSpace(setOf([dropped, kept]));
+	await read(await say(dropped, answered()));
+	await read(await put(space.slug, setOf([kept])));
+	await shut(dropped);
+	assert.equal((await read(await door(kept))).answers.length, 1);
+	await read(await put(space.slug, setOf([])));
+	await shut(kept);
+
+	const expired = randomUUID();
+	const old = await newSpace(setOf([expired]));
+	await read(await door(expired));
+	await editSpace(old.slug, { expiresAt: Date.now() - 1 });
+	await shut(expired);
+
+	const revoked = randomUUID();
+	const gone = await newSpace(setOf([revoked]));
+	await read(await door(revoked));
+	await api(`/api/v1/spaces/${gone.slug}`, { method: "DELETE" });
+	await shut(revoked);
+});
+
+test("program door: off unless its own token of 32 characters is set", async () => {
+	for (const PROGRAM_TOKEN of [undefined, "", "short", owner, publisher]) {
+		const other = worker({
+			UPLOAD_TOKEN: owner,
+			PUBLISH_TOKEN: publisher,
+			...(PROGRAM_TOKEN === undefined ? {} : { PROGRAM_TOKEN }),
+		});
+		for (const token of new Set(["", PROGRAM_TOKEN ?? "", unknown]))
+			assert.equal((await door(randomUUID(), token, other)).status, 401);
+	}
+});
+
+test("program door: only the owner sets questions, and they are checked", async () => {
+	const id = randomUUID();
+	const space = await newSpace();
+	const made = await api("/api/v1/spaces", {
+		method: "POST",
+		body: JSON.stringify({ slug: "door-other-owner", title: "x" }),
+	});
+	for (const token of [
+		"",
+		publisher,
+		program,
+		unknown,
+		space.key,
+		answerToken(space.key),
+	])
+		assert.equal((await put(space.slug, setOf([id]), token)).status, 401);
+	assert.equal((await put("door-no-such-space", setOf([id]))).status, 404);
+	const long = (length) => "x".repeat(length);
+	for (const bad of [
+		{},
+		{ ...setOf([id]), decided: undefined },
+		{ ...setOf([id]), programRefs: undefined },
+		setOf(["nope"]),
+		setOf([7]),
+		setOf(Array.from({ length: 21 }, () => randomUUID())),
+		setOf([id], { questions: [question(ASK_ONE), question(ASK_ONE)] }),
+		setOf([id], { questions: [question("../etc")] }),
+		setOf([id], { questions: [question(ASK_ONE, { question: long(2001) })] }),
+		setOf([id], { questions: [question(ASK_ONE, { question: " " })] }),
+		setOf([id], { questions: [question(ASK_ONE, { question: "a\u202eb" })] }),
+		setOf([id], { questions: [question(ASK_ONE, { recommended: "c" })] }),
+		setOf([id], { questions: [question(ASK_ONE, { choices: ["a", "b"] })] }),
+		setOf([id], { questions: [null] }),
+		setOf([id], { questions: "x" }),
+		setOf([id], { questions: [question(ASK_ONE, { allowText: undefined })] }),
+		setOf([id], {
+			questions: [
+				question(ASK_ONE, {
+					choices: [
+						{ key: "a", label: long(401) },
+						{ key: "b", label: "x" },
+					],
+				}),
+			],
+		}),
+		setOf([id], {
+			questions: Array.from({ length: 21 }, (_, i) => question(`ASK${i}`)),
+		}),
+		setOf([id], {
+			decided: Array.from({ length: 41 }, (_, i) => ({
+				...DECIDED,
+				askId: `ASK${i}`,
+			})),
+		}),
+		setOf([id], { decided: [{ ...DECIDED, askId: ASK_ONE }] }),
+		setOf([id], { decided: [{ ...DECIDED, by: "Synthetic Person" }] }),
+		setOf([id], { decided: [{ ...DECIDED, at: "yesterday-ish" }] }),
+		setOf([id], { decided: [{ ...DECIDED, answer: "" }] }),
+		setOf([id], { decided: [{ ...DECIDED, answer: long(401) }] }),
+		setOf([id], { decided: [{ ...DECIDED, note: long(4001) }] }),
+	])
+		assert.equal(
+			(await put(space.slug, bad)).status,
+			400,
+			JSON.stringify(bad).slice(0, 200),
+		);
+	assert.equal((await door(id)).status, 404);
+
+	assert.equal(
+		(
+			await call(`/api/v1/spaces/${space.slug}/questions`, owner, {
+				method: "PUT",
+				body: " ".repeat(1024 * 1024 + 1),
+			})
+		).status,
+		413,
+	);
+
+	const full = setOf([id.toUpperCase(), id], {
+		questions: Array.from({ length: 20 }, (_, i) =>
+			question(`ASK${i}`, { question: "é".repeat(2000), why: "private" }),
+		),
+	});
+	const stored = await read(await put(space.slug, full));
+	assert.deepEqual(stored.programRefs, [id]);
+	const shown = await read(await door(id));
+	assert.equal(shown.questions.length, 20);
+	assert.equal(shown.questions[0].question.length, 2000);
+	assert.equal("why" in shown.questions[0], false);
+
+	const taken = await put(made.slug, setOf([randomUUID(), id]));
+	assert.equal(taken.status, 409);
+	await read(await put(space.slug, setOf([])));
+	await read(await put(made.slug, setOf([id])));
+	assert.equal((await put(space.slug, setOf([id]))).status, 409);
+	await editSpace(made.slug, { expiresAt: Date.now() - 1 });
+	await read(await put(space.slug, setOf([id])));
+	await read(await door(id));
+	assert.deepEqual((await api(`/api/v1/spaces/${space.slug}`)).programRefs, [
+		id,
+	]);
+});
+
+test("program door: reads its own program's set and answers only", async () => {
+	const [one, two] = [randomUUID(), randomUUID()];
+	await newSpace(setOf([one]));
+	await newSpace(setOf([two], { questions: [question(ASK_ONE)] }));
+	const saved = await read(await say(one, answered({ text: " Both\r\nok " })));
+	assert.deepEqual(saved, {
+		askId: ASK_ONE,
+		key: "a",
+		text: "Both\nok",
+		revision: 1,
+		answeredAt: saved.answeredAt,
+		recorded: false,
+		by: PERSON,
+	});
+	const response = await door(one);
+	assert.match(response.headers.get("Cache-Control"), /no-store/);
+	assert.deepEqual(await read(response), {
+		questions: setOf([]).questions,
+		decided: [DECIDED],
+		answers: [saved],
+	});
+	const other = await read(await door(two.toUpperCase()));
+	assert.equal(other.questions.length, 1);
+	assert.deepEqual(other.answers, []);
+});
+
+test("program door: a bad answer is 400 and stores nothing", async () => {
+	const id = randomUUID();
+	await newSpace(setOf([id]));
+	for (const bad of [
+		"{not json",
+		"[]",
+		answered({ key: "c" }),
+		answered({ key: 1 }),
+		answered({ key: null }),
+		answered({ text: "é".repeat(1001) }),
+		answered({ text: "x".repeat(20000) }),
+		answered({ text: "a\u202eb" }),
+		answered({ askId: ASK_TWO, text: "no text here" }),
+		answered({ askId: undefined }),
+		answered({ revision: undefined }),
+		answered({ revision: -1 }),
+		answered({ revision: "0" }),
+		answered({ by: undefined }),
+		answered({ by: { name: "Synthetic Chief" } }),
+		answered({ by: { ...PERSON, name: "x".repeat(81) } }),
+		answered({ by: { ...PERSON, name: "two\nlines" } }),
+		answered({ by: { ...PERSON, ref: "x".repeat(65) } }),
+		answered({ by: { ...PERSON, ref: "a b" } }),
+	])
+		assert.equal(
+			(await say(id, bad)).status,
+			400,
+			JSON.stringify(bad).slice(0, 200),
+		);
+	assert.deepEqual((await read(await door(id))).answers, []);
+	assert.equal(
+		(
+			await call(`/api/v1/programs/${id}/answers`, program, {
+				method: "DELETE",
+			})
+		).status,
+		405,
+	);
+	await read(
+		await say(
+			id,
+			answered({ askId: ASK_TWO, key: "needs_context", text: "?" }),
+		),
+	);
+});
+
+test("one slot: the door and the page show and replace each other's answer until it is recorded", async () => {
+	const id = randomUUID();
+	const space = await newSpace(setOf([id]));
+	await publish(space.slug, "v1");
+	const first = await read(await say(id, answered()));
+	const onPage = await read(await web(space.slug, space.key));
+	assert.deepEqual(onPage.answers, [{ ...first, by: { name: PERSON.name } }]);
+	assert.deepEqual(onPage.questions, setOf([]).questions);
+	assert.deepEqual(onPage.decided, [DECIDED]);
+	assert.equal(JSON.stringify(onPage).includes(PERSON.ref), false);
+	assert.equal("programRefs" in onPage, false);
+
+	const second = await read(
+		await web(space.slug, space.key, { askId: ASK_ONE, key: "b" }),
+	);
+	assert.equal(second.revision, 2);
+	assert.equal("by" in second, false);
+	const seen = await read(await door(id));
+	assert.deepEqual(seen.answers, [{ ...second, by: null }]);
+
+	const stale = await read(await say(id, answered({ revision: 1 })), 409);
+	assert.equal(stale.code, "changed");
+	assert.deepEqual(stale.answer, seen.answers[0]);
+	const third = await read(await say(id, answered({ revision: 2 })));
+	assert.equal(third.revision, 3);
+
+	const listed = await api(`/api/v1/answers?share=${space.id}`);
+	assert.deepEqual(listed.answers[0].by, PERSON);
+	await record(space, ASK_ONE, 3);
+	const late = await read(await say(id, answered({ revision: 3 })), 409);
+	assert.equal(late.code, "recorded");
+	assert.deepEqual(late.answer, { ...third, recorded: true });
+	assert.deepEqual(
+		await read(
+			await web(space.slug, space.key, { askId: ASK_ONE, key: "b" }),
+			409,
+		),
+		{
+			error: "This answer has already been recorded and can no longer change.",
+		},
+	);
+	const reader = await api(`/api/v1/spaces/${space.slug}/readers`, {
+		method: "POST",
+		body: JSON.stringify({ name: "Synthetic reader" }),
+	});
+	const refused = await raw(await web(space.slug, reader.url.split("#")[1]));
+	assert.equal(refused.status, 403);
+	assert.equal(refused.text.includes(PERSON.ref), false);
+});
+
+test("one slot: of simultaneous saves one wins and the rest are told it changed", async () => {
+	const id = randomUUID();
+	await newSpace(setOf([id]));
+	const results = await Promise.all(
+		["a", "b", "a", "b"].map((key) => say(id, answered({ key }))),
+	);
+	assert.deepEqual(
+		results.map((each) => each.status).sort(),
+		[200, 409, 409, 409],
+	);
+	const { answers } = await read(await door(id));
+	for (const each of results.filter(({ status }) => status === 409)) {
+		const body = await each.json();
+		assert.equal(body.code, "changed");
+		assert.deepEqual(body.answer, answers[0]);
+	}
+});
+
+test("a closed question takes no answer from either place", async () => {
+	const id = randomUUID();
+	const space = await newSpace(setOf([id]));
+	const bound = [ASK_ONE, ASK_TWO].map((askId) => ({
+		askId,
+		choices: ["a", "b"],
+		allowText: true,
+	}));
+	await publish(space.slug, "v1", bound);
+	await read(await say(id, answered()));
+	await read(
+		await put(space.slug, setOf([id], { questions: [question(ASK_TWO)] })),
+	);
+	const closed = await read(await say(id, answered({ revision: 1 })), 409);
+	assert.equal(closed.code, "closed");
+	assert.deepEqual((await read(await door(id))).answers, []);
+	const refused = await read(
+		await web(space.slug, space.key, { askId: ASK_ONE, key: "b" }),
+		409,
+	);
+	assert.doesNotMatch(refused.error, /recorded/);
+	const old = await read(await web(space.slug, space.key));
+	assert.deepEqual(
+		old.answers.map((each) => [each.askId, each.key]),
+		[[ASK_ONE, "a"]],
+	);
+
+	await record(space, ASK_ONE, 1);
+	const received = await read(
+		await web(space.slug, space.key, { askId: ASK_ONE, key: "b" }),
+		409,
+	);
+	assert.match(received.error, /recorded/);
+});
+
+test("publishing keeps the live set and the saved answers", async () => {
+	const id = randomUUID();
+	const space = await newSpace(setOf([id]));
+	await publish(space.slug, "v1");
+	await read(await say(id, answered()));
+	const before = await read(await door(id));
+	const media = await runtime.getR2Bucket("MEDIA");
+	const kept = [`programs/${id}.json`, `answers/${space.id}/${ASK_ONE}.json`];
+	const uploaded = async (key) => (await media.head(key)).uploaded.getTime();
+	const written = await Promise.all(kept.map(uploaded));
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	assert.equal((await publish(space.slug, "v2")).version, 2);
+	assert.deepEqual(await read(await door(id)), before);
+	assert.equal(
+		(await read(await web(space.slug, space.key))).answers.length,
+		1,
+	);
+	for (const [index, key] of kept.entries())
+		assert.ok((await uploaded(key)) > written[index], key);
+	assert.equal(
+		(await api(`/api/v1/answers?share=${space.id}`)).answers.length,
+		1,
+	);
+	const meta = await read(
+		await call(`/api/v1/spaces/${space.slug}/metadata`, space.key),
+	);
+	assert.equal(meta.questions, true);
+});
+
+test("a space with no live set reads and answers exactly as before", async () => {
+	const space = await newSpace();
+	await publish(space.slug, "v1", [
+		{ askId: ASK_ONE, choices: ["a", "b"], allowText: true },
+	]);
+	assert.equal(
+		await (await web(space.slug, space.key)).text(),
+		'{"answers":[]}',
+	);
+	const saved = await (
+		await web(space.slug, space.key, { askId: ASK_ONE, key: "a" })
+	).text();
+	const { answeredAt } = JSON.parse(saved);
+	const expected = `{"askId":"${ASK_ONE}","key":"a","text":null,"revision":1,"answeredAt":${answeredAt},"recorded":false}`;
+	assert.equal(saved, expected);
+	assert.equal(
+		await (await web(space.slug, space.key)).text(),
+		`{"answers":[${expected}]}`,
+	);
+	assert.deepEqual(
+		await read(
+			await web(space.slug, space.key, { askId: ASK_TWO, key: "a" }),
+			400,
+		),
+		{ error: "That question is not part of this page." },
+	);
+	assert.equal(
+		"programRefs" in (await api(`/api/v1/spaces/${space.slug}`)),
+		false,
+	);
+});
+
+test("the relay records an answer given through the door", async () => {
+	const id = randomUUID();
+	const space = await newSpace(setOf([id]));
+	await read(await say(id, answered()));
+	const zm = (args) =>
+		args[1] === "show"
+			? {
+					ok: true,
+					output: JSON.stringify({ id: args.at(-1), status: "open" }),
+				}
+			: { ok: true, output: "{}" };
+	const summary = await relay(api, zm, { share: space.id, log: () => {} });
+	assert.equal(summary.recorded, 1);
+	const { answers } = await read(await door(id));
+	assert.equal(answers[0].recorded, true);
+	assert.deepEqual(answers[0].by, PERSON);
+});
+
+test("program door: too many requests for one program are refused", async () => {
+	const limited = worker(
+		{ UPLOAD_TOKEN: owner, PROGRAM_TOKEN: program },
+		{ PROGRAM_LIMIT: { namespace_id: "7", simple: { limit: 2, period: 60 } } },
+	);
+	const id = randomUUID();
+	const statuses = [];
+	for (let i = 0; i < 3; i += 1)
+		statuses.push((await door(id, program, limited)).status);
+	assert.deepEqual(statuses, [404, 404, 429]);
+	assert.equal((await door(randomUUID(), program, limited)).status, 404);
+});
