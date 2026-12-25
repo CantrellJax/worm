@@ -31,11 +31,21 @@ export interface Decided {
 	at?: string;
 }
 
+// A question the contact could not answer, until we ask it again.
+export interface Waiting {
+	askId: string;
+	question: string;
+	note?: string;
+	at?: string;
+}
+
 // A space's own question set. Once it has one, this set and not the page
 // version's binding says which questions are open.
 export interface LiveSet {
 	questions: LiveQuestion[];
 	decided: Decided[];
+	// Absent in a set saved before this list was kept.
+	waiting?: Waiting[];
 	programRefs: string[];
 }
 
@@ -188,6 +198,12 @@ function parseLiveQuestions(value: unknown): LiveQuestion[] {
 	});
 }
 
+const isTime = (at: unknown): at is string =>
+	typeof at === "string" &&
+	at.length <= 40 &&
+	/^\d{4}-\d{2}-\d{2}T/.test(at) &&
+	!Number.isNaN(Date.parse(at));
+
 function parseDecided(value: unknown, open: LiveQuestion[]): Decided[] {
 	if (!Array.isArray(value) || value.length > DECIDED_LIMIT)
 		throw new HttpError(
@@ -204,13 +220,7 @@ function parseDecided(value: unknown, open: LiveQuestion[]): Decided[] {
 		seen.add(askId);
 		if (by !== "you" && by !== "our team")
 			throw new HttpError(400, 'Decided by is "you" or "our team".');
-		if (
-			at !== undefined &&
-			(typeof at !== "string" ||
-				at.length > 40 ||
-				!/^\d{4}-\d{2}-\d{2}T/.test(at) ||
-				Number.isNaN(Date.parse(at)))
-		)
+		if (at !== undefined && !isTime(at))
 			throw new HttpError(400, "Decided at is an ISO time.");
 		return {
 			askId,
@@ -218,6 +228,32 @@ function parseDecided(value: unknown, open: LiveQuestion[]): Decided[] {
 			answer: shownText(answer, 400, "decided answer"),
 			...(note === undefined ? {} : { note: shownText(note, 4000, "note") }),
 			by,
+			...(at === undefined ? {} : { at }),
+		};
+	});
+}
+
+function parseWaiting(value: unknown, taken: { askId: string }[]): Waiting[] {
+	if (value === undefined) return [];
+	if (!Array.isArray(value) || value.length > QUESTION_LIMIT)
+		throw new HttpError(
+			400,
+			`Waiting must be a list of at most ${QUESTION_LIMIT}.`,
+		);
+	const seen = new Set(taken.map((item) => item.askId));
+	return value.map(fields).map(({ askId, question, note, at }) => {
+		if (typeof askId !== "string" || !ASK_ID.test(askId) || seen.has(askId))
+			throw new HttpError(
+				400,
+				"Each waiting item needs an ask id used only once and neither open nor decided.",
+			);
+		seen.add(askId);
+		if (at !== undefined && !isTime(at))
+			throw new HttpError(400, "Waiting at is an ISO time.");
+		return {
+			askId,
+			question: shownText(question, 2000, "question"),
+			...(note === undefined ? {} : { note: shownText(note, 4000, "note") }),
 			...(at === undefined ? {} : { at }),
 		};
 	});
@@ -231,6 +267,7 @@ function programId(value: unknown): string | undefined {
 export function parseLiveSet(body: Record<string, unknown>): LiveSet {
 	const questions = parseLiveQuestions(body.questions);
 	const decided = parseDecided(body.decided, questions);
+	const waiting = parseWaiting(body.waiting, [...questions, ...decided]);
 	const refs = Array.isArray(body.programRefs)
 		? body.programRefs.map(programId)
 		: [undefined];
@@ -240,7 +277,7 @@ export function parseLiveSet(body: Record<string, unknown>): LiveSet {
 			400,
 			`programRefs is a list of at most ${PROGRAM_REF_LIMIT} program ids.`,
 		);
-	return { questions, decided, programRefs };
+	return { questions, decided, waiting, programRefs };
 }
 
 const answerPrefix = (shareId: string) => `answers/${shareId}/`;
@@ -584,6 +621,7 @@ async function current(env: AnswerEnv, share: AnswerShare): Promise<Response> {
 		})),
 		questions: live.questions,
 		decided: live.decided,
+		waiting: live.waiting ?? [],
 	});
 }
 
@@ -653,6 +691,7 @@ export async function programAnswers(
 		return response({
 			questions: live.questions,
 			decided: live.decided,
+			waiting: live.waiting ?? [],
 			answers: (await savedAnswers(env, id, live.questions)).map(programView),
 		});
 	try {
