@@ -132,6 +132,12 @@ const DECIDED = {
 	by: "our team",
 	at: "2026-12-20T10:00:00.000Z",
 };
+const WAITING = {
+	askId: "01SYNTHETICASK00000000000D",
+	question: "Which synthetic clinic closes first?",
+	note: "Synthetic reason",
+	at: "2026-12-21T10:00:00.000Z",
+};
 const setOf = (programRefs, extra = {}) => ({
 	questions: [question(ASK_ONE), question(ASK_TWO, { allowText: false })],
 	decided: [DECIDED],
@@ -399,6 +405,28 @@ test("program door: only the owner sets questions, and they are checked", async 
 		setOf([id], { decided: [{ ...DECIDED, answer: "" }] }),
 		setOf([id], { decided: [{ ...DECIDED, answer: long(401) }] }),
 		setOf([id], { decided: [{ ...DECIDED, note: long(4001) }] }),
+		...[
+			null,
+			"x",
+			{},
+			[null],
+			Array.from({ length: 21 }, (_, i) => ({ ...WAITING, askId: `ASK${i}` })),
+			[WAITING, WAITING],
+			[{ ...WAITING, askId: ASK_ONE }],
+			[{ ...WAITING, askId: ASK_OLD }],
+			[{ ...WAITING, askId: "../etc" }],
+			[{ ...WAITING, askId: 7 }],
+			[{ ...WAITING, question: undefined }],
+			[{ ...WAITING, question: " " }],
+			[{ ...WAITING, question: long(2001) }],
+			[{ ...WAITING, question: "a\u202eb" }],
+			[{ ...WAITING, note: "" }],
+			[{ ...WAITING, note: null }],
+			[{ ...WAITING, note: long(4001) }],
+			[{ ...WAITING, at: "yesterday-ish" }],
+			[{ ...WAITING, at: "2026-12-21" }],
+			[{ ...WAITING, at: 1766311200000 }],
+		].map((waiting) => setOf([id], { waiting })),
 	])
 		assert.equal(
 			(await put(space.slug, bad)).status,
@@ -461,6 +489,7 @@ test("program door: reads its own program's set and answers only", async () => {
 	assert.deepEqual(await read(response), {
 		questions: setOf([]).questions,
 		decided: [DECIDED],
+		waiting: [],
 		answers: [saved],
 	});
 	const other = await read(await door(two.toUpperCase()));
@@ -752,6 +781,63 @@ test("a question joining the set renews its saved answer, and only then", async 
 	assert.equal(await renews(setOf([])), false);
 	assert.equal(await renews(without), false);
 	assert.equal(await renews(setOf([])), true);
+});
+
+test("the page and the door both show the questions waiting on us", async () => {
+	const id = randomUUID();
+	const space = await newSpace();
+	await publish(space.slug, "v1");
+	const shown = async () => {
+		const onPage = await read(await web(space.slug, space.key));
+		const { waiting } = await read(await door(id));
+		assert.deepEqual(onPage.waiting, waiting);
+		return waiting;
+	};
+	const { askId, question: asked } = WAITING;
+	const bare = { askId: "ASKBARE", question: asked };
+	const set = setOf([id], { waiting: [{ ...WAITING, why: "private" }, bare] });
+	assert.deepEqual((await read(await put(space.slug, set))).waiting, [
+		WAITING,
+		bare,
+	]);
+	assert.deepEqual(await shown(), [WAITING, bare]);
+	await publish(space.slug, "v2");
+	assert.deepEqual(await shown(), [WAITING, bare]);
+
+	// It takes no answer until it is asked again.
+	const pick = { askId, key: "a" };
+	assert.equal((await web(space.slug, space.key, pick)).status, 409);
+	assert.equal((await say(id, answered({ askId }))).status, 409);
+
+	const full = Array.from({ length: 20 }, (_, i) => ({
+		askId: `ASK${i}`,
+		question: "é".repeat(2000),
+		note: "é".repeat(4000),
+	}));
+	await read(await put(space.slug, setOf([id], { waiting: full })));
+	assert.deepEqual(await shown(), full);
+
+	// A set sent without the list has none waiting.
+	await read(await put(space.slug, setOf([id])));
+	assert.deepEqual(await shown(), []);
+});
+
+test("a set saved before it could say what waits on us still reads and takes answers", async () => {
+	const id = randomUUID();
+	const space = await newSpace(setOf([id]));
+	await publish(space.slug, "v1");
+	await editSpace(space.slug, { live: setOf([id]) });
+	const saved = await read(await say(id, answered()));
+	const set = {
+		questions: setOf([]).questions,
+		decided: [DECIDED],
+		waiting: [],
+	};
+	assert.deepEqual(await read(await door(id)), { ...set, answers: [saved] });
+	assert.deepEqual(await read(await web(space.slug, space.key)), {
+		...set,
+		answers: [{ ...saved, by: { name: PERSON.name } }],
+	});
 });
 
 test("publishing keeps the live set and the saved answers", async () => {
