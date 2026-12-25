@@ -1,5 +1,4 @@
 import { spawnSync } from "node:child_process";
-import { NEEDS_CONTEXT_NOTE } from "./questions-page.mjs";
 
 const ASK_ID = /^[0-9A-Za-z_][0-9A-Za-z_-]{0,63}$/;
 const SHARE_ID = /^[a-f0-9-]{36}$/;
@@ -54,37 +53,32 @@ function validAnswer(answer) {
 	);
 }
 
-function sentText(answer) {
-	return (
-		answer.text ?? (answer.key === "needs_context" ? NEEDS_CONTEXT_NOTE : null)
-	);
-}
-
 /** The most zm takes of an answer, and the most a page does (src/answers.ts). */
 const TEXT_BYTES = 2000;
 
 /**
- * "I can't answer this" as the contact's own words, for a relay that may not
- * send an ask back. A note too long to take the sentence as well goes alone.
+ * What zm is told, as an option and words. "I can't answer this" is no option of
+ * the ask: it goes in as the contact's own words. Sending the ask back to its
+ * asker instead would leave no trace on its work item, where it is found later,
+ * and a CI job may not. A note too long to take the sentence as well goes alone.
  */
-function cantAnswer({ text }) {
+function told({ key, text }) {
+	if (key !== "needs_context") return { key, text };
 	const said = ["I can't answer this.", text].filter(Boolean).join(" ");
-	return Buffer.byteLength(said) > TEXT_BYTES ? text : said;
+	return { text: Buffer.byteLength(said) > TEXT_BYTES ? text : said };
 }
 
 /**
  * `contact` is who the ask is held for: zm takes a CI job's answer only when it
- * names them. Such a job may not send an ask back to its asker either
- * (`sendBack: false`), so "I can't answer this" goes in as what they said.
+ * names them.
  */
-export function answerArgs(answer, { contact, sendBack = true } = {}) {
-	const said = !sendBack && answer.key === "needs_context";
-	const text = said ? cantAnswer(answer) : sentText(answer);
+export function answerArgs(answer, { contact } = {}) {
+	const { key, text } = told(answer);
 	const args = ["ask", "answer", "--as", "contact"];
 	if (contact) args.push(`--contact=${contact}`);
 	if (text) args.push(`--text=${text}`);
 	args.push("--", answer.askId);
-	if (answer.key && !said) args.push(answer.key);
+	if (key) args.push(key);
 	return args;
 }
 
@@ -96,24 +90,17 @@ const cleaned = (text) =>
 
 function sameDecision(decision, answer) {
 	if (!decision || decision.answered_as !== "contact") return false;
-	const holds = (key, text) =>
-		decision.decision === key && cleaned(decision.text) === cleaned(text);
+	const { key, text } = told(answer);
 	return (
-		holds(answer.key ?? "other", sentText(answer)) ||
-		(answer.key === "needs_context" && holds("other", cantAnswer(answer)))
+		decision.decision === (key ?? "other") &&
+		cleaned(decision.text) === cleaned(text)
 	);
 }
 
 export async function relay(
 	api,
 	zm,
-	{
-		share,
-		dryRun = false,
-		log = console.log,
-		settleMs = SETTLE_MS,
-		sendBack = true,
-	} = {},
+	{ share, dryRun = false, log = console.log, settleMs = SETTLE_MS } = {},
 ) {
 	const query = new URLSearchParams({ state: "pending" });
 	if (share) query.set("share", share);
@@ -140,7 +127,7 @@ export async function relay(
 				summary.waiting += 1;
 				continue;
 			}
-			await relayOne(api, zm, answer, { dryRun, log, summary, sendBack });
+			await relayOne(api, zm, answer, { dryRun, log, summary });
 		}
 		if (!more || typeof next !== "string" || next === query.get("after")) break;
 		query.set("after", next);
@@ -148,7 +135,7 @@ export async function relay(
 	return summary;
 }
 
-async function relayOne(api, zm, answer, { dryRun, log, summary, sendBack }) {
+async function relayOne(api, zm, answer, { dryRun, log, summary }) {
 	const label = `${answer.askId} (share ${answer.shareId}, revision ${answer.revision})`;
 	let ask;
 	try {
@@ -159,7 +146,7 @@ async function relayOne(api, zm, answer, { dryRun, log, summary, sendBack }) {
 		return;
 	}
 	const alreadyRelayed = sameDecision(ask.decision, answer);
-	const args = answerArgs(answer, { contact: ask.for?.contact, sendBack });
+	const args = answerArgs(answer, { contact: ask.for?.contact });
 	if (!alreadyRelayed && ask.status !== "open") {
 		log(`SKIPPED ${label}: the ask is ${ask.status}; the answer stays pending`);
 		summary.skipped += 1;

@@ -190,10 +190,9 @@ test("relay answers each pending ask as the contact, marks it recorded, and reco
 			"--as",
 			"contact",
 			"--contact=Test contact",
-			"--text=The contact could not answer this on the page.",
+			"--text=I can't answer this.",
 			"--",
 			"ASK2",
-			"needs_context",
 		],
 		[
 			"ask",
@@ -222,7 +221,7 @@ test("relay answers each pending ask as the contact, marks it recorded, and reco
 	assert.equal(calls.filter((args) => args[1] === "answer").length, 0);
 });
 
-test("a relay that may not send an ask back records \"I can't answer this\" as the contact's words", async () => {
+test("\"I can't answer this\" is recorded as the contact's words, never as the ask sent back", async () => {
 	const asks = {
 		ASKJ: heldAsk("ASKJ", "Made-up question with a note?"),
 		ASKK: heldAsk("ASKK", "Made-up question without one?"),
@@ -256,7 +255,6 @@ test("a relay that may not send an ask back records \"I can't answer this\" as t
 	const lost = await relay(unmarked, zm, {
 		share: id,
 		settleMs: 0,
-		sendBack: false,
 		log: () => {},
 	});
 	assert.equal(lost.failed, 3);
@@ -276,15 +274,14 @@ test("a relay that may not send an ask back records \"I can't answer this\" as t
 			{ decision: "other", text: `${fits}y`, answered_as: "contact" },
 		],
 	);
-	// A relay under an owner's login then finds them answered, and only marks them.
+	// The next pass, or another relay, finds them answered and only marks them.
 	calls.length = 0;
 	assert.equal((await pass()).recorded, 3);
 	assert.equal(calls.filter((args) => args[1] === "answer").length, 0);
 	assert.ok(
-		answerArgs(
-			{ askId: "ASKJ", key: "needs_context", text: fits },
-			{ sendBack: false },
-		).includes(`--text=I can't answer this. ${fits}`),
+		answerArgs({ askId: "ASKJ", key: "needs_context", text: fits }).includes(
+			`--text=I can't answer this. ${fits}`,
+		),
 	);
 });
 
