@@ -1,6 +1,14 @@
 import crypto from "node:crypto";
+import { authApiKeyRowFor, newAuthApiKey } from "@cap/database/auth/api-keys";
 import { authOptions } from "@cap/database/auth/auth-options";
-import { isEmailAllowedForSignup } from "@cap/database/auth/domain-utils";
+import { isDisposableEmailSignup } from "@cap/database/auth/disposable-signup";
+import {
+	isEmailAllowedForSignup,
+	isEmailBlockedFromSignup,
+	isEmailShape,
+	normalizeSignInEmail,
+} from "@cap/database/auth/domain-utils";
+import { revokeAllCredentials } from "@cap/database/auth/revoke-credentials";
 import {
 	decrypt,
 	encrypt,
@@ -10,7 +18,9 @@ import {
 import { getEmailDeliveryStatus, sendEmail } from "@cap/database/emails/config";
 import { OTPEmail } from "@cap/database/emails/otp-email";
 import { nanoId } from "@cap/database/helpers";
+import { resolveOrCreateActiveOrganization } from "@cap/database/organization-pointer";
 import * as Db from "@cap/database/schema";
+import { type ServerSecret, serverSecrets } from "@cap/database/server-secrets";
 import { getNewVideoPublic } from "@cap/database/video-sharing-default";
 import { buildEnv, serverEnv } from "@cap/env";
 import { userIsPro } from "@cap/utils";
@@ -27,6 +37,7 @@ import {
 	VideosPolicy,
 	VideosRepo,
 } from "@cap/web-backend";
+import { getCustomThumbnailKey } from "@cap/web-backend/src/Storage/custom-thumbnail";
 import { getPublishedRecordingThumbnailKey } from "@cap/web-backend/src/Storage/recording-output";
 import {
 	Comment,
@@ -53,38 +64,64 @@ import {
 	inArray,
 	isNotNull,
 	isNull,
+	ne,
 	or,
 	sql,
 } from "drizzle-orm";
 import { Effect, Layer, Option } from "effect";
 import { revalidatePath } from "next/cache";
-import { start } from "workflow/api";
-import { downloadLoomVideo } from "@/actions/loom";
 import { getOrgAnalyticsData } from "@/app/(org)/dashboard/analytics/data";
 import {
 	createAccountDeletionRequest,
 	createMobileContentReport,
 	hasPendingAccountDeletion,
 } from "@/lib/account-deletion-request";
+import { isCommentRateLimited } from "@/lib/comment-rate-limit";
+import { hasCurrentCaptions } from "@/lib/current-captions";
 import { queueDesktopSegmentsFinalization } from "@/lib/desktop-segments-finalization";
 import {
 	isEmailCodeSendLimited,
 	isEmailCodeVerifyLimited,
 } from "@/lib/email-code-rate-limit";
+import { isVideoOverFreePlanDuration } from "@/lib/free-plan-measure";
+import { firstViewDecision } from "@/lib/free-plan-measure-probe";
+import { logNewAccountAddress } from "@/lib/ip-reputation";
+import {
+	describeLinkAccessChoice,
+	isLinkRestricted,
+	linkAccessSettingsPatch,
+	resolveLinkAccessWrite,
+} from "@/lib/link-access";
+import { importLoomVideoForOwner } from "@/lib/loom-csv-import";
+import { toStoredUploadContentType } from "@/lib/media-processing-policy";
+import { mobileUserAgent, prepareMobileEvents } from "@/lib/mobile-events";
+import { pushSessionHash } from "@/lib/mobile-push";
 import {
 	resolveMobileRequestOrigin,
 	resolveMobileWebResourceUrl,
 } from "@/lib/mobile-request-origin";
 import { createNotification, sendFirstViewEmail } from "@/lib/Notification";
 import { resolveDefaultPlaybackSpeed } from "@/lib/playback-speed";
-import { isRateLimited, RATE_LIMIT_IDS } from "@/lib/rate-limit";
+import { clientAddress, isRateLimited, RATE_LIMIT_IDS } from "@/lib/rate-limit";
 import { apiToHandler } from "@/lib/server";
+import { acceptsClientEvents, sendClientEvents } from "@/lib/server-analytics";
 import { isVideoOverShareableLinkLimit } from "@/lib/shareable-link-quota";
+import { playbackUrlValidity } from "@/lib/signed-url-validity";
 import { canViewSpaceAnalytics } from "@/lib/space-analytics-access";
 import { enqueueVideoStorageNameSync } from "@/lib/sync-video-storage-names";
+import { shouldRefuseTorExit, type TorExitSurface } from "@/lib/tor-exit-gate";
+import { userPreferencesObject } from "@/lib/user-preferences-sql";
 import { canUserDownloadVideo } from "@/lib/video-download-permissions";
+import {
+	restoreVideoToOriginalAsUser,
+	saveVideoEditsAsUser,
+	VideoEditError,
+} from "@/lib/video-edit-save";
+import {
+	areEditSpecsEquivalent,
+	createIdentityEditSpec,
+} from "@/lib/video-edits";
 import { startVideoProcessingWorkflow } from "@/lib/video-processing";
-import { importLoomVideoWorkflow } from "@/workflows/import-loom-video";
 
 export const dynamic = "force-dynamic";
 
@@ -140,8 +177,13 @@ type MobileOrganizationIconInput =
 	(typeof Mobile.MobileOrganizationIconInput)["Type"];
 type MobileProfileInput = (typeof Mobile.MobileProfileInput)["Type"];
 type MobileProfileImageInput = (typeof Mobile.MobileProfileImageInput)["Type"];
+type MobilePushTokenInput = (typeof Mobile.MobilePushTokenInput)["Type"];
+type MobileEventsInput = (typeof Mobile.MobileEventsInput)["Type"];
+type MobileNotificationPreferences =
+	(typeof Mobile.MobileNotificationPreferences)["Type"];
+type MobileNotificationPreferencesInput =
+	(typeof Mobile.MobileNotificationPreferencesInput)["Type"];
 
-const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const emailCodePattern = /^\d{6}$/;
 const emailCodeTtlMs = 10 * 60 * 1000;
 const mobileImageMaxBytes = 1024 * 1024;
@@ -150,8 +192,6 @@ const domainPattern =
 	/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 const toIsoString = (value: Date) => value.toISOString();
-
-const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
 const getMobileEmailVerificationIdentifier = (email: string) =>
 	`mobile:${crypto.createHash("sha256").update(email).digest("hex")}`;
@@ -166,11 +206,18 @@ const getAffectedRows = (result: unknown) => {
 	return (result as { affectedRows?: number } | undefined)?.affectedRows ?? 0;
 };
 
-const hashEmailCode = (code: string) =>
-	crypto
-		.createHash("sha256")
-		.update(`${code}${serverEnv().NEXTAUTH_SECRET}`)
-		.digest("hex");
+const hashEmailCode = (
+	code: string,
+	secret: ServerSecret = serverSecrets("mobile-email-code").sign,
+) =>
+	typeof secret === "string"
+		? crypto.createHash("sha256").update(`${code}${secret}`).digest("hex")
+		: crypto.createHmac("sha256", secret).update(code).digest("hex");
+
+const emailCodeHashes = (code: string) =>
+	serverSecrets("mobile-email-code").verify.map((secret) =>
+		hashEmailCode(code, secret),
+	);
 
 const sendMobileEmailCode = async (email: string, code: string) => {
 	const emailStatus = getEmailDeliveryStatus();
@@ -213,8 +260,12 @@ const getMobileRedirectUrl = (redirectUri: string) => {
 	}
 };
 
-const getEmailAuthAdapter = () => {
-	const adapter = authOptions().adapter;
+const getEmailAuthAdapter = (headers: Headers) => {
+	const adapter = authOptions(undefined, {
+		onUserCreated: () => {
+			logNewAccountAddress("mobile-email-session", headers);
+		},
+	}).adapter;
 	const { createUser, getUserByEmail, updateUser } = adapter ?? {};
 
 	if (!createUser || !getUserByEmail || !updateUser) {
@@ -224,8 +275,9 @@ const getEmailAuthAdapter = () => {
 	return { createUser, getUserByEmail, updateUser };
 };
 
-const createOrUpdateEmailUser = async (email: string) => {
-	const { createUser, getUserByEmail, updateUser } = getEmailAuthAdapter();
+const createOrUpdateEmailUser = async (email: string, headers: Headers) => {
+	const { createUser, getUserByEmail, updateUser } =
+		getEmailAuthAdapter(headers);
 	const existingUser = await getUserByEmail(email);
 
 	if (existingUser) {
@@ -356,6 +408,13 @@ const getUploadTitle = (fileName: string) => {
 	return title.length > 0 ? title : "Mobile Upload";
 };
 
+// Web image imports leave a progress row behind, and the web never treats a
+// screenshot as uploading, so the app shouldn't either.
+const activeUploadJoin = and(
+	eq(Db.videos.id, Db.videoUploads.videoId),
+	eq(Db.videos.isScreenshot, false),
+);
+
 const toMobileCapSummary = (
 	row: CapRow,
 	viewCount: number,
@@ -399,7 +458,7 @@ const toMobileCapSummary = (
 						phase: row.uploadPhase ?? "uploading",
 						processingProgress: Number(row.processingProgress ?? 0),
 						processingMessage: row.processingMessage,
-						processingError: row.processingError,
+						processingError: row.processingError ? "Processing failed" : null,
 					}
 				: null,
 		ownedByCurrentUser: row.ownerId === currentUserId,
@@ -431,7 +490,12 @@ const getMobileThumbnailUrl = Effect.fn("Mobile.getThumbnailUrl")(function* (
 
 	const [video] = maybeVideo.value;
 	const [bucket] = yield* storage.getAccessForVideo(video);
-	const publishedThumbnail = getPublishedRecordingThumbnailKey(video);
+	const publishedThumbnail =
+		getCustomThumbnailKey({
+			id: video.id,
+			ownerId: video.ownerId,
+			metadata: Option.getOrNull(video.metadata),
+		}) ?? getPublishedRecordingThumbnailKey(video);
 	if (publishedThumbnail) {
 		return yield* bucket.getSignedObjectUrl(publishedThumbnail);
 	}
@@ -443,10 +507,25 @@ const getMobileThumbnailUrl = Effect.fn("Mobile.getThumbnailUrl")(function* (
 	return yield* bucket.getSignedObjectUrl(thumbnailKey);
 });
 
+const ensureNotTorExit = Effect.fn("Mobile.ensureNotTorExit")(function* (
+	surface: TorExitSurface,
+	headers: Headers,
+) {
+	if (yield* Effect.promise(() => shouldRefuseTorExit(surface, headers))) {
+		return yield* Effect.fail(new HttpApiError.Forbidden());
+	}
+});
+
 const ensureEmailSignInAllowed = Effect.fn("Mobile.ensureEmailSignInAllowed")(
 	function* (email: string) {
-		if (!emailPattern.test(email)) {
+		if (!isEmailShape(email)) {
 			return yield* Effect.fail(new HttpApiError.BadRequest());
+		}
+
+		if (
+			isEmailBlockedFromSignup(email, serverEnv().CAP_BLOCKED_SIGNUP_DOMAINS)
+		) {
+			return yield* Effect.fail(new HttpApiError.Forbidden());
 		}
 
 		const allowedDomains = serverEnv().CAP_ALLOWED_SIGNUP_DOMAINS;
@@ -462,6 +541,19 @@ const ensureEmailSignInAllowed = Effect.fn("Mobile.ensureEmailSignInAllowed")(
 		);
 
 		if (!existingUser && !isEmailAllowedForSignup(email, allowedDomains)) {
+			return yield* Effect.fail(new HttpApiError.Forbidden());
+		}
+	},
+);
+
+// Runs after the per-email rate limit because it can make a DNS lookup.
+const ensureNotDisposableSignup = Effect.fn("Mobile.ensureNotDisposableSignup")(
+	function* (email: string) {
+		const disposable = yield* Effect.tryPromise({
+			try: () => isDisposableEmailSignup(email),
+			catch: () => new HttpApiError.InternalServerError(),
+		});
+		if (disposable) {
 			return yield* Effect.fail(new HttpApiError.Forbidden());
 		}
 	},
@@ -484,7 +576,7 @@ const createMobileApiKey = Effect.fn("Mobile.createMobileApiKey")(function* (
 ) {
 	yield* ensureAccountDeletionNotPending({ userId });
 	const database = yield* Database;
-	const apiKey = crypto.randomUUID();
+	const apiKey = newAuthApiKey();
 	yield* database.use((db) =>
 		db.transaction(async (tx) => {
 			await tx
@@ -496,7 +588,7 @@ const createMobileApiKey = Effect.fn("Mobile.createMobileApiKey")(function* (
 					),
 				);
 			await tx.insert(Db.authApiKeys).values({
-				id: apiKey,
+				id: apiKey.id,
 				userId,
 				source: "mobile",
 			});
@@ -505,7 +597,7 @@ const createMobileApiKey = Effect.fn("Mobile.createMobileApiKey")(function* (
 
 	return {
 		type: "api_key" as const,
-		apiKey,
+		apiKey: apiKey.token,
 		userId,
 	};
 });
@@ -514,13 +606,16 @@ const requestEmailSession = Effect.fn("Mobile.requestEmailSession")(function* (
 	rawEmail: string,
 	headers: Headers,
 ) {
-	const email = normalizeEmail(rawEmail);
+	const email = normalizeSignInEmail(rawEmail);
+	if (!email) return yield* Effect.fail(new HttpApiError.BadRequest());
+	yield* ensureNotTorExit("mobile-email-session", headers);
 	yield* ensureEmailSignInAllowed(email);
 	yield* ensureAccountDeletionNotPending({ email });
 
 	if (yield* Effect.promise(() => isEmailCodeSendLimited(email, headers))) {
 		return yield* Effect.fail(new Mobile.MobileTooManyRequests());
 	}
+	yield* ensureNotDisposableSignup(email);
 
 	const code = crypto.randomInt(100000, 1000000).toString();
 	const token = hashEmailCode(code);
@@ -565,22 +660,24 @@ const verifyEmailSession = Effect.fn("Mobile.verifyEmailSession")(function* (
 	}: (typeof Mobile.MobileEmailSessionVerifyInput)["Type"],
 	headers: Headers,
 ) {
-	const email = normalizeEmail(rawEmail);
+	const email = normalizeSignInEmail(rawEmail);
 	const code = rawCode.trim();
 
-	if (!emailPattern.test(email) || !emailCodePattern.test(code)) {
+	if (!email || !isEmailShape(email) || !emailCodePattern.test(code)) {
 		return yield* Effect.fail(new HttpApiError.BadRequest());
 	}
 
+	yield* ensureNotTorExit("mobile-email-session", headers);
 	yield* ensureEmailSignInAllowed(email);
 	yield* ensureAccountDeletionNotPending({ email });
 
 	if (yield* Effect.promise(() => isEmailCodeVerifyLimited(email, headers))) {
 		return yield* Effect.fail(new Mobile.MobileTooManyRequests());
 	}
+	yield* ensureNotDisposableSignup(email);
 
 	const database = yield* Database;
-	const token = hashEmailCode(code);
+	const tokens = emailCodeHashes(code);
 	const identifier = getMobileEmailVerificationIdentifier(email);
 	const verificationStatus = yield* database.use(async (db) => {
 		const [verificationToken] = await db
@@ -604,7 +701,7 @@ const verifyEmailSession = Effect.fn("Mobile.verifyEmailSession")(function* (
 		if (verificationToken.expires.valueOf() < Date.now()) {
 			return "expired" as const;
 		}
-		if (verificationToken.token !== token) return "invalid" as const;
+		if (!tokens.includes(verificationToken.token)) return "invalid" as const;
 		return "verified" as const;
 	});
 
@@ -613,7 +710,7 @@ const verifyEmailSession = Effect.fn("Mobile.verifyEmailSession")(function* (
 	}
 
 	const user = yield* Effect.tryPromise({
-		try: () => createOrUpdateEmailUser(email),
+		try: () => createOrUpdateEmailUser(email, headers),
 		catch: () => new HttpApiError.InternalServerError(),
 	});
 
@@ -636,18 +733,7 @@ const requestAccountDeletion = Effect.fn("Mobile.requestAccountDeletion")(
 
 		const database = yield* Database;
 		yield* database.use((db) =>
-			db.transaction(async (tx) => {
-				await tx
-					.update(Db.users)
-					.set({
-						authSessionVersion: sql`${Db.users.authSessionVersion} + 1`,
-					})
-					.where(eq(Db.users.id, user.id));
-				await tx.delete(Db.sessions).where(eq(Db.sessions.userId, user.id));
-				await tx
-					.delete(Db.authApiKeys)
-					.where(eq(Db.authApiKeys.userId, user.id));
-			}),
+			db.transaction((tx) => revokeAllCredentials(tx, user.id)),
 		);
 
 		return { success: true as const };
@@ -667,6 +753,144 @@ const getBlockedUserIds = (preferences: unknown) => {
 		),
 	);
 };
+
+// Stored as the web's "pause" flags, so email, the web bell and the app share one setting.
+const notificationPauseKeys = {
+	comments: "pauseComments",
+	replies: "pauseReplies",
+	views: "pauseViews",
+	anonymousViews: "pauseAnonViews",
+	reactions: "pauseReactions",
+} as const satisfies Record<keyof MobileNotificationPreferences, string>;
+
+const notificationPreferenceKeys = Object.keys(
+	notificationPauseKeys,
+) as (keyof MobileNotificationPreferences)[];
+
+const toMobileNotificationPreferences = (
+	preferences: unknown,
+): MobileNotificationPreferences => {
+	const stored = getMetadataRecord(
+		getMetadataRecord(preferences).notifications,
+	);
+	return {
+		comments: stored.pauseComments !== true,
+		replies: stored.pauseReplies !== true,
+		views: stored.pauseViews !== true,
+		anonymousViews: stored.pauseAnonViews !== true,
+		reactions: stored.pauseReactions !== true,
+	};
+};
+
+const getNotificationPreferences = Effect.fn(
+	"Mobile.getNotificationPreferences",
+)(function* () {
+	const user = yield* CurrentUser;
+	const database = yield* Database;
+	const [row] = yield* database.use((db) =>
+		db
+			.select({ preferences: Db.users.preferences })
+			.from(Db.users)
+			.where(eq(Db.users.id, user.id))
+			.limit(1),
+	);
+	if (!row) return yield* Effect.fail(new HttpApiError.NotFound());
+	return toMobileNotificationPreferences(row.preferences);
+});
+
+const updateNotificationPreferences = Effect.fn(
+	"Mobile.updateNotificationPreferences",
+)(function* (input: MobileNotificationPreferencesInput) {
+	const user = yield* CurrentUser;
+	const patch: Record<string, boolean> = {};
+	for (const key of notificationPreferenceKeys) {
+		const enabled = input[key];
+		if (enabled !== undefined) patch[notificationPauseKeys[key]] = !enabled;
+	}
+	if (Object.keys(patch).length > 0) {
+		const defaults = Object.fromEntries(
+			Object.values(notificationPauseKeys).map((key) => [key, false]),
+		);
+		const database = yield* Database;
+		// One statement so a concurrent web change to another flag isn't lost, and every
+		// flag stays present for the web settings schema.
+		yield* database.use((db) =>
+			db
+				.update(Db.users)
+				.set({
+					preferences: sql`JSON_SET(${userPreferencesObject()}, '$.notifications', JSON_MERGE_PATCH(CAST(${JSON.stringify(defaults)} AS JSON), IF(JSON_TYPE(JSON_EXTRACT(${Db.users.preferences}, '$.notifications')) = 'OBJECT', JSON_EXTRACT(${Db.users.preferences}, '$.notifications'), JSON_OBJECT()), CAST(${JSON.stringify(patch)} AS JSON)))`,
+				})
+				.where(eq(Db.users.id, user.id)),
+		);
+	}
+	return yield* getNotificationPreferences();
+});
+
+const MAX_PUSH_TOKENS_PER_USER = 10;
+
+const registerPushToken = Effect.fn("Mobile.registerPushToken")(function* (
+	input: MobilePushTokenInput,
+	authorization: string | undefined,
+) {
+	const user = yield* CurrentUser;
+	const apiKey = parseBearerToken(authorization);
+	if (!apiKey) return yield* Effect.fail(new HttpApiError.BadRequest());
+	const database = yield* Database;
+	const token = input.token.toLowerCase();
+	const sessionHash = pushSessionHash(apiKey);
+	yield* database.use(async (db) => {
+		// A token belongs to one install; signing in as someone else on the same phone moves it.
+		await db
+			.insert(Db.mobilePushTokens)
+			.values({
+				id: nanoId(),
+				userId: user.id,
+				token,
+				sessionHash,
+				environment: input.environment,
+			})
+			.onDuplicateKeyUpdate({
+				set: { userId: user.id, sessionHash, environment: input.environment },
+			});
+		const stale = await db
+			.select({ id: Db.mobilePushTokens.id })
+			.from(Db.mobilePushTokens)
+			.where(eq(Db.mobilePushTokens.userId, user.id))
+			.orderBy(
+				desc(Db.mobilePushTokens.updatedAt),
+				desc(Db.mobilePushTokens.id),
+			)
+			.limit(1000)
+			.offset(MAX_PUSH_TOKENS_PER_USER);
+		if (stale.length > 0) {
+			await db.delete(Db.mobilePushTokens).where(
+				inArray(
+					Db.mobilePushTokens.id,
+					stale.map((row) => row.id),
+				),
+			);
+		}
+	});
+	return { success: true as const };
+});
+
+const removePushToken = Effect.fn("Mobile.removePushToken")(function* (
+	token: string,
+) {
+	const user = yield* CurrentUser;
+	const database = yield* Database;
+	yield* database.use((db) =>
+		db
+			.delete(Db.mobilePushTokens)
+			.where(
+				and(
+					eq(Db.mobilePushTokens.token, token.toLowerCase()),
+					eq(Db.mobilePushTokens.userId, user.id),
+				),
+			),
+	);
+	return { success: true as const };
+});
 
 const getCurrentBlockedUserIds = Effect.fn("Mobile.getBlockedUserIds")(
 	function* () {
@@ -718,7 +942,7 @@ const blockMobileUser = Effect.fn("Mobile.blockUser")(function* (
 				await tx
 					.update(Db.users)
 					.set({
-						preferences: sql`JSON_SET(COALESCE(${Db.users.preferences}, JSON_OBJECT()), '$.blockedUserIds', CAST(${JSON.stringify(blockedUserIds)} AS JSON))`,
+						preferences: sql`JSON_SET(${userPreferencesObject()}, '$.blockedUserIds', CAST(${JSON.stringify(blockedUserIds)} AS JSON))`,
 					})
 					.where(eq(Db.users.id, user.id));
 			}
@@ -738,33 +962,56 @@ const getAccessibleOrganizations = Effect.fn(
 	const database = yield* Database;
 	const imageUploads = yield* ImageUploads;
 
-	const rows = yield* database.use((db) =>
-		db
-			.select({
-				id: Db.organizations.id,
-				name: Db.organizations.name,
-				ownerId: Db.organizations.ownerId,
-				iconUrl: Db.organizations.iconUrl,
-				role: Db.organizationMembers.role,
-			})
-			.from(Db.organizations)
-			.leftJoin(
-				Db.organizationMembers,
-				and(
-					eq(Db.organizationMembers.organizationId, Db.organizations.id),
-					eq(Db.organizationMembers.userId, userId),
-				),
-			)
-			.where(
-				and(
-					isNull(Db.organizations.tombstoneAt),
-					or(
-						eq(Db.organizations.ownerId, userId),
-						eq(Db.organizationMembers.userId, userId),
+	const columns = {
+		id: Db.organizations.id,
+		name: Db.organizations.name,
+		ownerId: Db.organizations.ownerId,
+		iconUrl: Db.organizations.iconUrl,
+		role: Db.organizationMembers.role,
+	};
+	// An OR across owner and membership scans every organization row, so each
+	// side uses its own index. Member rows skip owned organizations to return
+	// the same rows as the single query did.
+	const [ownedRows, memberRows] = yield* Effect.all(
+		[
+			database.use((db) =>
+				db
+					.select(columns)
+					.from(Db.organizations)
+					.leftJoin(
+						Db.organizationMembers,
+						and(
+							eq(Db.organizationMembers.organizationId, Db.organizations.id),
+							eq(Db.organizationMembers.userId, userId),
+						),
+					)
+					.where(
+						and(
+							eq(Db.organizations.ownerId, userId),
+							isNull(Db.organizations.tombstoneAt),
+						),
 					),
-				),
 			),
+			database.use((db) =>
+				db
+					.select(columns)
+					.from(Db.organizationMembers)
+					.innerJoin(
+						Db.organizations,
+						eq(Db.organizations.id, Db.organizationMembers.organizationId),
+					)
+					.where(
+						and(
+							eq(Db.organizationMembers.userId, userId),
+							isNull(Db.organizations.tombstoneAt),
+							ne(Db.organizations.ownerId, userId),
+						),
+					),
+			),
+		],
+		{ concurrency: 2 },
 	);
+	const rows = [...ownedRows, ...memberRows];
 
 	return yield* Effect.forEach(
 		rows,
@@ -1170,9 +1417,7 @@ const normalizeAllowedEmailDomain = (value: string | null) => {
 	if (value.length > 255) return undefined;
 	const entries = value.split(",").map((entry) => entry.trim().toLowerCase());
 	if (
-		entries.some(
-			(entry) => !emailPattern.test(entry) && !domainPattern.test(entry),
-		)
+		entries.some((entry) => !isEmailShape(entry) && !domainPattern.test(entry))
 	) {
 		return undefined;
 	}
@@ -1380,11 +1625,28 @@ const getBootstrap = Effect.fn("Mobile.getBootstrap")(function* () {
 	const user = yield* CurrentUser;
 	const mobileUser = yield* getMobileUser();
 
-	const organizations = yield* getAccessibleOrganizations(user.id);
-	const activeOrganization =
+	let organizations = yield* getAccessibleOrganizations(user.id);
+	let activeOrganization =
 		organizations.find((org) => org.id === mobileUser.activeOrganizationId) ??
-		organizations[0] ??
 		null;
+	// Folder, analytics and import routes use the stored active organization,
+	// so it has to match the one the app shows. An account with no
+	// organization gets a personal one, as signup and desktop uploads do.
+	if (!activeOrganization) {
+		const database = yield* Database;
+		const fallback = yield* database.use((db) =>
+			resolveOrCreateActiveOrganization(db, {
+				id: user.id,
+				activeOrganizationId: mobileUser.activeOrganizationId,
+			}),
+		);
+		if (organizations.length === 0 && fallback)
+			organizations = yield* getAccessibleOrganizations(user.id);
+		activeOrganization =
+			organizations.find((org) => org.id === fallback?.id) ??
+			organizations[0] ??
+			null;
+	}
 	const activeOrganizationId = activeOrganization?.id ?? null;
 	const [rootFolders, spaces] = activeOrganization
 		? yield* Effect.all([
@@ -1633,7 +1895,7 @@ const getCapRows = Effect.fn("Mobile.getCapRows")(function* (
 			.from(Db.videos)
 			.leftJoin(Db.comments, eq(Db.videos.id, Db.comments.videoId))
 			.leftJoin(Db.users, eq(Db.videos.ownerId, Db.users.id))
-			.leftJoin(Db.videoUploads, eq(Db.videos.id, Db.videoUploads.videoId))
+			.leftJoin(Db.videoUploads, activeUploadJoin)
 			.where(
 				inArray(
 					Db.videos.id,
@@ -1765,7 +2027,7 @@ const getCapStatuses = Effect.fn("Mobile.getCapStatuses")(function* (
 				processingError: Db.videoUploads.processingError,
 			})
 			.from(Db.videos)
-			.leftJoin(Db.videoUploads, eq(Db.videos.id, Db.videoUploads.videoId))
+			.leftJoin(Db.videoUploads, activeUploadJoin)
 			.where(and(eq(Db.videos.ownerId, user.id), inArray(Db.videos.id, ids))),
 	);
 
@@ -1780,7 +2042,7 @@ const getCapStatuses = Effect.fn("Mobile.getCapStatuses")(function* (
 							phase: row.phase ?? "uploading",
 							processingProgress: Number(row.processingProgress ?? 0),
 							processingMessage: row.processingMessage,
-							processingError: row.processingError,
+							processingError: row.processingError ? "Processing failed" : null,
 						}
 					: null,
 		})),
@@ -2103,6 +2365,142 @@ const assertMobileVideoOwner = Effect.fn("Mobile.assertVideoOwner")(function* (
 	}
 });
 
+const MOBILE_EDIT_BUSY_UPLOAD_PHASES = new Set([
+	"uploading",
+	"processing",
+	"generating_thumbnail",
+	"complete",
+	"error",
+]);
+
+// Ownership is checked before viewing rules, so another person's private or password-protected video is a 404.
+const assertMobileVideoEditor = Effect.fn("Mobile.assertVideoEditor")(
+	function* (videoId: Video.VideoId) {
+		const user = yield* CurrentUser;
+		const database = yield* Database;
+		const [owned] = yield* database.use((db) =>
+			db
+				.select({ ownerId: Db.videos.ownerId })
+				.from(Db.videos)
+				.where(eq(Db.videos.id, videoId))
+				.limit(1),
+		);
+		if (!owned || owned.ownerId !== user.id) {
+			return yield* Effect.fail(new HttpApiError.NotFound());
+		}
+		yield* assertMobileVideoOwner(videoId);
+	},
+);
+
+const getCapEdit = Effect.fn("Mobile.getCapEdit")(function* (
+	videoId: Video.VideoId,
+) {
+	yield* assertMobileVideoEditor(videoId);
+	const database = yield* Database;
+	const [row] = yield* database.use((db) =>
+		db
+			.select({
+				duration: Db.videos.duration,
+				source: Db.videos.source,
+				isScreenshot: Db.videos.isScreenshot,
+				metadata: Db.videos.metadata,
+				uploadPhase: Db.videoUploads.phase,
+			})
+			.from(Db.videos)
+			.leftJoin(Db.videoUploads, eq(Db.videos.id, Db.videoUploads.videoId))
+			.where(eq(Db.videos.id, videoId))
+			.limit(1),
+	);
+	if (!row) return yield* Effect.fail(new HttpApiError.NotFound());
+	const [edit] = yield* database.use((db) =>
+		db
+			.select({ editSpec: Db.videoEdits.editSpec })
+			.from(Db.videoEdits)
+			.where(eq(Db.videoEdits.videoId, videoId))
+			.limit(1),
+	);
+
+	const duration = row.duration ?? 0;
+	const editable =
+		!row.isScreenshot &&
+		(row.source.type === "desktopMP4" || row.source.type === "webMP4") &&
+		duration > 0;
+	const isPro = yield* currentUserIsPro();
+	const busy =
+		Boolean(row.metadata?.editProcessing) ||
+		(row.uploadPhase !== null &&
+			MOBILE_EDIT_BUSY_UPLOAD_PHASES.has(row.uploadPhase));
+	const status = !editable
+		? ("not_editable" as const)
+		: !isPro
+			? ("pro_required" as const)
+			: busy
+				? ("busy" as const)
+				: ("available" as const);
+	const hasEdits = edit
+		? !areEditSpecsEquivalent(
+				edit.editSpec,
+				createIdentityEditSpec(edit.editSpec.sourceDuration),
+			)
+		: false;
+	return { status, duration, hasEdits };
+});
+
+const runMobileVideoEdit = Effect.fn("Mobile.runVideoEdit")(function* (
+	videoId: Video.VideoId,
+	run: (user: typeof Db.users.$inferSelect) => Promise<unknown>,
+) {
+	yield* assertMobileVideoEditor(videoId);
+	const user = yield* CurrentUser;
+	const database = yield* Database;
+	const [userRow] = yield* database.use((db) =>
+		db.select().from(Db.users).where(eq(Db.users.id, user.id)).limit(1),
+	);
+	if (!userRow) return yield* Effect.fail(new HttpApiError.Forbidden());
+	yield* Effect.tryPromise({
+		try: () => run(userRow),
+		catch: (error) => {
+			if (!(error instanceof VideoEditError)) {
+				return new HttpApiError.InternalServerError();
+			}
+			switch (error.code) {
+				case "rate_limited":
+					return new Mobile.MobileTooManyRequests();
+				case "not_found":
+					return new HttpApiError.NotFound();
+				case "busy":
+					return new HttpApiError.Conflict();
+				case "invalid":
+				case "not_editable":
+				case "unavailable":
+					return new HttpApiError.BadRequest();
+				default:
+					return new HttpApiError.Forbidden();
+			}
+		},
+	});
+	return { success: true as const };
+});
+
+const getLinkAccessState = Effect.fn("Mobile.getLinkAccessState")(function* (
+	videoId: Video.VideoId,
+) {
+	const database = yield* Database;
+	const [state] = yield* database.use((db) =>
+		db
+			.select({
+				videoSettings: Db.videos.settings,
+				organizationSettings: Db.organizations.settings,
+				allowedEmailDomain: Db.organizations.allowedEmailDomain,
+			})
+			.from(Db.videos)
+			.innerJoin(Db.organizations, eq(Db.videos.orgId, Db.organizations.id))
+			.where(eq(Db.videos.id, videoId))
+			.limit(1),
+	);
+	return state;
+});
+
 const getCapById = Effect.fn("Mobile.getCapById")(function* (
 	videoId: Video.VideoId,
 	publicOrigin: string,
@@ -2141,7 +2539,7 @@ const getCapById = Effect.fn("Mobile.getCapById")(function* (
 			.from(Db.videos)
 			.leftJoin(Db.comments, eq(Db.videos.id, Db.comments.videoId))
 			.leftJoin(Db.users, eq(Db.videos.ownerId, Db.users.id))
-			.leftJoin(Db.videoUploads, eq(Db.videos.id, Db.videoUploads.videoId))
+			.leftJoin(Db.videoUploads, activeUploadJoin)
 			.where(eq(Db.videos.id, videoId))
 			.groupBy(
 				Db.videos.id,
@@ -2180,9 +2578,24 @@ const getCapById = Effect.fn("Mobile.getCapById")(function* (
 		Effect.catchAll(() => Effect.succeed(0)),
 	);
 
+	const linkAccessState =
+		capRow.ownerId === user.id && capRow.public
+			? yield* getLinkAccessState(capRow.id)
+			: undefined;
+	const linkAccess = linkAccessState
+		? describeLinkAccessChoice({ isPublic: capRow.public, ...linkAccessState })
+		: undefined;
+	const linkRestricted = linkAccessState
+		? isLinkRestricted({ isPublic: capRow.public, ...linkAccessState })
+		: undefined;
+
 	return {
 		row: capRow,
-		cap: toMobileCapSummary(capRow, analytics, publicOrigin, user.id, true),
+		cap: {
+			...toMobileCapSummary(capRow, analytics, publicOrigin, user.id, true),
+			...(linkAccess ? { linkAccess } : {}),
+			...(linkRestricted === undefined ? {} : { linkRestricted }),
+		},
 	};
 });
 
@@ -2288,6 +2701,8 @@ const getMobileVideoRules = Effect.fn("Mobile.getVideoRules")(function* (
 				db
 					.select({
 						ownerId: Db.videos.ownerId,
+						orgId: Db.videos.orgId,
+						metadata: Db.videos.metadata,
 						createdAt: Db.videos.createdAt,
 						settings: Db.videos.settings,
 						orgSettings: Db.organizations.settings,
@@ -2337,6 +2752,8 @@ const getMobileVideoRules = Effect.fn("Mobile.getVideoRules")(function* (
 		isScreenshot: video.isScreenshot,
 		isSegmentsSource: video.source?.type === "desktopSegments",
 		ownerId: video.ownerId,
+		orgId: video.orgId,
+		metadata: video.metadata,
 		ownerImage: video.ownerImage,
 		createdAt: video.createdAt,
 		ownerBilling: {
@@ -2346,21 +2763,28 @@ const getMobileVideoRules = Effect.fn("Mobile.getVideoRules")(function* (
 	};
 });
 
-// Fail-open like the share page: a broken count never blocks playback.
+// Fail-open like the share page: a broken check never blocks playback.
 const isMobileVideoOverShareLimit = (
 	videoId: Video.VideoId,
 	rules: MobileVideoRules,
 ) =>
 	userIsPro(rules.ownerBilling)
 		? Effect.succeed(false)
-		: Effect.promise(() =>
-				isVideoOverShareableLinkLimit({
+		: Effect.promise(async () => {
+				const overShareLimit = await isVideoOverShareableLinkLimit({
 					id: videoId,
 					ownerId: rules.ownerId,
 					createdAt: rules.createdAt,
 					isScreenshot: rules.isScreenshot,
-				}).catch(() => false),
-			);
+				}).catch(() => false);
+				if (overShareLimit || !rules.orgId) return overShareLimit;
+				return isVideoOverFreePlanDuration({
+					id: videoId,
+					ownerId: rules.ownerId,
+					orgId: rules.orgId,
+					metadata: rules.metadata,
+				}).catch(() => false);
+			});
 
 type MobileVideoRules = Effect.Effect.Success<
 	ReturnType<typeof getMobileVideoRules>
@@ -2479,6 +2903,9 @@ const createMobileComment = Effect.fn("Mobile.createComment")(function* ({
 	type: "text" | "emoji";
 }) {
 	const user = yield* CurrentUser;
+	if (yield* Effect.promise(() => isCommentRateLimited(user.id))) {
+		return yield* Effect.fail(new HttpApiError.BadRequest());
+	}
 	let parentCommentId = requestedParentCommentId;
 	yield* assertCanCreateFeedback(videoId);
 	const { settings } = yield* getMobileVideoRules(videoId);
@@ -2572,7 +2999,7 @@ const readHeader = (
 	}
 };
 
-/** Mirrors /api/analytics/track for signed-in viewers watching in the app. */
+/** Mirrors the share page's view tracking for signed-in viewers watching in the app. */
 const trackMobileCapView = Effect.fn("Mobile.trackCapView")(function* (
 	videoId: Video.VideoId,
 	sessionId: string,
@@ -2597,7 +3024,7 @@ const trackMobileCapView = Effect.fn("Mobile.trackCapView")(function* (
 				activeUploadVideoId: Db.videoUploads.videoId,
 			})
 			.from(Db.videos)
-			.leftJoin(Db.videoUploads, eq(Db.videoUploads.videoId, Db.videos.id))
+			.leftJoin(Db.videoUploads, activeUploadJoin)
 			.where(eq(Db.videos.id, videoId))
 			.limit(1),
 	);
@@ -2631,6 +3058,12 @@ const trackMobileCapView = Effect.fn("Mobile.trackCapView")(function* (
 			},
 		])
 		.pipe(Effect.catchAll(() => Effect.void));
+
+	yield* Effect.forkDaemon(
+		Effect.tryPromise(() =>
+			createNotification({ type: "view", videoId, authorId: user.id }),
+		).pipe(Effect.catchAll(() => Effect.void)),
+	);
 
 	if (
 		video.createdAt >= MOBILE_FIRST_VIEW_EMAIL_CUTOFF &&
@@ -2674,18 +3107,52 @@ const getPlayback = Effect.fn("Mobile.getPlayback")(function* (
 	const transcriptKey = `${video.ownerId}/${video.id}/transcription.vtt`;
 	const transcriptAllowed =
 		!rules.settings.disableTranscript || !rules.settings.disableCaptions;
+	const viewer = yield* CurrentUser;
 	const transcriptUrl = transcriptAllowed
 		? yield* bucket.headObject(transcriptKey).pipe(
-				Effect.flatMap(() => bucket.getSignedObjectUrl(transcriptKey)),
-				Effect.map((url) =>
-					resolveMobileWebResourceUrl(url, serverEnv().WEB_URL, publicOrigin),
+				Effect.flatMap(() =>
+					viewer.id === video.ownerId
+						? Effect.succeed(true)
+						: hasCurrentCaptions(video, transcriptKey, bucket.headObject),
+				),
+				Effect.flatMap((current) =>
+					current
+						? bucket
+								.getSignedObjectUrl(transcriptKey)
+								.pipe(
+									Effect.map((url) =>
+										resolveMobileWebResourceUrl(
+											url,
+											serverEnv().WEB_URL,
+											publicOrigin,
+										),
+									),
+								)
+						: Effect.succeed(null),
 				),
 				Effect.catchAll(() => Effect.succeed(null)),
 			)
 		: null;
 
 	if (source instanceof Video.Mp4Source) {
-		const signedUrl = yield* bucket.getSignedObjectUrl(source.getFileKey());
+		if (
+			viewer.id !== video.ownerId &&
+			(yield* Effect.promise(() =>
+				firstViewDecision(
+					{
+						id: video.id,
+						createdAt: video.createdAt,
+						metadata: Option.getOrNull(video.metadata),
+					},
+					source.getFileKey(),
+				),
+			)) !== "play"
+		)
+			return yield* Effect.fail(new HttpApiError.Forbidden());
+		const signedUrl = yield* bucket.getSignedObjectUrl(
+			source.getFileKey(),
+			playbackUrlValidity(),
+		);
 		const url = resolveMobileWebResourceUrl(
 			signedUrl,
 			serverEnv().WEB_URL,
@@ -2697,6 +3164,7 @@ const getPlayback = Effect.fn("Mobile.getPlayback")(function* (
 	if (source instanceof Video.M3U8Source) {
 		const signedUrl = yield* bucket.getSignedObjectUrl(
 			source.getPlaylistFileKey(),
+			playbackUrlValidity(),
 		);
 		const url = resolveMobileWebResourceUrl(
 			signedUrl,
@@ -2857,6 +3325,41 @@ const toHeaders = (headers: Record<string, string>) => {
 	return result;
 };
 
+// Signed-in sessions only, and limited per user: these are forwarded with the
+// server's analytics secret, so an open endpoint would let anyone write
+// made-up events into it. The user comes from the session, never the payload.
+const trackMobileEvents = Effect.fn("Mobile.trackEvents")(function* (
+	input: MobileEventsInput,
+	request: HttpServerRequest.HttpServerRequest,
+) {
+	const user = yield* CurrentUser;
+	const headers = toHeaders(request.headers);
+	const limited = yield* Effect.promise(() =>
+		isRateLimited(RATE_LIMIT_IDS.MOBILE_EVENTS, {
+			key: `mobile-events:${user.id}`,
+			headers,
+		}),
+	);
+	if (limited) return yield* Effect.fail(new Mobile.MobileTooManyRequests());
+	if (!acceptsClientEvents()) return { success: true as const };
+
+	const events = prepareMobileEvents(input, Date.now());
+	if (events.length === 0) return { success: true as const };
+
+	const result = yield* Effect.promise(() =>
+		sendClientEvents({
+			profileId: user.id,
+			userAgent: mobileUserAgent(input.app),
+			ip: clientAddress(headers),
+			events,
+		}),
+	);
+	if (result && result.sent === 0) {
+		return yield* Effect.fail(new HttpApiError.InternalServerError());
+	}
+	return { success: true as const };
+});
+
 const importLoom = Effect.fn("Mobile.importLoom")(function* (
 	loomUrlInput: string,
 	request: HttpServerRequest.HttpServerRequest,
@@ -2885,110 +3388,25 @@ const importLoom = Effect.fn("Mobile.importLoom")(function* (
 	);
 	if (limited) return yield* Effect.fail(new HttpApiError.BadRequest());
 
-	const download = yield* Effect.tryPromise({
-		try: () => downloadLoomVideo(loomUrl),
-		catch: () => new HttpApiError.InternalServerError(),
-	});
-	if (!download.success || !download.videoId || !download.downloadUrl) {
-		return yield* Effect.fail(new HttpApiError.BadRequest());
-	}
-	const loomVideoId = download.videoId;
-
-	const storage = yield* Storage;
-	const writable = yield* storage.getWritableAccessForUser(
-		user.id,
-		user.activeOrganizationId,
-	);
-	const videoId = Video.VideoId.make(nanoId());
-	const now = new Date();
-	const importState = yield* database.use((db) =>
-		db.transaction(async (tx) => {
-			const [existing] = await tx
-				.select({
-					importId: Db.importedVideos.id,
-					videoId: Db.videos.id,
-				})
-				.from(Db.importedVideos)
-				.leftJoin(
-					Db.videos,
-					and(
-						eq(Db.videos.id, Db.importedVideos.id),
-						eq(Db.videos.orgId, Db.importedVideos.orgId),
-					),
-				)
-				.where(
-					and(
-						eq(Db.importedVideos.orgId, user.activeOrganizationId),
-						eq(Db.importedVideos.source, "loom"),
-						eq(Db.importedVideos.sourceId, loomVideoId),
-					),
-				)
-				.limit(1);
-			if (existing?.videoId) return "conflict" as const;
-			if (existing) {
-				await tx
-					.delete(Db.importedVideos)
-					.where(
-						and(
-							eq(Db.importedVideos.orgId, user.activeOrganizationId),
-							eq(Db.importedVideos.source, "loom"),
-							eq(Db.importedVideos.sourceId, loomVideoId),
-						),
-					);
-			}
-
-			await tx.insert(Db.videos).values({
-				id: videoId,
-				name:
-					download.videoName?.slice(0, 255) ??
-					`Loom Import - ${now.toISOString().slice(0, 10)}`,
-				ownerId: user.id,
-				orgId: user.activeOrganizationId,
-				source: { type: "webMP4" },
-				bucket: Option.getOrNull(writable.bucketId),
-				storageIntegrationId: Option.getOrNull(writable.storageIntegrationId),
-				public: await getNewVideoPublic(user.activeOrganizationId),
-				duration: download.durationSeconds,
-				width: download.width,
-				height: download.height,
-			});
-			await tx.insert(Db.videoUploads).values({
-				videoId,
-				phase: "uploading",
-				processingProgress: 0,
-				processingMessage: "Importing from Loom...",
-			});
-			await tx.insert(Db.importedVideos).values({
-				id: videoId,
-				orgId: user.activeOrganizationId,
-				source: "loom",
-				sourceId: loomVideoId,
-			});
-			return "ready" as const;
-		}),
-	);
-	if (importState === "conflict") {
-		return yield* Effect.fail(new HttpApiError.BadRequest());
-	}
-
-	const rawFileKey = `${user.id}/${videoId}/raw-upload.mp4`;
-	yield* Effect.tryPromise({
+	const result = yield* Effect.tryPromise({
 		try: () =>
-			start(importLoomVideoWorkflow, [
-				{
-					videoId,
-					userId: user.id,
-					rawFileKey,
-					bucketId: Option.getOrNull(writable.bucketId),
-					loomVideoId,
-				},
-			]),
+			importLoomVideoForOwner({
+				loomUrl,
+				orgId: user.activeOrganizationId,
+				ownerId: user.id,
+			}),
 		catch: () => new HttpApiError.InternalServerError(),
 	});
-	yield* Effect.sync(() => revalidatePath("/dashboard/caps"));
+	if (!result.success || !result.videoId) {
+		return yield* Effect.fail(
+			result.errorCode
+				? new HttpApiError.InternalServerError()
+				: new HttpApiError.BadRequest(),
+		);
+	}
 	return {
-		id: videoId,
-		shareUrl: `${getMobilePublicOrigin(request)}/s/${videoId}`,
+		id: result.videoId,
+		shareUrl: `${getMobilePublicOrigin(request)}/s/${result.videoId}`,
 	};
 });
 
@@ -3108,11 +3526,12 @@ const createUpload = Effect.fn("Mobile.createUpload")(function* (
 		},
 	);
 	const rawFileKey = `${user.id}/${videoId}/raw-upload.${getFileExtension(input)}`;
+	const storedContentType = toStoredUploadContentType(input.contentType);
 	const upload = yield* writable.access.createUploadTarget(rawFileKey, {
-		contentType: input.contentType,
+		contentType: storedContentType,
 		method: "put",
 		fields: {
-			"Content-Type": input.contentType,
+			"Content-Type": storedContentType,
 			"x-amz-meta-userid": user.id,
 			"x-amz-meta-source": "cap-mobile-ios",
 		},
@@ -3314,7 +3733,10 @@ const completeRecording = Effect.fn("Mobile.completeRecording")(function* (
 	);
 	if (
 		!Mobile.isMobileRecordingDurationAllowed({
-			durationSeconds: input.durationSeconds,
+			durationSeconds: Mobile.mobileRecordingGateDurationSeconds({
+				durationSeconds: input.durationSeconds,
+				videoSegments,
+			}),
 			isPro: userIsPro(userRow),
 		})
 	) {
@@ -3390,6 +3812,18 @@ const ApiLive = HttpApiBuilder.api(Mobile.MobileApiContract).pipe(
 					.handle("requestSession", ({ request, urlParams }) =>
 						withMappedErrors(
 							Effect.gen(function* () {
+								if (
+									yield* Effect.promise(() =>
+										shouldRefuseTorExit(
+											"mobile-session",
+											toHeaders(request.headers),
+										),
+									)
+								) {
+									const blockedUrl = new URL("/login", getDeploymentOrigin());
+									blockedUrl.searchParams.set("error", "SignupBlocked");
+									return HttpServerResponse.redirect(blockedUrl.toString());
+								}
 								const user = yield* getCurrentUser;
 								if (Option.isNone(user) || urlParams.provider === "workos") {
 									const loginRedirectUrl =
@@ -3439,9 +3873,22 @@ const ApiLive = HttpApiBuilder.api(Mobile.MobileApiContract).pipe(
 								const token = parseBearerToken(headers.authorization);
 								if (!token)
 									return yield* Effect.fail(new HttpApiError.Unauthorized());
-								yield* database.use((db) =>
-									db.delete(Db.authApiKeys).where(eq(Db.authApiKeys.id, token)),
-								);
+								yield* database.use(async (db) => {
+									await db
+										.delete(Db.authApiKeys)
+										.where(authApiKeyRowFor(token));
+									// Delivery already skips tokens whose session is gone; this only tidies up,
+									// so it must never stop the key above from being revoked.
+									await db
+										.delete(Db.mobilePushTokens)
+										.where(
+											eq(
+												Db.mobilePushTokens.sessionHash,
+												pushSessionHash(token),
+											),
+										)
+										.catch(() => undefined);
+								});
 								return { success: true as const };
 							}),
 						),
@@ -3451,6 +3898,21 @@ const ApiLive = HttpApiBuilder.api(Mobile.MobileApiContract).pipe(
 					)
 					.handle("blockUser", ({ payload }) =>
 						withMappedErrors(blockMobileUser(payload.userId)),
+					)
+					.handle("getNotificationPreferences", () =>
+						withMappedErrors(getNotificationPreferences()),
+					)
+					.handle("updateNotificationPreferences", ({ payload }) =>
+						withMappedErrors(updateNotificationPreferences(payload)),
+					)
+					.handle("registerPushToken", ({ payload, headers }) =>
+						withMappedErrors(registerPushToken(payload, headers.authorization)),
+					)
+					.handle("removePushToken", ({ payload }) =>
+						withMappedErrors(removePushToken(payload.token)),
+					)
+					.handle("trackEvents", ({ payload, request }) =>
+						trackMobileEvents(payload, request),
 					)
 					.handle("bootstrap", () => withMappedErrors(getBootstrap()))
 					.handle("setActiveOrganization", ({ payload }) =>
@@ -3541,18 +4003,51 @@ const ApiLive = HttpApiBuilder.api(Mobile.MobileApiContract).pipe(
 								const publicOrigin = getMobilePublicOrigin(request);
 								const user = yield* CurrentUser;
 								yield* assertMobileVideoOwner(path.id);
+								if (payload.linkAccess === "anyone") {
+									const state = yield* getLinkAccessState(path.id);
+									if (
+										state?.organizationSettings?.allowPublicLinkOverride !==
+										true
+									) {
+										return yield* Effect.fail(new HttpApiError.Forbidden());
+									}
+								}
+								const nextLinkAccess = resolveLinkAccessWrite(
+									payload.public,
+									payload.linkAccess,
+								);
 								yield* database.use((db) =>
 									db
 										.update(Db.videos)
-										.set({ public: payload.public })
+										.set({
+											public: payload.public,
+											...(nextLinkAccess === undefined
+												? {}
+												: {
+														settings: linkAccessSettingsPatch(nextLinkAccess),
+													}),
+										})
 										.where(
 											and(
 												eq(Db.videos.id, path.id),
 												eq(Db.videos.ownerId, user.id),
+												// A link access choice only exists on a public link. Without this an
+												// earlier "open to anyone" request landing after "make private" would
+												// publish the Cap again. The request is refused below instead.
+												payload.linkAccess === undefined
+													? undefined
+													: eq(Db.videos.public, true),
 											),
 										),
 								);
 								const { cap } = yield* getCapById(path.id, publicOrigin);
+								if (
+									payload.linkAccess !== undefined &&
+									payload.public &&
+									!cap.public
+								) {
+									return yield* Effect.fail(new HttpApiError.Conflict());
+								}
 								return cap;
 							}),
 						),
@@ -3635,6 +4130,32 @@ const ApiLive = HttpApiBuilder.api(Mobile.MobileApiContract).pipe(
 							videos
 								.delete(path.id)
 								.pipe(Effect.map(() => ({ success: true as const }))),
+						),
+					)
+					.handle("getCapEdit", ({ path, request }) =>
+						withMappedErrors(getCapEdit(path.id)).pipe(
+							withMobileVideoAccess(request, path.id),
+						),
+					)
+					.handle("saveCapEdit", ({ path, payload }) =>
+						withMappedErrors(
+							runMobileVideoEdit(path.id, (user) =>
+								saveVideoEditsAsUser(user, path.id, {
+									version: 1,
+									sourceDuration: payload.sourceDuration,
+									keepRanges: payload.keepRanges.map((range) => ({
+										start: range.start,
+										end: range.end,
+									})),
+								}),
+							),
+						),
+					)
+					.handle("restoreCapEdit", ({ path }) =>
+						withMappedErrors(
+							runMobileVideoEdit(path.id, (user) =>
+								restoreVideoToOriginalAsUser(user, path.id),
+							),
 						),
 					)
 					.handle("getPlayback", ({ path, request }) =>
@@ -3778,7 +4299,7 @@ const ApiLive = HttpApiBuilder.api(Mobile.MobileApiContract).pipe(
 												.where(
 													and(
 														eq(Db.notifications.type, "reply"),
-														sql`JSON_EXTRACT(${Db.notifications.data}, '$.comment.parentCommentId') = ${path.id}`,
+														sql`JSON_EXTRACT(${Db.notifications.data}, '$.parentCommentId') = ${path.id}`,
 													),
 												);
 										}

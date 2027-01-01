@@ -74,3 +74,9 @@ body = "Please sign in to continue. Alternatively, report the problem on the pro
 [dialog.update]
 failed = "{message}\n\nYou can always download the latest version from %releases%."
 package_not_installed = "The package wasn't installed. Approve the system prompt, or install it from %releases%."
+pkexec_missing = "Cap couldn't ask for permission to install the update, because pkexec isn't available. Install the package from %releases%."
+
+[message.linux]
+update_arch = "Update Cap through your Arch package manager or install the latest Arch package from %releases%."
+update_rpm = "Update Cap through your RPM package manager or install the latest RPM from %releases%."
+update_unknown_install = "Automatic updates are unavailable for this Cap installation. Update it through your package manager or %releases%."

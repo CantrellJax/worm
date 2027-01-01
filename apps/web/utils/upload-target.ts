@@ -12,6 +12,16 @@ type UploadProgress = {
 	total: number;
 };
 
+export class UploadRejectedError extends Error {
+	readonly status: number;
+
+	constructor(status: number) {
+		super(`Upload failed with status ${status}`);
+		this.name = "UploadRejectedError";
+		this.status = status;
+	}
+}
+
 const isPostTarget = (
 	target: UploadTarget,
 ): target is { url: string; fields: Record<string, string> } =>
@@ -52,7 +62,7 @@ export function uploadWithTarget({
 				if (xhr.status >= 200 && xhr.status < 300) {
 					resolve();
 				} else {
-					reject(new Error(`Upload failed with status ${xhr.status}`));
+					reject(new UploadRejectedError(xhr.status));
 				}
 			};
 			xhr.onerror = () => reject(new Error("Upload failed"));
@@ -79,7 +89,7 @@ export function uploadWithTarget({
 			if (xhr.status >= 200 && xhr.status < 300) {
 				resolve();
 			} else {
-				reject(new Error(`Upload failed with status ${xhr.status}`));
+				reject(new UploadRejectedError(xhr.status));
 			}
 		};
 		xhr.onerror = () => reject(new Error("Upload failed"));

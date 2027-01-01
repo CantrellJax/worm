@@ -1,11 +1,8 @@
 use gpui::App;
 
 #[cfg(target_os = "macos")]
-use super::{TrayItem, mode_icon};
+use super::{IconState, TrayItem};
 use crate::main_window::Mode;
-
-#[cfg(target_os = "macos")]
-const UX_WALK_ICON: &[u8] = include_bytes!("../../assets/tray/tray-default-icon-ux-walk.png");
 
 fn editor_open(cx: &App) -> bool {
     crate::session::RecordingSession::global(cx)
@@ -15,19 +12,36 @@ fn editor_open(cx: &App) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn current_mode_icon(mode: Mode, cx: &App) -> &'static [u8] {
-    if editor_open(cx) {
-        mode_icon(Mode::Studio)
-    } else if crate::store::ux_walk_selected() {
-        UX_WALK_ICON
+pub(super) fn icon_png(state: IconState) -> &'static [u8] {
+    if !crate::fork_policy::FORK {
+        return super::icon_png(state);
+    }
+    match state {
+        IconState::Idle => include_bytes!("../../assets/tray/tray-default-icon-ux-walk.png"),
+        IconState::Recording => {
+            include_bytes!("../../assets/tray/tray-default-icon-ux-walk-recording.png")
+        }
+        IconState::Paused => {
+            include_bytes!("../../assets/tray/tray-default-icon-ux-walk-paused.png")
+        }
+    }
+}
+
+/// What the menu bar calls the mode: a selected walk records in Studio but is
+/// not Studio to the person who picked it.
+#[cfg(target_os = "macos")]
+pub(super) fn status_name(mode: Mode) -> &'static str {
+    if mode == Mode::Studio && crate::store::ux_walk_selected() {
+        crate::mode_choice::ModeChoice::UxWalk.display_name()
     } else {
-        mode_icon(mode)
+        super::mode_name(mode)
     }
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn icon_name(png: &[u8]) -> Option<&'static str> {
-    (png == UX_WALK_ICON).then_some("ux-walk")
+pub(super) fn tooltip(mode: Mode, state: IconState) -> String {
+    let text = super::tooltip(mode, state, None);
+    fork_brand::text(&text.replace(super::mode_name(mode), status_name(mode)))
 }
 
 pub(super) fn menu_mode(mode: Mode, cx: &App) -> Mode {
@@ -111,13 +125,6 @@ pub(super) fn mode_picker_icon(pill: Pill) -> Option<Vec<u8>> {
             include_bytes!("../../assets/icons/ux-walk.svg"),
             super::PICKER_ICON_SIZE,
         ),
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub(super) fn set_status_mode(pill: Pill) {
-    if let Pill::Mode(mode) = pill {
-        super::mac::set_status_mode(mode);
     }
 }
 

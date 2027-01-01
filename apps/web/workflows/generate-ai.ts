@@ -116,6 +116,7 @@ export async function generateAiWorkflow(payload: GenerateAiWorkflowPayload) {
 		const result = await generateWithAi(
 			transcript,
 			videoData.aiGenerationLanguage,
+			videoData.video.duration,
 		);
 
 		await saveResults(videoId, videoData, result);
@@ -248,12 +249,16 @@ async function markSkipped(videoId: string): Promise<void> {
 async function generateWithAi(
 	transcript: TranscriptData,
 	language: AiGenerationLanguage,
+	duration: number | null,
 ): Promise<AiResult> {
 	"use step";
 
 	const chunks = chunkTranscriptWithTimestamps(transcript.segments);
 
-	const videoDuration = getVideoDuration(transcript.segments);
+	const videoDuration =
+		duration !== null && duration > 0
+			? duration
+			: getVideoDuration(transcript.segments);
 	const languageInstruction = getAiLanguageInstruction(language);
 
 	let result: AiResult;
@@ -462,6 +467,9 @@ function parseVttWithTimestamps(vttContent: string): VttSegment[] {
 	return segments;
 }
 
+const formatTranscriptLine = ({ start, text }: VttSegment) =>
+	`[${Math.floor(start / 60)}:${String(start % 60).padStart(2, "0")}] ${text}`;
+
 function chunkTranscriptWithTimestamps(
 	segments: VttSegment[],
 ): { text: string; startTime: number; endTime: number }[] {
@@ -475,7 +483,7 @@ function chunkTranscriptWithTimestamps(
 			currentChunk.length > 0
 		) {
 			chunks.push({
-				text: currentChunk.map((s) => s.text).join(" "),
+				text: currentChunk.map(formatTranscriptLine).join("\n"),
 				startTime: currentChunk[0]?.start ?? 0,
 				endTime: currentChunk[currentChunk.length - 1]?.start ?? 0,
 			});
@@ -488,7 +496,7 @@ function chunkTranscriptWithTimestamps(
 
 	if (currentChunk.length > 0) {
 		chunks.push({
-			text: currentChunk.map((s) => s.text).join(" "),
+			text: currentChunk.map(formatTranscriptLine).join("\n"),
 			startTime: currentChunk[0]?.start ?? 0,
 			endTime: currentChunk[currentChunk.length - 1]?.start ?? 0,
 		});
@@ -592,10 +600,7 @@ async function generateSingleChunk(
 	languageInstruction: string,
 ): Promise<AiResult> {
 	const transcriptWithTimestamps = segments
-		.map(
-			(s) =>
-				`[${Math.floor(s.start / 60)}:${String(s.start % 60).padStart(2, "0")}] ${s.text}`,
-		)
+		.map(formatTranscriptLine)
 		.join("\n");
 	const contentGuidelines = getAiContentGuidelines(videoDuration);
 
@@ -677,6 +682,10 @@ ${chunk.text}`;
 			// JSON; a request-level chain failure still fails the workflow.
 			if (!failedOnInvalidOutput(error)) throw error;
 		}
+	}
+
+	if (chunkSummaries.length === 0) {
+		throw new Error("No valid section analyses were generated");
 	}
 
 	const allChapters: { title: string; start: number }[] = [];

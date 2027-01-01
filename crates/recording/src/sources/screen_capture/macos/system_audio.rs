@@ -4,7 +4,85 @@ use crate::{
     output_pipeline::{AudioFrame, ChannelAudioSource},
 };
 
-pub struct SystemAudioSourceConfig {
+/// Where a macOS recording's computer audio comes from: the capture stream
+/// itself, or for a window recording a stream of its own.
+pub enum SystemAudioSourceConfig {
+    Shared(super::SystemAudioSourceConfig),
+    Independent(Box<IndependentAudioConfig>),
+}
+
+impl From<super::SystemAudioSourceConfig> for SystemAudioSourceConfig {
+    fn from(config: super::SystemAudioSourceConfig) -> Self {
+        Self::Shared(config)
+    }
+}
+
+impl SystemAudioSourceConfig {
+    pub(super) fn independent(
+        content: &sc::ShareableContent,
+        info: AudioInfo,
+    ) -> anyhow::Result<Self> {
+        IndependentAudioConfig::new(content, info).map(|config| Self::Independent(Box::new(config)))
+    }
+
+    pub fn standalone(self) -> Self {
+        match self {
+            Self::Shared(config) => Self::Shared(config.standalone()),
+            independent => independent,
+        }
+    }
+}
+
+pub enum SystemAudioSource {
+    Shared(super::SystemAudioSource),
+    Independent(IndependentAudioSource),
+}
+
+impl output_pipeline::AudioSource for SystemAudioSource {
+    type Config = SystemAudioSourceConfig;
+
+    fn setup(
+        config: Self::Config,
+        tx: mpsc::Sender<AudioFrame>,
+        ctx: &mut SetupCtx,
+    ) -> impl Future<Output = anyhow::Result<Self>> + 'static {
+        match config {
+            SystemAudioSourceConfig::Shared(config) => {
+                super::SystemAudioSource::setup(config, tx, ctx)
+                    .map(|source| source.map(Self::Shared))
+                    .boxed()
+            }
+            SystemAudioSourceConfig::Independent(config) => {
+                IndependentAudioSource::setup(*config, tx, ctx)
+                    .map(|source| source.map(Self::Independent))
+                    .boxed()
+            }
+        }
+    }
+
+    async fn start(&mut self) -> anyhow::Result<()> {
+        match self {
+            Self::Shared(source) => source.start().await,
+            Self::Independent(source) => source.start().await,
+        }
+    }
+
+    async fn stop(&mut self) -> anyhow::Result<()> {
+        match self {
+            Self::Shared(source) => source.stop().await,
+            Self::Independent(source) => source.stop().await,
+        }
+    }
+
+    fn audio_info(&self) -> AudioInfo {
+        match self {
+            Self::Shared(source) => source.audio_info(),
+            Self::Independent(source) => source.audio_info(),
+        }
+    }
+}
+
+pub struct IndependentAudioConfig {
     inner: ChannelAudioSourceConfig,
     capturer: Capturer,
     error_rx: broadcast::Receiver<arc::R<ns::Error>>,
@@ -20,8 +98,8 @@ struct AudioCaptureParams {
     drops: AtomicU64,
 }
 
-impl SystemAudioSourceConfig {
-    pub(super) fn new(content: &sc::ShareableContent, info: AudioInfo) -> anyhow::Result<Self> {
+impl IndependentAudioConfig {
+    fn new(content: &sc::ShareableContent, info: AudioInfo) -> anyhow::Result<Self> {
         let (audio_tx, audio_rx) = mpsc::channel(128);
         let (error_tx, error_rx) = broadcast::channel(8);
         let (health_tx, health_rx) = tokio::sync::mpsc::channel(32);
@@ -73,11 +151,16 @@ fn build_audio_capturer(
     let mut audio_tx = params.audio_tx.clone();
     let output_params = params.clone();
     let error_tx = params.error_tx.clone();
+    let released = Arc::new(AtomicBool::new(false));
+    let callback_released = released.clone();
     let native = scap_screencapturekit::Capturer::builder(filter, settings)
         .with_output_sample_buf_cb(move |frame| {
             let scap_screencapturekit::Frame::Audio(audio) = frame else {
                 return;
             };
+            if callback_released.load(atomic::Ordering::Relaxed) {
+                return;
+            }
             cap_fail::fail_ret!("screen_capture audio frame skip");
             let sample = audio.sample_buf();
             let timestamp = Timestamp::MachAbsoluteTime(cap_timestamp::MachAbsoluteTimestamp::new(
@@ -125,25 +208,25 @@ fn build_audio_capturer(
             let _ = error_tx.send(error.retained());
         })
         .build()?;
-    Ok(Capturer::new(Arc::new(native)))
+    Ok(Capturer::new(native, None, released))
 }
 
-pub struct SystemAudioSource {
+pub struct IndependentAudioSource {
     inner: ChannelAudioSource,
     capturer: Arc<tokio::sync::Mutex<Capturer>>,
     cancel_token: CancellationToken,
     _drop_guard: DropGuard,
 }
 
-impl output_pipeline::AudioSource for SystemAudioSource {
-    type Config = SystemAudioSourceConfig;
+impl output_pipeline::AudioSource for IndependentAudioSource {
+    type Config = IndependentAudioConfig;
 
     fn setup(
         config: Self::Config,
         tx: mpsc::Sender<AudioFrame>,
         ctx: &mut SetupCtx,
     ) -> impl Future<Output = anyhow::Result<Self>> + 'static {
-        let SystemAudioSourceConfig {
+        let IndependentAudioConfig {
             inner,
             capturer,
             mut error_rx,

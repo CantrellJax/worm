@@ -203,18 +203,28 @@ const createMockCapServer = async (
 	};
 };
 
-const launchExtensionContext = async () => {
+// answerCapturePicker: false leaves the screen-share picker open and
+// unanswered, like one that opened behind another window.
+const launchExtensionContext = async (
+	options: { answerCapturePicker?: boolean } = {},
+) => {
+	const pickerArgs =
+		options.answerCapturePicker === false
+			? []
+			: [
+					"--auto-select-tab-capture-source-by-title=Cap Close UI Target",
+					"--auto-select-desktop-capture-source=Cap Close UI Target",
+					"--use-fake-ui-for-media-stream",
+				];
 	return launchExtensionBrowser({
 		profilePrefix: "cap-close-e2e-",
 		headless: true,
 		args: [
 			"--allow-http-screen-capture",
-			"--auto-select-tab-capture-source-by-title=Cap Close UI Target",
-			"--auto-select-desktop-capture-source=Cap Close UI Target",
 			"--enable-usermedia-screen-capturing",
 			"--autoplay-policy=no-user-gesture-required",
 			"--use-fake-device-for-media-stream",
-			"--use-fake-ui-for-media-stream",
+			...pickerArgs,
 		],
 	});
 };
@@ -236,6 +246,7 @@ const configureExtension = async (
 		countdownEnabled?: boolean;
 		webcamEnabled?: boolean;
 		microphoneEnabled?: boolean;
+		microphoneWarningEnabled?: boolean;
 	} = {},
 ) => {
 	await worker.evaluate(
@@ -282,7 +293,9 @@ const configureExtension = async (
 								enabled: options.countdownEnabled ?? false,
 								seconds: 3,
 							},
-							microphoneWarning: { enabled: false },
+							microphoneWarning: {
+								enabled: options.microphoneWarningEnabled ?? false,
+							},
 						},
 					},
 					() => resolve(),
@@ -425,8 +438,9 @@ const getClosedShadowComputedStyle = async (
 	session: CDPSession,
 	attribute: string,
 	property: string,
+	classToken?: string,
 ) => {
-	const nodeId = await getClosedShadowNodeId(session, attribute);
+	const nodeId = await getClosedShadowNodeId(session, attribute, classToken);
 	if (nodeId === null) return null;
 	await session.send("CSS.enable");
 	const { computedStyle } = (await session.send("CSS.getComputedStyleForNode", {
@@ -982,7 +996,7 @@ test("recording controls stay stable and the camera resizes directly", async () 
 		const resumeBox = await getClosedShadowElementBox(
 			devtools,
 			"class",
-			"is-paused",
+			"is-pause",
 		);
 		if (!resumeBox) throw new Error("resume action missing while paused");
 		await targetPage.mouse.click(
@@ -1255,6 +1269,69 @@ test("the dock mutes the recording microphone without changing saved settings", 
 	}
 });
 
+test("device pickers support arrow keys, Escape and Enter inside the recorder panel", async () => {
+	const mockServer = await createMockCapServer();
+	const extension = await launchExtensionContext();
+
+	try {
+		const worker = await getServiceWorker(extension.context);
+		await configureExtension(worker, mockServer.origin, {
+			webcamEnabled: false,
+		});
+		const messengerPage = await extension.context.newPage();
+		await messengerPage.goto(
+			`chrome-extension://${new URL(worker.url()).host}/popup.html`,
+		);
+		const targetPage = await extension.context.newPage();
+		await targetPage.goto(`${mockServer.origin}/capture.html`);
+		await targetPage.bringToFront();
+		await sendServiceWorkerMessage(messengerPage, {
+			target: "service-worker",
+			type: "open-recorder-panel",
+		});
+		await expect
+			.poll(() => frameWithUrl(targetPage, "popup.html") !== null, {
+				timeout: 15_000,
+			})
+			.toBe(true);
+		const panel = frameWithUrl(targetPage, "popup.html");
+		if (!panel) throw new Error("recorder panel missing");
+
+		const triggers = panel.locator('button[aria-haspopup="dialog"]');
+		await expect(triggers).toHaveCount(2);
+		for (const [index, name] of [
+			"Select camera",
+			"Select microphone",
+		].entries()) {
+			const trigger = triggers.nth(index);
+			const picker = panel.getByRole("dialog", { name });
+			await expect(async () => {
+				await trigger.click({ timeout: 1500 });
+				await expect(picker).toBeVisible({ timeout: 1000 });
+			}).toPass({ timeout: 15000 });
+			const original = trigger.locator("span").last();
+			const label = await original.textContent();
+			await expect(picker.locator("[aria-pressed=true]")).toBeFocused();
+			await targetPage.keyboard.press("ArrowDown");
+			await expect(picker.locator("[aria-pressed=false]:focus")).toBeVisible();
+			await targetPage.keyboard.press("Escape");
+			await expect(picker).toHaveCount(0);
+			await expect(trigger).toBeFocused();
+			await expect(original).toHaveText(label ?? "");
+			await targetPage.keyboard.press("Enter");
+			await expect(picker).toBeVisible();
+			await targetPage.keyboard.press("ArrowDown");
+			const choice = await picker.locator("button:focus").textContent();
+			await targetPage.keyboard.press("Enter");
+			await expect(picker).toHaveCount(0);
+			await expect(original).toHaveText(choice ?? "");
+		}
+	} finally {
+		await extension.cleanup();
+		await mockServer.close();
+	}
+});
+
 test("choosing Camera mode picks a camera so Start stays available", async () => {
 	const mockServer = await createMockCapServer();
 	const extension = await launchExtensionContext();
@@ -1519,6 +1596,226 @@ test("opening Cap on a page it cannot run on opens the recorder on a Cap page", 
 			panel?.getByRole("button", { name: "Start recording" }) ??
 				page.locator("missing"),
 		).toBeVisible();
+	} finally {
+		await extension.cleanup();
+		await mockServer.close();
+	}
+});
+
+const clickClosedShadowElement = async (
+	page: Page,
+	session: CDPSession,
+	classToken: string,
+) => {
+	const box = await getClosedShadowElementBox(session, "class", classToken);
+	if (!box) throw new Error(`.${classToken} is not on the page`);
+	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+};
+
+test("the dock confirms a restart and resets the timer across tabs", async () => {
+	const server = await createMockCapServer();
+	const extension = await launchExtensionContext();
+	try {
+		const { context } = extension;
+		const worker = await getServiceWorker(context);
+		await configureExtension(worker, server.origin, {
+			webcamEnabled: false,
+			microphoneEnabled: true,
+		});
+		const messenger = await context.newPage();
+		await messenger.goto(
+			`chrome-extension://${new URL(worker.url()).host}/popup.html`,
+		);
+		const page = await context.newPage();
+		await page.goto(`${server.origin}/capture.html`);
+		await page.bringToFront();
+		const devtools = await context.newCDPSession(page);
+		const send = (type: string) =>
+			sendServiceWorkerMessage(messenger, {
+				target: "service-worker",
+				type,
+				mode: "fullscreen",
+			}) as Promise<{
+				status?: { startedAt: number; videoId: string; phase: string };
+			}>;
+		const first = (await send("start-recording")).status;
+		expect(first?.phase).toBe("recording");
+		const box = (name: string) =>
+			getClosedShadowElementBox(devtools, "class", name);
+		const openRestart = async () => {
+			await expect
+				.poll(() => box("cap-extension-recording-badge"))
+				.not.toBeNull();
+			const badge = await box("cap-extension-recording-badge");
+			if (!badge) throw new Error("Missing recording badge");
+			await page.mouse.move(
+				badge.x + badge.width / 2,
+				badge.y + badge.height / 2,
+			);
+			await expect.poll(() => box("is-restart")).not.toBeNull();
+			await page.waitForTimeout(300);
+			await clickClosedShadowElement(page, devtools, "is-restart");
+			await expect.poll(() => box("cap-extension-confirm-card")).not.toBeNull();
+		};
+		await openRestart();
+		await expect
+			.poll(() =>
+				getClosedShadowComputedStyle(
+					devtools,
+					"class",
+					"opacity",
+					"cap-extension-confirm-card",
+				),
+			)
+			.toBe("1");
+		await page.screenshot({
+			path: "test-results/restart-confirmation.png",
+			animations: "disabled",
+		});
+		await page.keyboard.press("Escape");
+		await expect.poll(() => box("cap-extension-confirm-card")).toBeNull();
+		expect((await send("get-recording-status")).status?.startedAt).toBe(
+			first?.startedAt,
+		);
+		await openRestart();
+		await page.keyboard.press("Shift+Tab");
+		await page.keyboard.press("Enter");
+		await expect.poll(() => box("cap-extension-confirm-card")).toBeNull();
+		expect((await send("get-recording-status")).status?.startedAt).toBe(
+			first?.startedAt,
+		);
+		await page.keyboard.press("Enter");
+		await expect.poll(() => box("is-restart")).not.toBeNull();
+		for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
+		await page.keyboard.press("Enter");
+		await expect.poll(() => box("cap-extension-confirm-card")).not.toBeNull();
+		await page.keyboard.press("Enter");
+		await expect
+			.poll(async () => (await send("get-recording-status")).status?.startedAt)
+			.toBeGreaterThan(first?.startedAt ?? 0);
+		expect((await send("get-recording-status")).status).toMatchObject({
+			videoId: first?.videoId,
+			phase: "recording",
+		});
+		await send("stop-recording");
+	} finally {
+		await extension.cleanup();
+		await server.close();
+	}
+});
+
+// Regression: the start used to pick "the active tab of the last-focused
+// window", so with another window focused the no-mic warning opened there,
+// out of sight, and the start hung on it with the bar stuck on Ready.
+test("the mic warning opens in the tab where Start was clicked", async () => {
+	test.setTimeout(120_000);
+	const mockServer = await createMockCapServer();
+	const extension = await launchExtensionContext();
+
+	try {
+		const worker = await getServiceWorker(extension.context);
+		await configureExtension(worker, mockServer.origin, {
+			webcamEnabled: false,
+			microphoneWarningEnabled: true,
+		});
+		const messengerPage = await extension.context.newPage();
+		await messengerPage.goto(
+			`chrome-extension://${new URL(worker.url()).host}/popup.html`,
+		);
+		const targetPage = await extension.context.newPage();
+		await targetPage.goto(`${mockServer.origin}/capture.html`);
+		await targetPage.bringToFront();
+		await sendServiceWorkerMessage(messengerPage, {
+			target: "service-worker",
+			type: "open-recorder-panel",
+		});
+		const devtools = await extension.context.newCDPSession(targetPage);
+		await expect
+			.poll(() => getClosedShadowElementBox(devtools, "class", "is-start"))
+			.not.toBeNull();
+
+		await worker.evaluate(async (url) => {
+			const chromeApi = (globalThis as ChromeGlobal).chrome as unknown as {
+				windows: {
+					create(options: object): Promise<{ id: number }>;
+					update(id: number, options: object): Promise<unknown>;
+				};
+			};
+			const created = await chromeApi.windows.create({ url, focused: true });
+			await chromeApi.windows.update(created.id, { focused: true });
+		}, `${mockServer.origin}/capture.html?other-window`);
+
+		await clickClosedShadowElement(targetPage, devtools, "is-start");
+		await expect
+			.poll(() =>
+				getClosedShadowElementBox(
+					devtools,
+					"class",
+					"cap-extension-confirm-card",
+				),
+			)
+			.not.toBeNull();
+
+		await targetPage.bringToFront();
+		await targetPage.keyboard.press("Enter");
+		await expect
+			.poll(() => readSessionRecordingPhase(worker), { timeout: 20_000 })
+			.toBe("recording");
+		await sendServiceWorkerMessage(messengerPage, {
+			target: "service-worker",
+			type: "stop-recording",
+		});
+	} finally {
+		await extension.cleanup();
+		await mockServer.close();
+	}
+});
+
+// Regression: a start waiting on a capture picker nobody answers used to sit
+// in "creating" forever, with nothing on screen saying so and every later
+// Start click joining the same stuck attempt.
+test("cancel on the starting bar abandons a start stuck on the picker", async () => {
+	test.setTimeout(120_000);
+	const mockServer = await createMockCapServer();
+	const extension = await launchExtensionContext({
+		answerCapturePicker: false,
+	});
+
+	try {
+		const worker = await getServiceWorker(extension.context);
+		await configureExtension(worker, mockServer.origin, {
+			webcamEnabled: false,
+		});
+		const messengerPage = await extension.context.newPage();
+		await messengerPage.goto(
+			`chrome-extension://${new URL(worker.url()).host}/popup.html`,
+		);
+		const targetPage = await extension.context.newPage();
+		await targetPage.goto(`${mockServer.origin}/capture.html`);
+		await targetPage.bringToFront();
+		const devtools = await extension.context.newCDPSession(targetPage);
+
+		for (let attempt = 1; attempt <= 2; attempt += 1) {
+			await sendServiceWorkerMessage(messengerPage, {
+				target: "service-worker",
+				type: "open-recorder-panel",
+			});
+			await expect
+				.poll(() => getClosedShadowElementBox(devtools, "class", "is-start"))
+				.not.toBeNull();
+			await clickClosedShadowElement(targetPage, devtools, "is-start");
+			await expect
+				.poll(() => readSessionRecordingPhase(worker))
+				.toBe("creating");
+			await expect
+				.poll(() => getClosedShadowElementBox(devtools, "class", "is-cancel"))
+				.not.toBeNull();
+
+			await clickClosedShadowElement(targetPage, devtools, "is-cancel");
+			await expect
+				.poll(() => readSessionRecordingPhase(worker), { timeout: 10_000 })
+				.toBe("idle");
+		}
 	} finally {
 		await extension.cleanup();
 		await mockServer.close();

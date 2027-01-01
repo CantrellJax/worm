@@ -3,6 +3,7 @@ import {
 	beforeEach,
 	describe,
 	expect,
+	jest,
 	mock,
 	spyOn,
 	test,
@@ -15,8 +16,10 @@ import {
 	cleanupExpiredJobs,
 	createJob,
 	deleteJob,
+	generateJobId,
 	getActiveVideoProcessCount,
 	getJob,
+	updateJob,
 	type VideoMetadata,
 } from "../../lib/job-manager";
 import {
@@ -177,19 +180,218 @@ describe("draining", () => {
 		expect((await health.json()).status).toBe("draining");
 
 		const status = await app.fetch(
-			new Request(`http://localhost/video/process/${job.jobId}/status`),
+			new Request(`http://localhost/video/process/${job.jobId}/status`, {
+				headers: AUTH_HEADERS,
+			}),
 		);
 		expect(status.status).toBe(200);
 		expect((await status.json()).jobId).toBe(job.jobId);
 
 		const serverStatus = await app.fetch(
-			new Request("http://localhost/video/status"),
+			new Request("http://localhost/video/status", { headers: AUTH_HEADERS }),
 		);
 		expect(serverStatus.status).toBe(200);
 	});
 });
 
 describe("status access", () => {
+	test("requires the secret by default", async () => {
+		delete process.env.MEDIA_SERVER_PUBLIC_STATUS;
+		for (const path of ["/video/status", "/video/process/job-missing/status"]) {
+			const anonymous = await app.fetch(new Request(`http://localhost${path}`));
+			expect(anonymous.status).toBe(401);
+		}
+	});
+
+	test("serves status publicly only when explicitly enabled", async () => {
+		process.env.MEDIA_SERVER_PUBLIC_STATUS = "true";
+		const job = createJob("job_public_status", "video-public", "user-id");
+		createdJobs.push(job.jobId);
+		const anonymous = await app.fetch(
+			new Request("http://localhost/video/status"),
+		);
+		expect(anonymous.status).toBe(200);
+		const body = await anonymous.json();
+		expect(body.jobs).toBeUndefined();
+		expect(body.runtime).toBeUndefined();
+
+		const jobStatus = await app.fetch(
+			new Request(`http://localhost/video/process/${job.jobId}/status`),
+		);
+		expect(await jobStatus.json()).toEqual({
+			jobId: job.jobId,
+			phase: job.phase,
+			progress: job.progress,
+		});
+	});
+
+	test("keeps existing jobs private without the secret, over JSON and SSE", async () => {
+		delete process.env.MEDIA_SERVER_PUBLIC_STATUS;
+		const job = createJob("job_private_status", "video-private", "user-id");
+		createdJobs.push(job.jobId);
+		const path = `http://localhost/video/process/${job.jobId}/status`;
+		for (const headers of [
+			{} as Record<string, string>,
+			{ Accept: "text/event-stream" },
+		]) {
+			const anonymous = await app.fetch(new Request(path, { headers }));
+			expect(anonymous.status).toBe(401);
+		}
+
+		const json = await app.fetch(new Request(path, { headers: AUTH_HEADERS }));
+		expect(json.status).toBe(200);
+		expect((await json.json()).videoId).toBe("video-private");
+
+		const controller = new AbortController();
+		const sse = await app.fetch(
+			new Request(path, {
+				headers: { ...AUTH_HEADERS, Accept: "text/event-stream" },
+				signal: controller.signal,
+			}),
+		);
+		expect(sse.headers.get("content-type")).toBe("text/event-stream");
+		const reader = sse.body?.getReader();
+		const first = await reader?.read();
+		controller.abort();
+		const event = new TextDecoder().decode(first?.value);
+		expect(JSON.parse(event.replace(/^data: /, "")).videoId).toBe(
+			"video-private",
+		);
+	});
+
+	test("closes SSE status cleanly for terminal jobs, stream cancel, and post-close abort", async () => {
+		jest.useFakeTimers();
+		try {
+			const trackAbortListeners = (signal: AbortSignal) => {
+				let attached = 0;
+				const add = signal.addEventListener.bind(signal);
+				const remove = signal.removeEventListener.bind(signal);
+				signal.addEventListener = ((
+					type: string,
+					listener: EventListenerOrEventListenerObject,
+					options?: boolean | AddEventListenerOptions,
+				) => {
+					if (type === "abort") attached++;
+					return add(type, listener, options);
+				}) as AbortSignal["addEventListener"];
+				signal.removeEventListener = ((
+					type: string,
+					listener: EventListenerOrEventListenerObject,
+					options?: boolean | EventListenerOptions,
+				) => {
+					if (type === "abort") attached--;
+					return remove(type, listener, options);
+				}) as AbortSignal["removeEventListener"];
+				return () => attached;
+			};
+
+			const baselineTimers = jest.getTimerCount();
+
+			const completedJob = createJob(
+				"job_sse_completed",
+				"video-sse-completed",
+				"user-id",
+			);
+			createdJobs.push(completedJob.jobId);
+			updateJob(completedJob.jobId, { phase: "complete", progress: 100 });
+
+			const completedAbort = new AbortController();
+			const completedListeners = trackAbortListeners(completedAbort.signal);
+			const completedResponse = await app.fetch(
+				new Request(
+					`http://localhost/video/process/${completedJob.jobId}/status`,
+					{
+						headers: { ...AUTH_HEADERS, Accept: "text/event-stream" },
+						signal: completedAbort.signal,
+					},
+				),
+			);
+			const completedBody = await completedResponse.text();
+			expect(JSON.parse(completedBody.replace(/^data: /, "")).phase).toBe(
+				"complete",
+			);
+			expect(jest.getTimerCount()).toBe(baselineTimers);
+			expect(completedListeners()).toBe(0);
+			expect(() => jest.advanceTimersByTime(2500)).not.toThrow();
+			expect(() => completedAbort.abort()).not.toThrow();
+
+			const activeJob = createJob(
+				"job_sse_active",
+				"video-sse-active",
+				"user-id",
+			);
+			createdJobs.push(activeJob.jobId);
+
+			const activeAbort = new AbortController();
+			const activeListeners = trackAbortListeners(activeAbort.signal);
+			const activeResponse = await app.fetch(
+				new Request(
+					`http://localhost/video/process/${activeJob.jobId}/status`,
+					{
+						headers: { ...AUTH_HEADERS, Accept: "text/event-stream" },
+						signal: activeAbort.signal,
+					},
+				),
+			);
+			const activeReader = activeResponse.body?.getReader();
+			expect(activeReader).toBeDefined();
+			await activeReader?.read();
+			expect(jest.getTimerCount()).toBe(baselineTimers + 1);
+			expect(activeListeners()).toBe(1);
+
+			updateJob(activeJob.jobId, { phase: "complete", progress: 100 });
+			expect(() => jest.advanceTimersByTime(1000)).not.toThrow();
+			const finalChunk = await activeReader?.read();
+			expect(
+				JSON.parse(
+					new TextDecoder().decode(finalChunk?.value).replace(/^data: /, ""),
+				).phase,
+			).toBe("complete");
+			expect((await activeReader?.read())?.done).toBe(true);
+			expect(jest.getTimerCount()).toBe(baselineTimers);
+			expect(activeListeners()).toBe(0);
+			expect(() => activeAbort.abort()).not.toThrow();
+			expect(() => jest.advanceTimersByTime(2500)).not.toThrow();
+
+			const cancelledStreamJob = createJob(
+				"job_sse_cancel",
+				"video-sse-cancel",
+				"user-id",
+			);
+			createdJobs.push(cancelledStreamJob.jobId);
+			const cancelAbort = new AbortController();
+			const cancelListeners = trackAbortListeners(cancelAbort.signal);
+			const cancelResponse = await app.fetch(
+				new Request(
+					`http://localhost/video/process/${cancelledStreamJob.jobId}/status`,
+					{
+						headers: { ...AUTH_HEADERS, Accept: "text/event-stream" },
+						signal: cancelAbort.signal,
+					},
+				),
+			);
+			const cancelReader = cancelResponse.body?.getReader();
+			await cancelReader?.read();
+			expect(jest.getTimerCount()).toBe(baselineTimers + 1);
+			expect(cancelListeners()).toBe(1);
+			await cancelReader?.cancel();
+			expect(jest.getTimerCount()).toBe(baselineTimers);
+			expect(cancelListeners()).toBe(0);
+			expect(() => jest.advanceTimersByTime(2500)).not.toThrow();
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	test("issues job ids that are not guessable", () => {
+		const ids = new Set(Array.from({ length: 50 }, () => generateJobId()));
+		expect(ids.size).toBe(50);
+		for (const id of ids)
+			expect(id).toMatch(
+				/^job_\d+_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+			);
+	});
+
 	test("requires the secret when public status is disabled", async () => {
 		process.env.MEDIA_SERVER_PUBLIC_STATUS = "false";
 		for (const path of [

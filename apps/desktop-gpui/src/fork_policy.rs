@@ -1,5 +1,15 @@
 pub const FORK: bool = cfg!(feature = "ux-walk");
 
+/// Whether an edited screenshot is uploaded again behind the link it already
+/// has. Our sharing server makes a new link for every upload, and nothing is
+/// shared without being asked for. Upstream's tests keep upstream's answer.
+pub const LINKS_FOLLOW_EDITS: bool = !FORK || cfg!(test);
+
+/// Whether upstream's Notes (meeting notes, calendar, Ask) is offered. Its
+/// summaries, sharing and trial run on upstream's cloud behind an upstream
+/// account and paid plan. Upstream's tests keep upstream's answer.
+pub const NOTES: bool = !FORK || cfg!(test);
+
 pub const fn link(upstream: &'static str, fork: &'static str) -> &'static str {
     if FORK { fork } else { upstream }
 }

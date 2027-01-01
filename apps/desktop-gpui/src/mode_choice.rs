@@ -143,6 +143,7 @@ impl ModeChoice {
 
     pub fn open_settings(self, cx: &mut gpui::App) {
         match self {
+            Self::Capture(Mode::Screenshot) => app_windows::open_settings(Page::Screenshots, cx),
             Self::Capture(mode) => app_windows::open_quality_settings(mode, cx),
             Self::UxWalk => app_windows::open_settings(Page::General, cx),
         }

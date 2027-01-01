@@ -13,7 +13,12 @@ const mocks = vi.hoisted(() => ({
 	signIn: vi.fn(),
 	refresh: vi.fn(),
 	close: vi.fn(),
-	toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
+	toast: {
+		error: vi.fn(),
+		info: vi.fn(),
+		success: vi.fn(),
+		warning: vi.fn(),
+	},
 }));
 
 vi.mock("@/actions/organization/send-invites", () => ({
@@ -118,6 +123,9 @@ describe("invitation email delivery messages", () => {
 				success: true,
 				failedEmails: hasFailures ? ["failed@example.com"] : [],
 				skippedEmails: ["skipped@example.com"],
+				pendingEmails: [],
+				addedEmails: [],
+				sentEmails: [],
 			});
 			await render(
 				createElement(InviteDialog, { isOpen: true, setIsOpen: mocks.close }),
@@ -156,4 +164,235 @@ describe("invitation email delivery messages", () => {
 			expect(mocks.refresh).toHaveBeenCalledOnce();
 		},
 	);
+
+	const inviteByEmail = async (emails: string) => {
+		await render(
+			createElement(InviteDialog, { isOpen: true, setIsOpen: mocks.close }),
+		);
+		const input = document.querySelector<HTMLInputElement>(
+			"input[placeholder='name@company.com']",
+		);
+		if (!input) throw new Error("Missing invitation email input");
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(
+				HTMLInputElement.prototype,
+				"value",
+			)?.set?.call(input, emails);
+			input.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		await clickButton("Send Invites");
+	};
+
+	it.each([
+		{
+			name: "only the person with a pending invite",
+			pendingEmails: ["pending@example.com"],
+			sentEmails: [],
+			info: "Already invited, so no new email was sent: pending@example.com",
+			success: undefined,
+		},
+		{
+			name: "a new person and one with a pending invite",
+			pendingEmails: ["pending@example.com"],
+			sentEmails: ["new@example.com"],
+			info: "Already invited, so no new email was sent: pending@example.com",
+			success: "Invites sent successfully",
+		},
+		{
+			name: "only existing members",
+			pendingEmails: [],
+			sentEmails: [],
+			info: undefined,
+			success: "Everyone is already a member",
+		},
+	])(
+		"reports only emails that went out when inviting $name",
+		async ({ pendingEmails, sentEmails, info, success }) => {
+			mocks.invites.mockResolvedValue({
+				success: true,
+				failedEmails: [],
+				skippedEmails: [],
+				pendingEmails,
+				addedEmails: [],
+				sentEmails,
+			});
+			await inviteByEmail("someone@example.com");
+			expect(mocks.toast.info.mock.calls).toEqual(info ? [[info]] : []);
+			expect(mocks.toast.success.mock.calls).toEqual(
+				success ? [[success]] : [],
+			);
+			expect(mocks.close).toHaveBeenCalledWith(false);
+		},
+	);
+
+	const addWithoutEmail = async (emails: string) => {
+		await render(
+			createElement(InviteDialog, { isOpen: true, setIsOpen: mocks.close }),
+		);
+		const toggle = document.querySelector<HTMLButtonElement>(
+			"button[role='switch']",
+		);
+		if (!toggle) throw new Error("Missing invite email switch");
+		await act(async () => toggle.click());
+		const input = document.querySelector<HTMLInputElement>(
+			"input[placeholder='name@company.com']",
+		);
+		if (!input) throw new Error("Missing invitation email input");
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(
+				HTMLInputElement.prototype,
+				"value",
+			)?.set?.call(input, emails);
+			input.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		await clickButton("Add Users");
+		expect(mocks.invites).toHaveBeenCalledWith(
+			expect.any(Array),
+			expect.anything(),
+			"member",
+			{ sendEmailNotifications: false },
+		);
+	};
+
+	it.each([50, 51])(
+		"sends at most 50 invites at once (%i people)",
+		async (count) => {
+			const emails = Array.from(
+				{ length: count },
+				(_, index) => `person${index}@example.com`,
+			);
+			mocks.invites.mockResolvedValue({
+				success: true,
+				failedEmails: [],
+				skippedEmails: [],
+				pendingEmails: [],
+				addedEmails: [],
+				sentEmails: emails,
+			});
+			await inviteByEmail(emails.join(", "));
+			if (count > 50) {
+				expect(mocks.invites).not.toHaveBeenCalled();
+				expect(mocks.toast.error).toHaveBeenCalledWith(
+					"Cannot send more than 50 invites at once",
+				);
+				expect(mocks.close).not.toHaveBeenCalledWith(false);
+				expect(document.body.textContent).toContain(emails[count - 1]);
+			} else {
+				expect(mocks.invites).toHaveBeenCalledOnce();
+				expect(mocks.toast.error).not.toHaveBeenCalled();
+			}
+		},
+	);
+
+	it("reports people added without email even when the dialog is closed meanwhile", async () => {
+		const adding =
+			Promise.withResolvers<
+				Awaited<ReturnType<typeof sendOrganizationInvites>>
+			>();
+		mocks.invites.mockReturnValue(adding.promise);
+		await addWithoutEmail("someone@elsewhere.dev");
+		await render(
+			createElement(InviteDialog, { isOpen: false, setIsOpen: mocks.close }),
+		);
+		const closed = Promise.withResolvers<void>();
+		mocks.close.mockImplementationOnce(() => closed.resolve());
+		await act(async () => {
+			adding.resolve({
+				success: true,
+				failedEmails: [],
+				skippedEmails: [],
+				pendingEmails: ["someone@elsewhere.dev"],
+				addedEmails: [],
+				sentEmails: [],
+			});
+			await closed.promise;
+		});
+		expect(mocks.toast.info).not.toHaveBeenCalled();
+		expect(mocks.toast.success).toHaveBeenCalledExactlyOnceWith(
+			"someone@elsewhere.dev join after they sign in and accept the invite.",
+		);
+	});
+
+	it("says which people still need to accept when adding without email", async () => {
+		mocks.invites.mockResolvedValue({
+			success: true,
+			failedEmails: [],
+			skippedEmails: [],
+			pendingEmails: ["someone@elsewhere.dev"],
+			addedEmails: ["teammate@acme.dev"],
+			sentEmails: [],
+		});
+		await addWithoutEmail("teammate@acme.dev, someone@elsewhere.dev");
+		expect(mocks.toast.success).toHaveBeenCalledExactlyOnceWith(
+			"1 added. someone@elsewhere.dev join after they sign in and accept the invite.",
+		);
+		expect(mocks.toast.warning).not.toHaveBeenCalled();
+	});
+
+	it("does not count an address with an earlier pending invite as added", async () => {
+		mocks.invites.mockResolvedValue({
+			success: true,
+			failedEmails: [],
+			skippedEmails: [],
+			pendingEmails: ["pending@elsewhere.dev"],
+			addedEmails: [],
+			sentEmails: [],
+		});
+		await addWithoutEmail("pending@elsewhere.dev");
+		expect(mocks.toast.success).toHaveBeenCalledExactlyOnceWith(
+			"pending@elsewhere.dev join after they sign in and accept the invite.",
+		);
+		expect(mocks.toast.success).not.toHaveBeenCalledWith(
+			expect.stringContaining("added"),
+		);
+	});
+
+	it("does not count a failed direct add as added", async () => {
+		mocks.invites.mockResolvedValue({
+			success: true,
+			failedEmails: ["failed@acme.dev"],
+			skippedEmails: [],
+			pendingEmails: ["someone@elsewhere.dev"],
+			addedEmails: [],
+			sentEmails: [],
+		});
+		await addWithoutEmail("failed@acme.dev, someone@elsewhere.dev");
+		expect(mocks.toast.warning).toHaveBeenCalledExactlyOnceWith(
+			"Could not add: failed@acme.dev",
+		);
+		expect(mocks.toast.success).toHaveBeenCalledExactlyOnceWith(
+			"someone@elsewhere.dev join after they sign in and accept the invite.",
+		);
+	});
+
+	it("says everyone is already a member when nobody was added", async () => {
+		mocks.invites.mockResolvedValue({
+			success: true,
+			failedEmails: [],
+			skippedEmails: [],
+			pendingEmails: [],
+			addedEmails: [],
+			sentEmails: [],
+		});
+		await addWithoutEmail("teammate@acme.dev, member@elsewhere.dev");
+		expect(mocks.toast.success).toHaveBeenCalledExactlyOnceWith(
+			"Everyone is already a member",
+		);
+		expect(mocks.toast.warning).not.toHaveBeenCalled();
+	});
+
+	it("says users were added when everyone was added directly", async () => {
+		mocks.invites.mockResolvedValue({
+			success: true,
+			failedEmails: [],
+			skippedEmails: [],
+			pendingEmails: [],
+			addedEmails: ["teammate@acme.dev"],
+			sentEmails: [],
+		});
+		await addWithoutEmail("teammate@acme.dev");
+		expect(mocks.toast.success).toHaveBeenCalledExactlyOnceWith(
+			"Users added successfully",
+		);
+	});
 });

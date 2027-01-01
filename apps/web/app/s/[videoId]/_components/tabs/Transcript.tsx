@@ -1,8 +1,8 @@
 "use client";
 
 import { Button } from "@cap/ui";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLiveTranscript } from "hooks/use-live-transcript";
+import { useRetryTranscription } from "hooks/use-retry-transcription";
 import { useInvalidateTranscript, useTranscript } from "hooks/use-transcript";
 import {
 	Check,
@@ -20,12 +20,14 @@ import {
 	SUPPORTED_LANGUAGES,
 } from "@/actions/videos/translation-languages";
 import { useCurrentUser } from "@/app/Layout/AuthContext";
+import { toast } from "@/components/lazy-toast";
 import { formatTranscriptAsParagraphs } from "@/lib/transcript-text";
 import { normalizeTranscriptCueText } from "@/lib/transcript-vtt";
 import type { VideoData } from "../../types";
 import { type CaptionLanguage, useCaptionContext } from "../CaptionContext";
 import type { TranscriptEntry } from "../utils/parse-transcript-vtt";
 import { parseTranscriptVTT } from "../utils/parse-transcript-vtt";
+import { formatTime } from "../utils/transcript-utils";
 import { TranscriptEditor, TranscriptRow } from "./transcript-row";
 
 interface TranscriptProps {
@@ -43,7 +45,6 @@ const lastLiveTranscript = new Map<
 
 export const Transcript: React.FC<TranscriptProps> = ({ data, onSeek }) => {
 	const user = useCurrentUser();
-	const queryClient = useQueryClient();
 	const captionContext = useCaptionContext();
 	const [transcriptData, setTranscriptData] = useState<TranscriptEntry[]>([]);
 	const [selectedEntry, setSelectedEntry] = useState<number | null>(null);
@@ -53,6 +54,16 @@ export const Transcript: React.FC<TranscriptProps> = ({ data, onSeek }) => {
 	const [isCopying, setIsCopying] = useState(false);
 	const [copyPressed, setCopyPressed] = useState(false);
 	const [downloadPressed, setDownloadPressed] = useState(false);
+	const downloadPressedTimer = useRef<ReturnType<typeof setTimeout> | null>(
+		null,
+	);
+	useEffect(
+		() => () => {
+			if (downloadPressedTimer.current)
+				clearTimeout(downloadPressedTimer.current);
+		},
+		[],
+	);
 	const [showLanguageMenu, setShowLanguageMenu] = useState(false);
 	const [showDownloadMenu, setShowDownloadMenu] = useState(false);
 	const [showCopyMenu, setShowCopyMenu] = useState(false);
@@ -176,31 +187,11 @@ export const Transcript: React.FC<TranscriptProps> = ({ data, onSeek }) => {
 
 	const invalidateTranscript = useInvalidateTranscript();
 
-	const retryTranscriptionMutation = useMutation({
-		mutationFn: async () => {
-			const response = await fetch(
-				`/api/videos/${data.id}/retry-transcription`,
-				{
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-				},
-			);
-
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error(`Failed to retry transcription: ${errorText}`);
-			}
-
-			return response.json();
-		},
-		onSuccess: () => {
-			setRetryTriggered(true);
-			invalidateTranscript(data.id);
-			queryClient.invalidateQueries({
-				queryKey: ["videoStatus", data.id],
-			});
-		},
-	});
+	const retryTranscriptionMutation = useRetryTranscription(
+		data.id,
+		data.transcriptionStatus,
+		() => setRetryTriggered(true),
+	);
 
 	useEffect(() => {
 		const vttContent = captionContext.currentVttContent;
@@ -300,6 +291,7 @@ export const Transcript: React.FC<TranscriptProps> = ({ data, onSeek }) => {
 					errorMessage: result.message,
 					result,
 				});
+				toast.error(result.message);
 			}
 		} catch (error) {
 			console.error("[Transcript] Error saving transcript edit:", {
@@ -308,6 +300,7 @@ export const Transcript: React.FC<TranscriptProps> = ({ data, onSeek }) => {
 				error: error instanceof Error ? error.message : error,
 				stack: error instanceof Error ? error.stack : undefined,
 			});
+			toast.error("Failed to update transcript entry");
 		} finally {
 			setIsSaving(false);
 		}
@@ -322,26 +315,9 @@ export const Transcript: React.FC<TranscriptProps> = ({ data, onSeek }) => {
 	const formatTranscriptAsVTT = (entries: TranscriptEntry[]): string => {
 		const vttHeader = "WEBVTT\n\n";
 
-		const vttEntries = entries.map((entry, index) => {
-			const startSeconds = entry.startTime;
-			const nextEntry = entries[index + 1];
-			const endSeconds = nextEntry ? nextEntry.startTime : startSeconds + 3;
-
-			const formatTime = (seconds: number): string => {
-				const hours = Math.floor(seconds / 3600);
-				const minutes = Math.floor((seconds % 3600) / 60);
-				const secs = Math.floor(seconds % 60);
-				const milliseconds = Math.floor((seconds % 1) * 1000);
-
-				return `${hours.toString().padStart(2, "0")}:${minutes
-					.toString()
-					.padStart(2, "0")}:${secs.toString().padStart(2, "0")}.${milliseconds
-					.toString()
-					.padStart(3, "0")}`;
-			};
-
-			return `${entry.id}\n${formatTime(startSeconds)} --> ${formatTime(
-				endSeconds,
+		const vttEntries = entries.map((entry) => {
+			return `${entry.id}\n${formatTime(entry.startTime)} --> ${formatTime(
+				entry.endTime,
 			)}\n${entry.text}\n`;
 		});
 
@@ -395,7 +371,10 @@ export const Transcript: React.FC<TranscriptProps> = ({ data, onSeek }) => {
 		URL.revokeObjectURL(url);
 
 		setDownloadPressed(true);
-		setTimeout(() => {
+		if (downloadPressedTimer.current)
+			clearTimeout(downloadPressedTimer.current);
+		downloadPressedTimer.current = setTimeout(() => {
+			downloadPressedTimer.current = null;
 			setDownloadPressed(false);
 		}, 2000);
 	};
@@ -809,6 +788,7 @@ export const Transcript: React.FC<TranscriptProps> = ({ data, onSeek }) => {
 								entry={entry}
 								selected={selectedEntry === entry.id}
 								canEdit={canEdit}
+								isSaving={isSaving}
 								onSelect={handleTranscriptClick}
 								onEdit={startEditing}
 							/>

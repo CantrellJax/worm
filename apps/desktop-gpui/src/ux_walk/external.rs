@@ -160,6 +160,55 @@ pub fn begin(id: &str, mode: Mode, topic: &str) -> Result<Status, String> {
     Ok(status)
 }
 
+/// Answers the caller while a walk link waits for the person to allow links from other apps,
+/// which happens once. Dropped without [`Permission::allowed`], the walk was refused.
+pub struct Permission {
+    directory: PathBuf,
+    status: Status,
+}
+
+impl Permission {
+    /// None for an id that is unusable or taken; starting the walk reports those itself.
+    pub fn waiting(id: &str, mode: Mode, topic: &str) -> Option<Self> {
+        Self::waiting_in(directory(), id, mode, topic)
+    }
+
+    fn waiting_in(directory: PathBuf, id: &str, mode: Mode, topic: &str) -> Option<Self> {
+        if !valid_id(id) || read_in(&directory, id).is_some() {
+            return None;
+        }
+        let mut status = Status::starting(id, mode, topic);
+        status.step = format!(
+            "Waiting for you to let other apps control {}…",
+            fork_brand::APP_NAME
+        );
+        write_in(&directory, &status)
+            .inspect_err(|error| tracing::warn!(%error, "could not save outside walk status"))
+            .ok()?;
+        Some(Self { directory, status })
+    }
+
+    /// Frees the id for the walk about to start.
+    pub fn allowed(self) {
+        if let Ok(file) = file_in(&self.directory, &self.status.id) {
+            let _ = std::fs::remove_file(file);
+        }
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for Permission {
+    fn drop(&mut self) {
+        self.status.fail(&format!(
+            "{app} is not allowed to be controlled by other apps. Turn that on in {app} Settings → General → Automation.",
+            app = fork_brand::APP_NAME
+        ));
+        if let Err(error) = write_in(&self.directory, &self.status) {
+            tracing::warn!(%error, "could not save outside walk status");
+        }
+    }
+}
+
 /// Moves an outside walk on, if `id` names one. Errors are logged, never raised: the walk
 /// itself must not fail because its status file could not be written.
 pub fn update(id: Option<&str>, change: impl FnOnce(&mut Status) -> bool) {
@@ -198,6 +247,26 @@ mod tests {
         for bad in ["", "../x", "a/b", "a.json", "has space", &"x".repeat(65)] {
             assert!(!valid_id(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_walk_waiting_for_permission_answers_its_caller() {
+        let dir = scratch();
+        let waiting = || Permission::waiting_in(dir.clone(), "abc", Mode::Walk, "Pricing");
+        let permission = waiting().unwrap();
+        let status = read_in(&dir, "abc").unwrap();
+        assert_eq!(status.state, State::Starting);
+        assert!(status.step.contains("Waiting for you"), "{}", status.step);
+        assert!(waiting().is_none(), "a taken id is left to its walk");
+
+        permission.allowed();
+        assert!(read_in(&dir, "abc").is_none(), "the walk can take the id");
+
+        drop(waiting().unwrap());
+        let refused = read_in(&dir, "abc").unwrap();
+        assert_eq!(refused.state, State::Failed);
+        assert!(refused.error.unwrap().contains("not allowed"));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

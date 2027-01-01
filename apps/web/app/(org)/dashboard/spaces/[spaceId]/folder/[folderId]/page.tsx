@@ -17,13 +17,15 @@ import {
 import { isOrganizationOwnerPro } from "@/lib/org-pro";
 import { canManageSpace } from "@/lib/permissions/roles";
 import { runPromise } from "@/lib/server";
-import {
-	BreadcrumbItem,
-	ClientMyCapsLink,
-	NewSubfolderButton,
-} from "../../../../folder/[id]/components";
+import { NewSubfolderButton } from "../../../../folder/[id]/components";
+import { FolderTopBarPath } from "../../../../folder/[id]/components/FolderTopBarPath";
 import FolderVideosSection from "../../../../folder/[id]/components/FolderVideosSection";
 import AddVideosButton from "./AddVideosButton";
+
+// getFolderById throws when the folder is gone (deleted, or an old link), which
+// would otherwise reach the error page instead of a 404.
+const orMissing = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+	effect.pipe(Effect.catchAllDefect(() => Effect.succeed(null)));
 
 const FolderPage = async (props: {
 	params: Promise<{
@@ -72,14 +74,14 @@ const FolderPage = async (props: {
 						? { variant: "space", spaceId: spaceOrOrg.space.id }
 						: { variant: "org", organizationId: spaceOrOrg.organization.id },
 				),
-				getFolderBreadcrumb(params.folderId),
+				getFolderBreadcrumb(params.folderId).pipe(orMissing),
 				getVideosByFolderId(
 					params.folderId,
 					spaceOrOrg.variant === "space"
 						? { variant: "space", spaceId: spaceOrOrg.space.id }
 						: { variant: "org", organizationId: spaceOrOrg.organization.id },
 				),
-				getFolderById(params.folderId),
+				getFolderById(params.folderId).pipe(orMissing),
 				Effect.promise(() => isOrganizationOwnerPro(orgId)),
 				spaceManagementAccess,
 				orgManagementAccess,
@@ -88,6 +90,7 @@ const FolderPage = async (props: {
 			// and every page view pays the roundtrips back to back.
 			{ concurrency: "unbounded" },
 		);
+		if (!currentFolder || !breadcrumb) notFound();
 		// Mirrors FoldersPolicy.canEdit so the share control is only shown to
 		// users the server would actually allow: space folders need space/org
 		// management; org-wide folders need org management. The folder must also
@@ -114,8 +117,13 @@ const FolderPage = async (props: {
 
 		return (
 			<div>
-				<div className="flex gap-2 items-center mb-10">
-					<NewSubfolderButton parentFolderId={params.folderId} />
+				<div className="flex flex-wrap gap-2 items-center mb-10">
+					{canManageCollection && (
+						<NewSubfolderButton
+							parentFolderId={params.folderId}
+							spaceId={params.spaceId}
+						/>
+					)}
 					<AddVideosButton
 						folderId={params.folderId}
 						spaceId={params.spaceId}
@@ -134,23 +142,7 @@ const FolderPage = async (props: {
 						}
 					/>
 				</div>
-				<div className="flex flex-wrap gap-3 items-center mb-6 w-full">
-					<div className="flex overflow-x-auto items-center font-medium">
-						<ClientMyCapsLink spaceId={params.spaceId} />
-						{breadcrumb.map((folder, index) => (
-							<div key={folder.id} className="flex items-center">
-								<p className="mx-2 text-gray-10">/</p>
-								<BreadcrumbItem
-									spaceId={params.spaceId}
-									id={folder.id}
-									name={folder.name}
-									color={folder.color}
-									isLast={index === breadcrumb.length - 1}
-								/>
-							</div>
-						))}
-					</div>
-				</div>
+				<FolderTopBarPath breadcrumb={breadcrumb} spaceId={params.spaceId} />
 				<FoldersSection
 					title="Subfolders"
 					scope={`space:${params.spaceId}`}

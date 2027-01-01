@@ -22,6 +22,33 @@ pub fn start_diatribe(cx: &mut gpui::App) {
         .ok();
 }
 
+/// The mode shortcuts that involve the walk mode, which upstream's mode plan has no word for:
+/// cycling steps Screenshot, walk, Studio, and the selected-mode start starts a selected walk.
+#[cfg(target_os = "macos")]
+pub fn takes_shortcut(action: crate::hotkeys::HotkeyAction, cx: &mut gpui::App) -> bool {
+    use crate::{hotkeys::HotkeyAction, main_window::Mode, mode_choice::ModeChoice};
+    let main = cx.global::<crate::app_windows::AppWindows>().main;
+    let Ok(choice) = main.update(cx, |view, _, cx| view.mode_choice(cx)) else {
+        return false;
+    };
+    match (action, choice) {
+        (HotkeyAction::CycleRecordingMode, ModeChoice::UxWalk) => {
+            crate::app_windows::set_recording_mode(Mode::Studio, cx)
+        }
+        (HotkeyAction::CycleRecordingMode, ModeChoice::Capture(Mode::Screenshot)) => start(cx),
+        (HotkeyAction::StartRecording, ModeChoice::UxWalk) => {
+            let started = main
+                .update(cx, |view, window, cx| view.start_selected_walk(window, cx))
+                .unwrap_or(false);
+            if !started {
+                crate::app_windows::show_main_window(cx);
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
 pub const DIATRIBE_TOPIC: &str = "Diatribe";
 
 /// A walk request for a diatribe: the walk output folder and speakers, no browser page.

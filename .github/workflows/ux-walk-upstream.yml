@@ -2,12 +2,13 @@ name: Propose upstream Cap updates
 
 on:
   schedule:
-    - cron: '41 14 * * 1'
+    - cron: '41 14 * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
   pull-requests: write
+  issues: write
   actions: write
 
 concurrency:
@@ -28,38 +29,33 @@ jobs:
     needs: canonical
     if: needs.canonical.outputs.ok == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
-      - name: Merge upstream into the proposal workspace
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Install the pinned Rust toolchains
+        run: |
+          rustup toolchain install --profile minimal
+          rustup toolchain install --profile minimal 1.95.0
+      - name: Merge upstream, or say on an issue why it needs a person
+        id: proposal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git remote add cap-upstream https://github.com/CapSoftware/Cap.git
-          git fetch cap-upstream main
-          git config merge.ours.driver true
-          git config rerere.enabled true
-          git config rerere.autoupdate true
-          git merge --no-edit cap-upstream/main
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Check the merge kept the fork branding
-        run: node --test scripts/fork-branding.test.mjs
-      - uses: peter-evans/create-pull-request@v7
-        id: proposal
-        with:
-          base: main
-          branch: upkeep/cap-upstream
-          title: 'Update Cap from upstream'
-          body: |
-            Merge upstream Cap while retaining the walkthrough entry and fork updater protection.
-
-            Review the delta and the manually dispatched native checks before merging. No automatic main update or installed-app replacement occurs.
-          draft: true
+          scripts/upstream-sync.sh
       - name: Dispatch checks for the update branch
-        if: steps.proposal.outputs.pull-request-number != ''
+        if: steps.proposal.outputs.pushed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run ux-walk-check.yml --repo "$GITHUB_REPOSITORY" --ref upkeep/cap-upstream

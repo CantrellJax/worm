@@ -11,7 +11,7 @@ import {
 	Space,
 	SpaceMemberId,
 	type SpaceMemberRole,
-	type User,
+	User,
 } from "@cap/web-domain";
 import { eq, type SQL, sql } from "drizzle-orm";
 import { Effect, Option } from "effect";
@@ -19,6 +19,7 @@ import { revalidatePath } from "next/cache";
 import { isOrganizationOwnerPro } from "@/lib/org-pro";
 import { normalizeSpaceRole } from "@/lib/permissions/roles";
 import { runPromise } from "@/lib/server";
+import { filterUsersInOrganization } from "./organization-member-ids";
 import { getSpaceAccess } from "./space-authorization";
 import {
 	getSpaceSettingsFromFormData,
@@ -32,7 +33,10 @@ export async function updateSpace(formData: FormData) {
 
 	const id = Space.SpaceId.make(formData.get("id") as string);
 	const name = formData.get("name") as string;
-	const members = formData.getAll("members[]") as User.UserId[];
+	const members = formData
+		.getAll("members[]")
+		.filter((entry): entry is string => typeof entry === "string")
+		.map((entry) => User.UserId.make(entry));
 	const iconFile = formData.get("icon") as File | null;
 	const passwordAction = formData.get("passwordAction") as
 		| "keep"
@@ -119,7 +123,12 @@ export async function updateSpace(formData: FormData) {
 
 	await db().update(spaces).set(spaceUpdate).where(eq(spaces.id, id));
 
-	const memberIds = Array.from(new Set([...members, space.createdById]));
+	// The creator stays an admin only while they are still in the organization.
+	const memberIds = await filterUsersInOrganization(
+		access.organizationId,
+		access.organizationOwnerId,
+		[...members, space.createdById],
+	);
 	const existingMembers = await db()
 		.select({ userId: spaceMembers.userId, role: spaceMembers.role })
 		.from(spaceMembers)
@@ -132,22 +141,23 @@ export async function updateSpace(formData: FormData) {
 	);
 
 	await db().delete(spaceMembers).where(eq(spaceMembers.spaceId, id));
-	await db()
-		.insert(spaceMembers)
-		.values(
-			memberIds.map((userId) => {
-				const role: SpaceMemberRole =
-					userId === space.createdById
-						? "admin"
-						: (existingRoleByUserId.get(userId) ?? "member");
-				return {
-					id: SpaceMemberId.make(nanoId()),
-					spaceId: id,
-					userId,
-					role,
-				};
-			}),
-		);
+	if (memberIds.length > 0)
+		await db()
+			.insert(spaceMembers)
+			.values(
+				memberIds.map((userId) => {
+					const role: SpaceMemberRole =
+						userId === space.createdById
+							? "admin"
+							: (existingRoleByUserId.get(userId) ?? "member");
+					return {
+						id: SpaceMemberId.make(nanoId()),
+						spaceId: id,
+						userId,
+						role,
+					};
+				}),
+			);
 
 	if (formData.get("removeIcon") === "true") {
 		const spaceArr = await db().select().from(spaces).where(eq(spaces.id, id));
