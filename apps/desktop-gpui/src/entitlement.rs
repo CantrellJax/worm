@@ -136,7 +136,7 @@ mod tests {
             ("settings_window.rs", 1),
             ("settings_pages.rs", 1),
             ("hotkeys.rs", 1),
-            ("library_window/mod.rs", 1),
+            ("library_window/mod.rs", 3),
             ("meetings/mod.rs", 1),
         ] {
             let path = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).join(file);

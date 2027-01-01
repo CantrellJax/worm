@@ -82,7 +82,7 @@ impl ModeChoice {
     pub fn card_description(self) -> &'static str {
         match self {
             Self::Capture(Mode::Instant) if cfg!(feature = "ux-walk") => {
-                "Record a ready-to-play video locally. Share when you choose."
+                "Record locally. Share when you choose."
             }
             Self::Capture(Mode::Instant) => "Share instantly with a link. Uploads as you record.",
             Self::Capture(Mode::Studio) => "Highest quality local recording for editing later.",

@@ -134,6 +134,7 @@ impl Page {
             Self::General => tr::settings::nav::general(),
             Self::Quality => tr::settings::nav::quality(),
             Self::Shortcuts => tr::settings::nav::shortcuts(),
+            Self::Cli if !crate::fork_policy::MCP_SERVER => "CLI",
             Self::Cli => tr::settings::nav::cli(),
             Self::Recordings => tr::settings::nav::recordings(),
             Self::Screenshots => tr::settings::nav::screenshots(),

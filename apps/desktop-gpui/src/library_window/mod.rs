@@ -168,6 +168,12 @@ pub enum KindView {
 }
 
 impl KindView {
+    pub(super) fn offered() -> impl Iterator<Item = Self> {
+        [Self::Recordings, Self::Screenshots, Self::Notes]
+            .into_iter()
+            .filter(|kind| crate::fork_policy::NOTES || *kind != Self::Notes)
+    }
+
     fn holds(self, kind: ItemKind) -> bool {
         match self {
             Self::Recordings => kind == ItemKind::Recording,
@@ -828,7 +834,7 @@ fn library_key_action(keystroke: &gpui::Keystroke, ctx: LibraryKeyContext) -> Li
             "1" => Some(Section::Home),
             "2" => Some(Section::Kind(KindView::Recordings)),
             "3" => Some(Section::Kind(KindView::Screenshots)),
-            "4" => Some(Section::Kind(KindView::Notes)),
+            "4" if crate::fork_policy::NOTES => Some(Section::Kind(KindView::Notes)),
             _ => None,
         };
         if let Some(section) = section {
@@ -2539,7 +2545,7 @@ impl LibraryWindow {
             None,
             Section::Home,
         )];
-        for kind in [KindView::Recordings, KindView::Screenshots, KindView::Notes] {
+        for kind in KindView::offered() {
             let section = Section::Kind(kind);
             rows.push(nav(
                 SharedString::from(format!("nav-{}", kind.label())),
