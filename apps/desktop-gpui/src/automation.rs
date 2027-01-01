@@ -526,7 +526,7 @@ fn clear_notes_mark(project: &Path) -> std::io::Result<()> {
 }
 
 /// A mark that cannot be checked counts as there: the recording is kept.
-fn notes_copy_missing(project: &Path) -> bool {
+pub fn notes_copy_missing(project: &Path) -> bool {
     notes_not_copied().contains(&hold_key(project))
         || match project.join(NOTES_MARK).symlink_metadata() {
             Ok(_) => true,
@@ -2097,4 +2097,4 @@ fn apply_body_template(template: &str, ctx: &TriggerContext) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

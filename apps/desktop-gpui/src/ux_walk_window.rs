@@ -817,14 +817,13 @@ impl WalkWindow {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    crate::ux_walk_library::reprocess_allowed(&file)?;
-                    crate::ux_walk::run_engine(
+                    crate::ux_walk::notes::reprocess(
+                        &file,
                         if full_transcription {
                             "process-full-transcript"
                         } else {
                             "process"
                         },
-                        &file,
                     )
                 })
                 .await;

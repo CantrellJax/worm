@@ -844,7 +844,7 @@ async fn delete_waits_for_notes_and_keeps_a_recording_they_could_not_copy() {
 }
 
 /// What the app knows about the recording's notes after it quit and started again.
-fn restart_for_notes(project: &Path) {
+pub(crate) fn restart_for_notes(project: &Path) {
     let key = hold_key(project);
     notes_copies().lock().remove(&key);
     notes_not_copied().remove(&key);

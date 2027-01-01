@@ -127,6 +127,32 @@ pub fn process(file: &Path, hold: NotesHold) -> Result<(), String> {
     super::run_engine("process", file).map(|_| ())
 }
 
+/// Runs `command` on a finished walk again. Every command makes the notes' copy if it is still
+/// missing, so once it is there a rule may delete the recording. Blocking.
+pub fn reprocess(file: &Path, command: &str) -> Result<(), String> {
+    reprocess_with(file, command, super::run_engine)
+}
+
+fn reprocess_with(
+    file: &Path,
+    command: &str,
+    engine: impl Fn(&str, &Path) -> Result<String, String>,
+) -> Result<(), String> {
+    crate::ux_walk_library::reprocess_allowed(file)?;
+    let (_, journal) = crate::ux_walk_library::read_walk(file)?;
+    let recording = &journal.source_project;
+    let hold = (journal.request.is_notes() && crate::automation::notes_copy_missing(recording))
+        .then(|| crate::automation::hold_for_notes(recording));
+    let result = engine(command, file).map(|_| ());
+    // Notes can fail after the copy was made; "snapshot" finds that copy and makes no other.
+    if let Some(hold) = hold
+        && (result.is_ok() || engine("snapshot", file).is_ok())
+    {
+        hold.copied();
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,5 +202,89 @@ mod tests {
         .unwrap();
         assert_eq!(named(request, &project).topic, "Standup 4 Nov");
         std::fs::remove_dir_all(&project).unwrap();
+    }
+
+    /// A finished notes journal for a recording whose copy failed before.
+    fn notes_without_copy(root: &Path, kind: Kind) -> (PathBuf, PathBuf) {
+        let project = root.join("Standup.cap");
+        std::fs::create_dir_all(&project).unwrap();
+        let request = Request {
+            directory: root.join("notes"),
+            topic: TOPIC.into(),
+            url: String::new(),
+            speakers: Vec::new(),
+            kind,
+            project: None,
+            external: None,
+        };
+        let journal = Journal::finished(request, project.clone(), 1, 1_000).unwrap();
+        drop(crate::automation::hold_for_notes(&project));
+        (project, journal.file())
+    }
+
+    fn run_reprocess(
+        file: &Path,
+        command: &str,
+        works: &[&str],
+    ) -> (Result<(), String>, Vec<String>) {
+        let ran = std::cell::RefCell::new(Vec::new());
+        let result = reprocess_with(file, command, |command, _| {
+            ran.borrow_mut().push(command.to_string());
+            if works.contains(&command) {
+                Ok(String::new())
+            } else {
+                Err("no space left".into())
+            }
+        });
+        (result, ran.into_inner())
+    }
+
+    #[test]
+    fn reprocessing_lets_a_recording_go_once_its_notes_copy_is_there() {
+        use crate::automation::{notes_copy_missing, tests::restart_for_notes};
+        for command in ["process", "process-full-transcript"] {
+            let root = tempfile::tempdir().unwrap();
+            let (project, file) = notes_without_copy(root.path(), Kind::Notes);
+            restart_for_notes(&project);
+            assert!(notes_copy_missing(&project));
+
+            let (result, ran) = run_reprocess(&file, command, &[]);
+            assert_eq!(result, Err("no space left".into()));
+            assert_eq!(ran, [command, "snapshot"]);
+            assert!(notes_copy_missing(&project), "the copy failed again");
+
+            let (result, _) = run_reprocess(&file, command, &["snapshot"]);
+            assert!(result.is_err(), "the notes failed after the copy");
+            assert!(!notes_copy_missing(&project));
+
+            drop(crate::automation::hold_for_notes(&project));
+            restart_for_notes(&project);
+            let (result, ran) = run_reprocess(&file, command, &[command]);
+            assert_eq!(result, Ok(()));
+            assert_eq!(ran, [command]);
+            assert!(!notes_copy_missing(&project));
+            restart_for_notes(&project);
+            assert!(!notes_copy_missing(&project), "also after a restart");
+        }
+    }
+
+    #[test]
+    fn reprocessing_marks_nothing_when_no_copy_is_missing() {
+        use crate::automation::notes_copy_missing;
+        let root = tempfile::tempdir().unwrap();
+        let (project, file) = notes_without_copy(root.path(), Kind::Notes);
+        crate::automation::hold_for_notes(&project).copied();
+        let (result, ran) = run_reprocess(&file, "process", &[]);
+        assert!(result.is_err());
+        assert_eq!(ran, ["process"]);
+        assert!(!notes_copy_missing(&project));
+
+        // A walk made from the same recording says nothing about its notes.
+        let root = tempfile::tempdir().unwrap();
+        let (project, file) = notes_without_copy(root.path(), Kind::Diatribe);
+        let (result, ran) = run_reprocess(&file, "process", &["process"]);
+        assert_eq!(result, Ok(()));
+        assert_eq!(ran, ["process"]);
+        assert!(notes_copy_missing(&project));
     }
 }
