@@ -6,7 +6,9 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -14,13 +16,13 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const script = path.join(
-	path.dirname(fileURLToPath(import.meta.url)),
-	"upstream-sync.sh",
-);
+const here = path.dirname(fileURLToPath(import.meta.url));
+const script = path.join(here, "upstream-sync.sh");
+const SYNC_REF = "refs/heads/upkeep/cap-upstream";
 
 const FAKE_GH = `#!/usr/bin/env node
 const fs = require("fs");
+if (!process.env.GH_TOKEN) process.exit(9);
 const file = process.env.FAKE_GH_STATE;
 const state = JSON.parse(fs.readFileSync(file, "utf8"));
 const [noun, verb, ...rest] = process.argv.slice(2);
@@ -59,14 +61,10 @@ function fixture(t) {
 		chmodSync(path.join(bin, name), 0o755);
 	};
 	tool("gh", FAKE_GH);
-	tool(
-		"cargo",
-		'#!/bin/sh\n[ -z "$GH_TOKEN" ] || exit 9\necho regenerated >> Cargo.lock\n',
-	);
-	tool(
-		"bun",
-		'#!/bin/sh\n[ -z "$GH_TOKEN" ] || exit 9\necho regenerated >> bun.lock\n',
-	);
+	const ranUpstreamCode = path.join(dir, "ran-upstream-code");
+	const upstreamCode = `#!/bin/sh\n[ -z "$GH_TOKEN" ] || exit 9\necho "$PWD" >> '${ranUpstreamCode}'\n`;
+	tool("cargo", `${upstreamCode}echo regenerated >> Cargo.lock\n`);
+	tool("bun", `${upstreamCode}echo regenerated >> bun.lock\n`);
 	const stateFile = path.join(dir, "gh.json");
 	writeFileSync(stateFile, JSON.stringify({ issues: [], prs: [] }));
 	const env = {
@@ -79,7 +77,8 @@ function fixture(t) {
 		UPSTREAM_URL: path.join(dir, "upstream.git"),
 		GITHUB_OUTPUT: path.join(dir, "output"),
 	};
-	delete env.DRY_RUN;
+	delete env.BASE_SHA;
+	delete env.UPSTREAM_SHA;
 	delete env.NODE_TEST_CONTEXT;
 	const git = (cwd, ...args) =>
 		execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
@@ -113,7 +112,7 @@ function fixture(t) {
 			"other.txt": "one\n",
 			".github/workflows/removed.yml": "on: push\n",
 			".github/workflows/kept.yml": "on: push\n",
-			"scripts/prepare-gpui-dependency.sh": "#!/bin/sh\n",
+			"scripts/prepare-gpui-dependency.sh": upstreamCode,
 			"scripts/fork-branding.test.mjs": "",
 			...Object.fromEntries(LOCKS.map((lock) => [lock, "base\n"])),
 		},
@@ -136,30 +135,67 @@ function fixture(t) {
 		"fork",
 	);
 	git(fork, "push", "-q", "origin", "main");
+	const clones = {};
+	for (const step of ["merge", "publish"]) {
+		clones[step] = path.join(dir, step);
+		git(dir, "clone", "-q", path.join(dir, "origin.git"), clones[step]);
+	}
+	const handoff = path.join(dir, "handoff");
+	const step = (mode, commits) => {
+		git(clones[mode], "fetch", "-q", "origin");
+		git(clones[mode], "checkout", "-q", "-f", "--detach", "origin/main");
+		return spawnSync("bash", [script, mode, handoff], {
+			cwd: clones[mode],
+			env: { ...env, ...commits },
+			encoding: "utf8",
+		});
+	};
+	const passed = (result) => {
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		return result.stdout;
+	};
+	const tip = (url) =>
+		git(dir, "ls-remote", url, "refs/heads/main").split("\t")[0];
 	return {
 		env,
 		fork,
 		upstream,
+		clones,
+		handoff,
 		git,
 		commit,
 		dir,
 		state: () => JSON.parse(readFileSync(stateFile, "utf8")),
+		ranUpstreamCode: () =>
+			existsSync(ranUpstreamCode)
+				? new Set(
+						readFileSync(ranUpstreamCode, "utf8")
+							.trim()
+							.split("\n")
+							.map(
+								(cwd) => path.relative(realpathSync(dir), cwd).split("/")[0],
+							),
+					)
+				: new Set(),
+		commits: () => ({
+			BASE_SHA: tip(path.join(dir, "origin.git")),
+			UPSTREAM_SHA: tip(env.UPSTREAM_URL),
+		}),
 		advance(files) {
 			commit(upstream, files, "upstream moves");
 			git(upstream, "push", "-q", "origin", "main");
 		},
-		run(extra = {}) {
-			git(fork, "checkout", "-q", "main");
-			const result = spawnSync("bash", [script], {
-				cwd: fork,
-				env: { ...env, ...extra },
-				encoding: "utf8",
-			});
-			assert.equal(result.status, 0, result.stdout + result.stderr);
-			return result.stdout;
+		merge(commits) {
+			rmSync(handoff, { recursive: true, force: true });
+			return passed(step("merge", commits));
 		},
-		branch: () =>
-			git(fork, "ls-remote", "origin", "refs/heads/upkeep/cap-upstream"),
+		publish: (commits) => step("publish", commits),
+		run() {
+			const commits = this.commits();
+			this.merge(commits);
+			return passed(this.publish(commits));
+		},
+		branch: () => git(fork, "ls-remote", "origin", SYNC_REF),
 	};
 }
 
@@ -189,13 +225,23 @@ test("a conflict opens one issue, updates it, and closes it once the merge lands
 	assert.equal(issue.comments.length, 1);
 	assert.match(issue.comments[0], /- `other\.txt`\n- `shared\.txt`/);
 
-	spawnSync("git", ["merge", "-q", "-X", "ours", "refs/remotes/upstream-sync/main"], {
+	f.git(f.fork, "fetch", "-q", f.env.UPSTREAM_URL, "main");
+	spawnSync("git", ["merge", "-q", "-X", "ours", "FETCH_HEAD"], {
 		cwd: f.fork,
 		env: f.env,
 	});
-	f.git(f.fork, "rm", "-qf", "--ignore-unmatch", ".github/workflows/removed.yml");
+	f.git(
+		f.fork,
+		"rm",
+		"-qf",
+		"--ignore-unmatch",
+		".github/workflows/removed.yml",
+	);
 	f.git(f.fork, "add", "-A");
-	spawnSync("git", ["commit", "-qm", "merge by hand"], { cwd: f.fork, env: f.env });
+	spawnSync("git", ["commit", "-qm", "merge by hand"], {
+		cwd: f.fork,
+		env: f.env,
+	});
 	f.git(f.fork, "push", "-q", "origin", "main");
 	assert.match(f.run(), /already contains/);
 	assert.equal(f.state().issues[0].open, false);
@@ -216,13 +262,23 @@ test("a clean merge is proposed with lockfiles regenerated and workflows left ou
 	assert.equal(prs[0].draft, true);
 	assert.match(prs[0].body, /added\.yml/);
 	assert.notEqual(f.branch(), "");
-	const head = f.git(f.fork, "rev-parse", "upkeep/cap-upstream");
+	const { BASE_SHA, UPSTREAM_SHA } = f.commits();
+	f.git(f.fork, "fetch", "-q", "origin", SYNC_REF);
+	const head = f.git(f.fork, "rev-parse", "FETCH_HEAD");
 	assert.equal(
-		f.git(f.fork, "show", "-s", "--format=%P", head).split(" ").length,
-		2,
+		f.git(f.fork, "show", "-s", "--format=%P", head),
+		`${BASE_SHA} ${UPSTREAM_SHA}`,
 		"a real merge commit",
 	);
-	assert.equal(f.git(f.fork, "show", `${head}:Cargo.lock`), "upstream\nregenerated");
+	assert.deepEqual(
+		f.ranUpstreamCode(),
+		new Set(["merge"]),
+		"the step with the token runs nothing from upstream",
+	);
+	assert.equal(
+		f.git(f.fork, "show", `${head}:Cargo.lock`),
+		"upstream\nregenerated",
+	);
 	assert.equal(f.git(f.fork, "show", `${head}:shared.txt`), "fork");
 	assert.equal(
 		f.git(f.fork, "ls-tree", "--name-only", head, ".github/workflows/"),
@@ -235,6 +291,8 @@ test("commits a person added to an open pull request are left alone", (t) => {
 	const f = fixture(t);
 	f.advance({ "new.txt": "upstream\n" });
 	f.run();
+	f.git(f.fork, "fetch", "-q", "origin", SYNC_REF);
+	f.git(f.fork, "checkout", "-q", "-B", "fix", "FETCH_HEAD");
 	f.commit(f.fork, { "fix.txt": "by hand\n" }, "a fix", "A Person");
 	f.git(
 		f.fork,
@@ -263,11 +321,137 @@ test("a failing branding guard is reported and nothing is pushed", (t) => {
 	assert.equal(f.branch(), "");
 });
 
-test("a dry run changes nothing", (t) => {
+test("a check's log cannot leave its code block", (t) => {
+	const f = fixture(t);
+	f.advance({
+		"scripts/fork-branding.test.mjs":
+			"console.log('```\\n@someone <!-- upstream-sync 0 -->'); process.exit(1);\n",
+	});
+	f.run();
+	const [issue] = f.state().issues;
+	assert.equal(issue.body.match(/```/g).length, 2);
+	assert.match(issue.body, /<!-- upstream-sync [0-9a-f]{40} -->$/);
+});
+
+test("the two commits chosen first are the ones merged", (t) => {
+	const f = fixture(t);
+	f.advance({ "new.txt": "upstream\n" });
+	const commits = f.commits();
+	f.advance({ "newer.txt": "upstream\n" });
+	f.merge(commits);
+	assert.equal(f.publish(commits).status, 0);
+	f.git(f.fork, "fetch", "-q", "origin", SYNC_REF);
+	assert.equal(
+		f.git(f.fork, "show", "-s", "--format=%P", "FETCH_HEAD"),
+		`${commits.BASE_SHA} ${commits.UPSTREAM_SHA}`,
+	);
+});
+
+test("only the planned merge of the two expected commits is pushed", (t) => {
+	const f = fixture(t);
+	f.advance({
+		"new.txt": "upstream\n",
+		".github/workflows/added.yml": "on: schedule\n",
+	});
+	const commits = f.commits();
+	const clone = f.clones.merge;
+	const git = (...args) => f.git(clone, ...args);
+	const amend = (files) => {
+		for (const [name, text] of Object.entries(files)) {
+			mkdirSync(path.dirname(path.join(clone, name)), { recursive: true });
+			writeFileSync(path.join(clone, name), text);
+			git("add", "--", name);
+		}
+		git("commit", "-q", "--amend", "--no-edit");
+	};
+	const forgeries = {
+		"is not one merge": () =>
+			git("commit", "-q", "--allow-empty", "-m", "more"),
+		"is not one merge of": () => {
+			const tree = git("rev-parse", "HEAD^{tree}");
+			const alone = git(
+				"commit-tree",
+				tree,
+				"-p",
+				commits.BASE_SHA,
+				"-m",
+				"one parent",
+			);
+			git("reset", "-q", "--hard", alone);
+		},
+		"new\\.txt is not what merging gives": () =>
+			amend({ "new.txt": "changed\n" }),
+		"extra\\.txt is not what merging gives": () =>
+			amend({ "extra.txt": "added\n" }),
+		"kept\\.yml is not what merging gives": () =>
+			amend({ ".github/workflows/kept.yml": "on: schedule\n" }),
+		"mine\\.yml is not what merging gives": () =>
+			amend({ ".github/workflows/mine.yml": "on: push\n" }),
+		"it adds \\.github/workflows/added\\.yml": () =>
+			amend({ ".github/workflows/added.yml": "on: schedule\n" }),
+		"bun\\.lock is not what merging gives": () => {
+			rmSync(path.join(clone, "bun.lock"));
+			symlinkSync("/etc/passwd", path.join(clone, "bun.lock"));
+			git("add", "bun.lock");
+			git("commit", "-q", "--amend", "--no-edit");
+		},
+	};
+	for (const [reason, forge] of Object.entries(forgeries)) {
+		f.merge(commits);
+		forge();
+		const bundle = path.join(f.handoff, "merge.bundle");
+		git(
+			"bundle",
+			"create",
+			"-q",
+			bundle,
+			SYNC_REF,
+			`^${commits.BASE_SHA}`,
+			`^${commits.UPSTREAM_SHA}`,
+		);
+		const result = f.publish(commits);
+		assert.equal(result.status, 1, reason);
+		assert.match(result.stdout, new RegExp(reason));
+		assert.equal(f.branch(), "", reason);
+	}
+
+	f.merge(commits);
+	writeFileSync(path.join(f.handoff, "merge.bundle"), "not a bundle");
+	assert.match(f.publish(commits).stdout, /refused: it cannot be read/);
+	rmSync(f.handoff, { recursive: true });
+	assert.match(f.publish(commits).stdout, /refused: there is none/);
+	assert.deepEqual(f.state(), { issues: [], prs: [] });
+	assert.equal(f.branch(), "");
+});
+
+test("a run with no step changes nothing", (t) => {
 	const f = fixture(t);
 	f.advance({ "shared.txt": "upstream\n" });
-	assert.match(f.run({ DRY_RUN: "1" }), /would report/);
+	const result = spawnSync("bash", [script], {
+		cwd: f.clones.publish,
+		env: f.env,
+		encoding: "utf8",
+	});
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /would report/);
 	assert.deepEqual(f.state(), { issues: [], prs: [] });
 	assert.equal(f.branch(), "");
 	assert.equal(existsSync(path.join(f.dir, "output")), false);
+});
+
+test("the workflow gives the job that runs upstream's code no way to write", () => {
+	const workflow = readFileSync(
+		path.join(here, "../.github/workflows/ux-walk-upstream.yml"),
+		"utf8",
+	);
+	const [head, body] = workflow.split("\njobs:\n");
+	const jobs = body.split(/^ {2}(?=[a-z]+:\n)/m);
+	assert.match(head, /^permissions:\n {2}contents: read\n\n/m);
+	const job = (name) => jobs.find((each) => each.startsWith(`${name}:`));
+	assert.match(job("merge"), /upstream-sync\.sh merge /);
+	assert.match(job("merge"), /permissions:\n {6}contents: read\n {4}steps:/);
+	assert.match(job("merge"), /persist-credentials: false/);
+	assert.doesNotMatch(job("merge"), /github\.token|secrets\./);
+	assert.match(job("publish"), /upstream-sync\.sh publish /);
+	assert.doesNotMatch(job("publish"), /setup-bun|rustup|cargo|node /);
 });
