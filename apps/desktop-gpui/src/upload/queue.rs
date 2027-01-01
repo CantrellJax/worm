@@ -1391,7 +1391,7 @@ struct QueueRuntime {
 impl gpui::Global for QueueRuntime {}
 
 pub(crate) fn init(cx: &mut gpui::App) {
-    if cfg!(feature = "ux-walk") {
+    if crate::fork_policy::OWN_SHARING {
         return;
     }
     let queue = manager().clone();
@@ -1436,9 +1436,6 @@ pub(crate) fn status(
     project: &Path,
     meta: &RecordingMeta,
 ) -> Result<Option<UploadState>, crate::instant_integrity::Loss> {
-    if crate::fork_policy::FORK {
-        return Ok(None);
-    }
     if !matches!(meta.inner, RecordingMetaInner::Instant(_)) {
         return Ok(None);
     }
@@ -1451,6 +1448,9 @@ pub(crate) fn status(
     let markers = Loss::markers(project).unwrap_or(Some(Loss::Unverified));
     if let Some(loss) = Loss::merge(Loss::merge(Loss::from_meta(meta), saved), markers) {
         return Err(loss);
+    }
+    if crate::fork_policy::OWN_SHARING {
+        return Ok(None);
     }
     state.map_err(|_| Loss::Unverified)
 }

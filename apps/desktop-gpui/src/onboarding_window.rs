@@ -3531,7 +3531,9 @@ mod tests {
         assert_eq!(demo_recording_bar_max_width(false), 328.);
         assert_eq!(
             demo_recording_bar_max_width(crate::live_draw::SUPPORTED),
-            crate::app_windows::CONTROLS_WIDTH - DEMO_RECORDING_BAR_PADDING
+            crate::app_windows::CONTROLS_WIDTH
+                - DEMO_RECORDING_BAR_PADDING
+                - if cfg!(feature = "ux-walk") { 30. } else { 0. }
         );
 
         let studio_draw = demo_recording_action_icons(true, true);

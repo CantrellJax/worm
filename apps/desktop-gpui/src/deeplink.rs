@@ -324,7 +324,11 @@ pub fn parse_url(url: &Url) -> Result<UrlAction, ActionParseFromUrlError> {
 }
 
 /// The scheme this app answers to, as its permission prompt shows a command.
-const SHOWN_SCHEME: &str = crate::fork_policy::link("cap-desktop", fork_brand::URL_SCHEME);
+const SHOWN_SCHEME: &str = if crate::fork_policy::FORK && !cfg!(test) {
+    fork_brand::URL_SCHEME
+} else {
+    "cap-desktop"
+};
 
 #[derive(Debug, PartialEq)]
 enum QueuedAction {

@@ -497,7 +497,7 @@ pub async fn authed_request_with(
     path: &str,
     body: Option<Value>,
 ) -> Result<reqwest::Response, AuthApiError> {
-    if cfg!(feature = "ux-walk") {
+    if crate::fork_policy::OWN_SHARING {
         return Err(AuthApiError::Other(
             "Choose your sharing server in Settings → Sharing.".into(),
         ));
@@ -553,7 +553,7 @@ pub fn process_auth_data(params: AuthParams) -> Result<(), String> {
 }
 
 pub async fn update_auth_plan() -> Result<(), AuthApiError> {
-    if cfg!(feature = "ux-walk") {
+    if crate::fork_policy::OWN_SHARING {
         return Ok(());
     }
     let snapshot = store::auth_snapshot();

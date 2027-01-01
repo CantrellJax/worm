@@ -55,7 +55,7 @@ fn server_change_signs_out_before_using_the_new_server(cx: &mut gpui::TestAppCon
     assert!(!store::auth_snapshot().signed_in());
     assert!(store::store_section("user_profile").is_empty());
     settings.read_with(cx, |settings, _| {
-        assert!(!settings.has_cap_pro);
+        assert_eq!(settings.has_cap_pro, crate::fork_policy::FORK);
         assert!(settings.user_profile.is_none());
     });
 }

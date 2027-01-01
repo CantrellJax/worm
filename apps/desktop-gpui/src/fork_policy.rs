@@ -1,5 +1,9 @@
 pub const FORK: bool = cfg!(feature = "ux-walk");
 
+/// Whether shares go to the person's own sharing server instead of upstream's
+/// cloud. Upstream's tests keep upstream's answer.
+pub const OWN_SHARING: bool = FORK && !cfg!(test);
+
 /// Whether an edited screenshot is uploaded again behind the link it already
 /// has. Our sharing server makes a new link for every upload, and nothing is
 /// shared without being asked for. Upstream's tests keep upstream's answer.

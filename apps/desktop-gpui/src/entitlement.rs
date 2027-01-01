@@ -38,20 +38,20 @@ mod tests {
     ];
 
     const PAYWALL_INVENTORY: &[(&str, &str, usize)] = &[
-        ("auth.rs", ".signed_in()", 1),
-        ("auth.rs", "PRICING_URL", 1),
+        ("auth.rs", ".signed_in()", 4),
+        ("auth.rs", "PRICING_URL", 2),
         ("auth.rs", "UpgradeRequired", 2),
+        ("automation.rs", "UpgradeRequired", 2),
         ("editor_export.rs", ".is_upgraded()", 1),
         ("editor_export.rs", ".signed_in()", 2),
         ("editor_export.rs", "PRICING_URL", 2),
         ("editor_export.rs", "SignInOrigin::", 2),
         ("editor_export.rs", "UpgradeRequired", 1),
         ("fork_link_tests.rs", "PRICING_URL", 1),
-        ("i18n/dialogs_surface_tests.rs", "upgrade_required", 1),
         (
             "i18n/settings_surface_tests.rs",
             "tr::settings::license::",
-            27,
+            29,
         ),
         ("i18n/surface_tests.rs", "tr::onboarding::faq::pricing", 2),
         ("main_window.rs", ".is_upgraded()", 1),
@@ -61,37 +61,55 @@ mod tests {
         ("main_window.rs", "render_plan_badge", 2),
         ("onboarding_window.rs", "PRICING_URL", 2),
         ("onboarding_window.rs", "tr::onboarding::faq::pricing", 2),
-        ("recording.rs", ".is_upgraded()", 1),
-        ("recording.rs", ".signed_in()", 1),
-        ("screenshot_editor.rs", "SignInOrigin::", 1),
-        ("screenshot_editor.rs", "UpgradeRequired", 1),
-        ("screenshot_editor.rs", "upgrade_required", 1),
+        ("recording.rs", ".is_upgraded()", 2),
+        ("recordings_overlay.rs", ".is_upgraded()", 1),
+        ("recordings_overlay.rs", ".signed_in()", 1),
+        ("recordings_overlay.rs", "PRICING_URL", 2),
+        ("recordings_overlay.rs", "SignInOrigin::", 2),
+        ("recordings_overlay.rs", "UpgradeRequired", 2),
+        ("screenshot_canvas/bottom_bar.rs", ".is_upgraded()", 1),
+        ("screenshot_card/mod.rs", ".is_upgraded()", 1),
+        ("screenshot_card/mod.rs", "SignInOrigin::", 1),
+        ("screenshot_card/mod.rs", "UpgradeRequired", 1),
+        ("session.rs", ".plan_upgraded", 1),
+        ("session.rs", ".signed_in()", 1),
         ("settings_pages.rs", ".is_upgraded()", 1),
         ("settings_pages.rs", ".plan_upgraded", 2),
         ("settings_pages.rs", ".signed_in()", 4),
         ("settings_pages.rs", "PRICING_URL", 3),
         ("settings_pages.rs", "Page::License", 1),
-        ("settings_pages.rs", "tr::settings::license::", 27),
+        ("settings_pages.rs", "tr::settings::license::", 32),
         ("settings_window.rs", ".is_upgraded()", 7),
         ("settings_window.rs", ".signed_in()", 5),
         ("settings_window.rs", "PRICING_URL", 1),
         ("settings_window.rs", "Page::License", 2),
         ("settings_window.rs", "SignInOrigin::", 1),
+        ("settings_window/server_change_tests.rs", ".signed_in()", 3),
+        (
+            "settings_window/server_change_tests.rs",
+            "SignInOrigin::",
+            1,
+        ),
         ("sign_in.rs", "SignInOrigin::", 1),
         ("store.rs", ".is_upgraded()", 1),
         ("store.rs", ".plan_upgraded", 1),
         ("store.rs", ".signed_in()", 3),
         ("target_overlay.rs", ".signed_in()", 3),
+        ("target_overlay/all_in_one_hud.rs", ".signed_in()", 1),
         ("upload.rs", ".is_upgraded()", 2),
         ("upload.rs", ".signed_in()", 2),
         ("upload.rs", "UpgradeRequired", 16),
         ("upload.rs", "upgrade_required", 1),
+        ("upload/bandwidth.rs", ".signed_in()", 1),
         ("upload/queue.rs", "UpgradeRequired", 1),
     ];
 
     #[test]
     fn plan_gates_are_open() {
         let auth = AuthSnapshot {
+            server_url: String::new(),
+            user_id: None,
+            plan_checked_at: None,
             token: None,
             plan_upgraded: false,
             plan_manual: false,
@@ -109,6 +127,26 @@ mod tests {
         assert!(!Page::ALL.contains(&Page::License));
         assert!(Page::from_slug("license").is_none());
         assert!(Page::ALL.contains(&Page::Sharing));
+    }
+
+    #[test]
+    fn notes_stay_out_of_reach() {
+        for (file, guards) in [
+            ("main_window.rs", 3),
+            ("settings_window.rs", 1),
+            ("settings_pages.rs", 1),
+            ("hotkeys.rs", 1),
+            ("library_window/mod.rs", 1),
+            ("meetings/mod.rs", 1),
+        ] {
+            let path = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).join(file);
+            let source = std::fs::read_to_string(path).unwrap();
+            assert_eq!(
+                source.matches("fork_policy::NOTES").count(),
+                guards,
+                "{file}"
+            );
+        }
     }
 
     fn menu_labels(items: &[gpui::MenuItem], labels: &mut Vec<String>) {
@@ -173,7 +211,8 @@ mod tests {
                 .unwrap()
                 .to_string_lossy()
                 .replace('\\', "/");
-            if relative == "entitlement.rs" {
+            // `fork_policy::NOTES` keeps the meetings modules out of reach.
+            if relative == "entitlement.rs" || relative.starts_with("meetings") {
                 continue;
             }
             let source = std::fs::read_to_string(&path).unwrap();

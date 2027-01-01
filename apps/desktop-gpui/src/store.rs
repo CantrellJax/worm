@@ -1248,7 +1248,7 @@ pub fn excluded_windows_to_json(windows: &[WindowExclusion]) -> Value {
 
 /// `https://cap.so` -- `default_server_url()` in `general_settings.rs`, which
 /// is also what `clientEnv.VITE_SERVER_URL` resolves to in a release build.
-pub const DEFAULT_SERVER_URL: &str = if cfg!(feature = "ux-walk") {
+pub const DEFAULT_SERVER_URL: &str = if crate::fork_policy::OWN_SHARING {
     fork_brand::DEFAULT_SERVER_URL
 } else {
     "https://cap.so"

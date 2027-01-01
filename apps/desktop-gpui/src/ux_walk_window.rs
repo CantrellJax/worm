@@ -26,7 +26,8 @@ pub fn prepare(cx: &mut App) -> Result<isize, String> {
     Ok(number)
 }
 pub fn open(cx: &mut App) {
-    let current_walk_present = RecordingSession::global(cx).read(cx).walk.journal.is_some();
+    let current_walk_present = RecordingSession::try_global(cx)
+        .is_some_and(|session| session.read(cx).walk.journal.is_some());
     let settings = crate::store::store_section(crate::store::RECORDING_SETTINGS);
     if let crate::ux_walk_library::NotesSource::Saved(file) = crate::ux_walk_library::notes_source(
         current_walk_present,

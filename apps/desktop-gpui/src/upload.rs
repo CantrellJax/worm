@@ -1741,7 +1741,7 @@ pub async fn upload_exported_video(
     progress: impl Fn(f64),
     cancel: std::sync::Arc<AtomicBool>,
 ) -> Result<UploadResult, String> {
-    if crate::fork_policy::FORK {
+    if crate::fork_policy::OWN_SHARING {
         return crate::fork_sharing::share_exported_video(project_path, progress, cancel).await;
     }
     check_export_cancelled(&cancel).map_err(|error| error.to_string())?;
@@ -3417,7 +3417,7 @@ async fn rendered_screenshot(
     name: Option<String>,
     require_existing: bool,
 ) -> Result<Option<ScreenshotShareOutcome>, String> {
-    if crate::fork_policy::FORK {
+    if crate::fork_policy::OWN_SHARING {
         return crate::fork_sharing::share_rendered_screenshot(image_bytes, content_type, name)
             .await
             .map(Some);

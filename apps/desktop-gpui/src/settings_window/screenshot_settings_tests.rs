@@ -96,7 +96,8 @@ fn general_renders_all_ten_screenshot_settings_sections_in_exact_order(cx: &mut 
     settings.read_with(&visual, |settings, _| {
         assert_eq!(settings.page, Page::General);
         assert!(settings.page_scroll.bounds_for_item(3).is_some());
-        let last = 11 + usize::from(super::SHOWS_EXCLUDED_WINDOWS);
+        let last =
+            11 + usize::from(super::SHOWS_EXCLUDED_WINDOWS) + usize::from(crate::fork_policy::FORK);
         assert!(settings.page_scroll.bounds_for_item(last).is_some());
         assert!(settings.page_scroll.bounds_for_item(last + 1).is_none());
     });

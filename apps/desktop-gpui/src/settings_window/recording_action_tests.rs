@@ -1,6 +1,9 @@
 use super::*;
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, size};
 
+/// Fork rows carry one more button, Share, after Open link and Edit.
+const LINK_X: f32 = if crate::fork_policy::FORK { 388. } else { 432. };
+
 struct RecordingActions {
     settings: Entity<SettingsWindow>,
 }
@@ -121,7 +124,7 @@ fn open_two_recordings(cx: &mut TestAppContext) -> (Entity<SettingsWindow>, Visu
 #[gpui::test]
 fn held_recording_action_does_not_move_to_a_different_recording(cx: &mut TestAppContext) {
     let (settings, mut visual) = open_two_recordings(cx);
-    let link = point(px(432.), px(40.));
+    let link = point(px(LINK_X), px(40.));
     visual.simulate_mouse_move(link, None, Modifiers::none());
     visual.simulate_mouse_down(link, MouseButton::Left, Modifiers::none());
     settings.update(&mut visual, |settings, _| {
@@ -140,7 +143,7 @@ fn held_recording_action_does_not_move_to_a_different_recording(cx: &mut TestApp
 #[gpui::test]
 fn held_recording_action_survives_an_unchanged_refresh(cx: &mut TestAppContext) {
     let (settings, mut visual) = open_two_recordings(cx);
-    let link = point(px(432.), px(40.));
+    let link = point(px(LINK_X), px(40.));
     visual.simulate_mouse_move(link, None, Modifiers::none());
     visual.simulate_mouse_down(link, MouseButton::Left, Modifiers::none());
     settings.update(&mut visual, |settings, _| {
@@ -157,8 +160,8 @@ fn held_recording_action_survives_an_unchanged_refresh(cx: &mut TestAppContext) 
 #[gpui::test]
 fn held_recording_action_follows_the_same_recording_after_reordering(cx: &mut TestAppContext) {
     let (settings, mut visual) = open_two_recordings(cx);
-    let old_link = point(px(432.), px(116.));
-    let new_link = point(px(432.), px(40.));
+    let old_link = point(px(LINK_X), px(116.));
+    let new_link = point(px(LINK_X), px(40.));
     visual.simulate_mouse_move(old_link, None, Modifiers::none());
     visual.simulate_mouse_down(old_link, MouseButton::Left, Modifiers::none());
     settings.update(&mut visual, |settings, _| {
@@ -198,7 +201,7 @@ fn recording_settings_link_opens_general_at_recording_section(cx: &mut TestAppCo
         assert!(offset.y < px(0.));
         let recording = settings
             .page_scroll
-            .bounds_for_item(3)
+            .bounds_for_item(3 + usize::from(crate::fork_policy::FORK))
             .expect("recording section bounds");
         let top_in_view = recording.top() + offset.y;
         assert!(top_in_view >= viewport.top() - px(1.) && top_in_view < viewport.bottom());

@@ -885,6 +885,7 @@ mod repair_tests {
             },
             AuthSnapshot {
                 plan_upgraded: false,
+                token: auth.token.clone().filter(|_| !crate::fork_policy::FORK),
                 ..auth.clone()
             },
             AuthSnapshot {

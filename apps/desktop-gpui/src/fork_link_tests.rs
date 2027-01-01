@@ -9,11 +9,6 @@ const WRAPPED: &str = "fork_policy::link(";
 const UNREACHABLE: &[(&str, &str, (&str, &str))] = &[
     (
         "menus.rs",
-        "https://cap.so/dashboard",
-        ("menus.rs", "fork::register_help_links(cx);"),
-    ),
-    (
-        "menus.rs",
         "https://cap.so/docs",
         ("menus.rs", "fork::register_help_links(cx);"),
     ),
@@ -43,9 +38,12 @@ const UNREACHABLE: &[(&str, &str, (&str, &str))] = &[
         ("menus.rs", "fork::register_help_links(cx);"),
     ),
     (
-        "settings_pages.rs",
+        "settings_pages/feedback.rs",
         "https://cap.link/discord",
-        ("settings_pages.rs", "return self.render_fork_feedback();"),
+        (
+            "settings_pages/feedback.rs",
+            "return self.render_fork_feedback();",
+        ),
     ),
     (
         "settings_pages.rs",
@@ -70,6 +68,19 @@ const UNREACHABLE: &[(&str, &str, (&str, &str))] = &[
         "\"https://cap.so\"",
         ("store.rs", "fork_brand::DEFAULT_SERVER_URL"),
     ),
+    (
+        "i18n/messages.rs",
+        "cap.so/download",
+        ("../locales-fork/en.toml", "update_arch ="),
+    ),
+    (
+        "linux_controls_gnome.rs",
+        "cap.so",
+        (
+            "main.rs",
+            "#[cfg(target_os = \"linux\")]\nmod linux_controls_gnome;",
+        ),
+    ),
 ];
 
 fn src() -> PathBuf {
@@ -82,7 +93,7 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
         if path.is_dir() {
             sources(&path, out);
         } else if path.extension().is_some_and(|ext| ext == "rs")
-            && !path.to_string_lossy().ends_with("_tests.rs")
+            && !path.to_string_lossy().ends_with("tests.rs")
         {
             out.push(path);
         }

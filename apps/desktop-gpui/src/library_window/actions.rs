@@ -339,6 +339,7 @@ mod tests {
             thumbnail: None,
             thumbnail_version: None,
             audio_only,
+            walk: None,
         }
     }
 

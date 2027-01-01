@@ -1959,7 +1959,7 @@ mod tests {
             markers: false,
             drawing: true,
         };
-        for (_, action) in ACTION_KEYS {
+        for (_, action) in ACTION_KEYS.iter().copied() {
             let available = crate::text_capture::SUPPORTED
                 || !matches!(
                     action,
@@ -2127,7 +2127,7 @@ mod tests {
             } else {
                 Mode::Studio
             };
-            for (key, action) in ACTION_KEYS {
+            for (key, action) in ACTION_KEYS.iter().copied() {
                 let expected = match action {
                     HotkeyAction::StartRecording => ModePlan::Start(selected),
                     HotkeyAction::StartStudioRecording => ModePlan::Start(Mode::Studio),
@@ -2167,6 +2167,10 @@ mod tests {
                     | HotkeyAction::PinLastScreenshot
                     | HotkeyAction::TogglePinsVisibility
                     | HotkeyAction::CloseAllPins => ModePlan::Unrelated,
+                    #[cfg(all(target_os = "macos", feature = "ux-walk"))]
+                    HotkeyAction::OpenUxWalk
+                    | HotkeyAction::OpenUxWalkNotes
+                    | HotkeyAction::RecordDiatribe => ModePlan::Unrelated,
                 };
                 assert_eq!(
                     mode_plan(action, selected),

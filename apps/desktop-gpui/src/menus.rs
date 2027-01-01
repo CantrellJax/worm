@@ -1368,7 +1368,8 @@ mod tests {
         }
         store::set_test_tauri_store_path(None);
         for (actual, (_, expected)) in opened.iter().zip(cases) {
-            assert_eq!(actual.as_deref(), Some(expected));
+            let expected = (!crate::fork_policy::FORK).then_some(expected);
+            assert_eq!(actual.as_deref(), expected);
         }
     }
 

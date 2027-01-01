@@ -76,8 +76,6 @@ pub fn upstream_service_host(text: &str) -> Option<&'static str> {
 /// file format rather than this app, so the build-time catalog pass leaves
 /// them alone.
 pub const KEEP_UPSTREAM_NAME: &[&str] = &[
-    "cap_ai",
-    "editor.clips.cap_filter",
     "editor.clips.error.not_a_project",
     "editor.clips.error.source_empty",
     "editor.clips.error.source_failed",
@@ -85,7 +83,10 @@ pub const KEEP_UPSTREAM_NAME: &[&str] = &[
     "editor.clips.error.source_unimportable",
     "editor.export.done.uploaded",
     "editor.panel.text_preset.sample.title",
-    "pro_link",
+    "screenshot_canvas.save.format_help",
+    "screenshot_canvas.save.previous_kept",
+    "screenshot_canvas.save.project",
+    "screenshot_canvas.save.redactions_title",
     "settings.license.description",
 ];
 

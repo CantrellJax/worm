@@ -2774,7 +2774,7 @@ impl ScreenshotEditorWindow {
     /// capture never overlap, and a link is handed out or saved only while it
     /// shows the edit the bundle holds.
     pub(crate) fn share_screenshot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::fork_policy::FORK && !crate::fork_sharing::enabled() {
+        if crate::fork_policy::OWN_SHARING && !crate::fork_sharing::enabled() {
             cx.defer(|cx| {
                 crate::app_windows::open_settings(crate::settings_window::Page::Sharing, cx)
             });

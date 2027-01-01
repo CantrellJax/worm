@@ -80,3 +80,16 @@ pkexec_missing = "Cap couldn't ask for permission to install the update, because
 update_arch = "Update Cap through your Arch package manager or install the latest Arch package from %releases%."
 update_rpm = "Update Cap through your RPM package manager or install the latest RPM from %releases%."
 update_unknown_install = "Automatic updates are unavailable for this Cap installation. Update it through your package manager or %releases%."
+
+[pro_link]
+title = "Get link uses your own sharing server"
+message = "Choose the server in Settings → Sharing. Copy, Save, Edit and Pin work without one."
+badge = "Link"
+tooltip = "Get link"
+upgrade = "Open Settings"
+
+[screenshot_card.after_capture]
+upload_description = "Needs a server in Settings → Sharing."
+
+[screenshot_card.menu]
+upload_pro = "Get link"

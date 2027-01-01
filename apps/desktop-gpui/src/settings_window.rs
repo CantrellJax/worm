@@ -4341,7 +4341,8 @@ impl SettingsWindow {
             )
             .into_any_element(),
         );
-        let mut rows = vec![resolution.into_any_element(), auto];
+        let mut rows = vec![resolution.into_any_element()];
+        rows.extend(crate::fork_policy::upstream_only(|| auto));
         if let Some(InstantQualityNotice::SaveFailed) = self.instant_quality_notice {
             rows.push(
                 div()
