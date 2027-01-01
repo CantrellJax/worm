@@ -1,8 +1,12 @@
 use std::{
-    io::{BufRead, BufReader, Read, Write},
-    net::TcpListener,
+    io::Write,
     path::Path,
     process::{Command, Output, Stdio},
+};
+#[cfg(not(feature = "ux-walk"))]
+use std::{
+    io::{BufRead, BufReader, Read},
+    net::TcpListener,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -49,6 +53,7 @@ fn parse_json(output: &Output) -> Value {
     })
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[tokio::test]
 async fn organization_operations_validate_wait_timeouts_before_submitting() {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
@@ -184,6 +189,7 @@ async fn organization_operations_validate_wait_timeouts_before_submitting() {
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn help_succeeds_and_lists_commands() {
     let output = run(&["--help"]);
@@ -236,6 +242,7 @@ fn no_args_json_is_parseable() {
     assert!(json["commands"].is_array());
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn subcommand_help_succeeds() {
     for command in [
@@ -887,6 +894,7 @@ fn isolated_cap(home: &Path) -> Command {
     command
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[cfg(unix)]
 #[test]
 fn isolated_profile_limits_cli_and_studio_discovery_but_keeps_explicit_directories() {
@@ -950,6 +958,7 @@ fn isolated_profile_limits_cli_and_studio_discovery_but_keeps_explicit_directori
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[cfg(unix)]
 #[test]
 fn isolated_profile_lists_absolute_studio_paths_for_relative_overrides() {
@@ -981,6 +990,7 @@ fn isolated_profile_lists_absolute_studio_paths_for_relative_overrides() {
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[cfg(unix)]
 #[test]
 fn isolated_profile_ignores_saved_auth_and_accepts_explicit_keys() {
@@ -1065,7 +1075,13 @@ fn isolated_profile_keeps_sessions_and_automations_local_and_skips_agent_setup()
     assert_eq!(sessions.as_array().unwrap().len(), 1);
     assert_eq!(sessions[0]["recordingId"], "local");
     assert_eq!(run(&["automations", "list"])["version"], 42);
-    for component in ["skill", "mcp"] {
+    // The fork's `agents install` has no MCP component.
+    let components: &[&str] = if cfg!(feature = "ux-walk") {
+        &["skill"]
+    } else {
+        &["skill", "mcp"]
+    };
+    for component in components {
         let result = run(&[
             "agents",
             "install",
@@ -1234,6 +1250,7 @@ fn global_json_flag_works_before_subcommand() {
     assert_eq!(json["name"], "cap");
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn guide_json_is_parseable_and_self_describing() {
     let output = run(&["guide", "--json"]);
@@ -1269,6 +1286,7 @@ fn guide_json_is_parseable_and_self_describing() {
     assert!(commands.contains("developers list|get|create|update|delete"));
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn dashboard_parity_help_exposes_secure_command_trees() {
     for args in [
@@ -1305,6 +1323,7 @@ fn dashboard_parity_help_exposes_secure_command_trees() {
     assert!(stdout(&output).contains("--no-email"));
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn non_interactive_s3_requires_secure_credential_input() {
     let output = cap()
@@ -1332,6 +1351,7 @@ fn non_interactive_s3_requires_secure_credential_input() {
     );
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn caps_help_lists_the_agent_interface() {
     let output = run(&["caps", "--help"]);
@@ -1371,6 +1391,7 @@ fn caps_help_lists_the_agent_interface() {
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn agent_content_mutations_require_explicit_confirmation() {
     for args in [
@@ -1406,6 +1427,7 @@ fn agent_content_mutations_require_explicit_confirmation() {
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn sharing_requires_one_visibility_flag() {
     let output = run(&["caps", "sharing", "set", "cap_synthetic"]);
@@ -1421,6 +1443,7 @@ fn sharing_requires_one_visibility_flag() {
     assert_eq!(output.status.code(), Some(2));
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn agent_installer_dry_run_is_machine_readable() {
     let home = tempfile::tempdir().unwrap();
@@ -1460,6 +1483,7 @@ fn agent_installer_dry_run_is_machine_readable() {
     assert_eq!(count("mcp") + count("skill"), changes.len());
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn new_commands_emit_json_errors_for_local_format_flag() {
     let caps_output = cap()
@@ -1495,6 +1519,7 @@ fn new_commands_emit_json_errors_for_local_format_flag() {
     assert!(parse_json(&installer_output)["error"].is_string());
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn mcp_stdout_is_protocol_only_and_exposes_expected_tools() {
     let mut command = cap();
@@ -1645,6 +1670,7 @@ fn mcp_stdout_is_protocol_only_and_exposes_expected_tools() {
     assert!(!serialized.contains("image_data"));
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn cloud_only_mcp_defers_authentication_until_a_cloud_request() {
     let (mut session, initialized) = McpSession::start_profile("invalid", None);
@@ -1660,6 +1686,7 @@ fn cloud_only_mcp_defers_authentication_until_a_cloud_request() {
     assert!(reply["result"]["tools"].is_array());
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn mcp_studio_profiles_limit_listed_and_callable_tools() {
     use std::collections::BTreeSet;
@@ -1740,6 +1767,7 @@ fn mcp_studio_profiles_limit_listed_and_callable_tools() {
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn mcp_rejects_ambiguous_or_unknown_studio_profiles() {
     for args in [
@@ -1758,6 +1786,7 @@ fn mcp_rejects_ambiguous_or_unknown_studio_profiles() {
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn trusted_mcp_edits_locally_without_cloud_auth_or_automations() {
     let root = tempfile::tempdir().unwrap();
@@ -2276,6 +2305,7 @@ fn caption_cut_frames_never_restore_trimmed_words() {
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn mcp_cancellation_stops_wait_polling() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -2515,6 +2545,7 @@ fn upload_missing_file_emits_json_error() {
     assert!(json["error"].is_string());
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn auth_status_without_stored_auth_ignores_keychain_and_desktop_logins() {
     let output = run(&["auth", "status", "--json"]);
@@ -2527,6 +2558,7 @@ fn auth_status_without_stored_auth_ignores_keychain_and_desktop_logins() {
     assert_eq!(json["server"], "http://127.0.0.1:9");
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn auth_status_recognizes_agent_environment_credentials() {
     let output = cap()
@@ -2546,6 +2578,7 @@ fn auth_status_recognizes_agent_environment_credentials() {
     assert!(!stdout(&output).contains("cap_cli_synthetic_agent_status"));
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn auth_status_verifies_agent_credentials_with_the_server() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -2584,6 +2617,7 @@ fn auth_status_verifies_agent_credentials_with_the_server() {
     assert!(!stdout(&output).contains("cap_cli_synthetic_agent_status"));
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn agent_credentials_reject_insecure_remote_servers() {
     let output = cap()
@@ -2596,6 +2630,7 @@ fn agent_credentials_reject_insecure_remote_servers() {
     assert!(stderr(&output).contains("require HTTPS"));
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn auth_login_defaults_to_the_creator_profile() {
     let output = run(&["auth", "login", "--help"]);
@@ -2674,6 +2709,7 @@ fn write_single_segment_meta(project: &Path) {
     .unwrap();
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn caps_json_errors_include_the_standard_error_field() {
     for flags in [&["--json"][..], &["--format", "json"][..]] {
@@ -2693,33 +2729,50 @@ fn caps_json_errors_include_the_standard_error_field() {
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 const INFRA_APP: &str = "app000000000001";
+#[cfg(not(feature = "ux-walk"))]
 const INFRA_VIDEO: &str = "vid000000000001";
+#[cfg(not(feature = "ux-walk"))]
 const INFRA_DASH_VIDEO: &str = "-Vid0000000dash";
+#[cfg(not(feature = "ux-walk"))]
 const INFRA_FAILED_VIDEO: &str = "vidfailed000001";
+#[cfg(not(feature = "ux-walk"))]
 const INFRA_SLOW_VIDEO: &str = "vidslow00000001";
+#[cfg(not(feature = "ux-walk"))]
 const INFRA_STALLED_VIDEO: &str = "vidstall0000001";
+#[cfg(not(feature = "ux-walk"))]
 const INFRA_STALLED_TRANSCRIPT: &str = "trstall00000001";
+#[cfg(not(feature = "ux-walk"))]
 const INFRA_STALL: Duration = Duration::from_secs(4);
+#[cfg(not(feature = "ux-walk"))]
 const INFRA_TRANSCRIPT: &str = "tr0000000000001";
+#[cfg(not(feature = "ux-walk"))]
 const INFRA_DASH_TRANSCRIPT: &str = "-EDG5hrbuAwXDNY";
+#[cfg(not(feature = "ux-walk"))]
 const INFRA_FAILED_TRANSCRIPT: &str = "trfailed0000001";
+#[cfg(not(feature = "ux-walk"))]
 const INFRA_NO_SCOPE_TOKEN: &str = "cap_cli_synthetic_no_scope_token";
+#[cfg(not(feature = "ux-walk"))]
 const INFRA_APP_NOT_FOUND: &str =
     "Developer app not found. Run `cap developers list` to see your apps.";
+#[cfg(not(feature = "ux-walk"))]
 const INFRA_SCOPE_HINT: &str = "Run `cap auth login --profile full` and approve it in the browser, or create a CLI API key with the full profile in Cap under Settings, Account and set it as CAP_AGENT_TOKEN.";
 
+#[cfg(not(feature = "ux-walk"))]
 #[derive(Default)]
 struct InfraStubState {
     requests: Vec<String>,
     reads: std::collections::HashMap<String, usize>,
 }
 
+#[cfg(not(feature = "ux-walk"))]
 struct InfraStub {
     url: String,
     state: Arc<std::sync::Mutex<InfraStubState>>,
 }
 
+#[cfg(not(feature = "ux-walk"))]
 impl InfraStub {
     fn requests(&self) -> Vec<String> {
         self.state.lock().unwrap().requests.clone()
@@ -2733,6 +2786,7 @@ impl InfraStub {
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 fn infra_error(status: u16, code: &str, message: &str) -> (u16, Value) {
     (
         status,
@@ -2746,6 +2800,7 @@ fn infra_error(status: u16, code: &str, message: &str) -> (u16, Value) {
     )
 }
 
+#[cfg(not(feature = "ux-walk"))]
 fn infra_video(base: &str, id: &str, status: &str) -> Value {
     let ready = status == "ready";
     let playback = format!("{base}/api/developer/playback/pb-{id}");
@@ -2796,6 +2851,7 @@ fn infra_video(base: &str, id: &str, status: &str) -> Value {
     })
 }
 
+#[cfg(not(feature = "ux-walk"))]
 fn infra_transcript(id: &str, status: &str) -> Value {
     let failed = status == "error";
     serde_json::json!({
@@ -2822,6 +2878,7 @@ fn infra_transcript(id: &str, status: &str) -> Value {
     })
 }
 
+#[cfg(not(feature = "ux-walk"))]
 fn infra_capabilities() -> Value {
     let action = serde_json::json!({
         "allowed": true,
@@ -2844,6 +2901,7 @@ fn infra_capabilities() -> Value {
     })
 }
 
+#[cfg(not(feature = "ux-walk"))]
 fn infra_respond(
     state: &mut InfraStubState,
     base: &str,
@@ -3128,6 +3186,7 @@ fn infra_respond(
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 fn start_infra_stub() -> InfraStub {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -3192,6 +3251,7 @@ fn start_infra_stub() -> InfraStub {
     InfraStub { url, state }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 fn infra_cap(stub: &InfraStub, args: &[&str]) -> Output {
     cap()
         .args(args)
@@ -3202,6 +3262,7 @@ fn infra_cap(stub: &InfraStub, args: &[&str]) -> Output {
         .expect("failed to spawn cap binary")
 }
 
+#[cfg(not(feature = "ux-walk"))]
 fn single_json_error(output: &Output) -> Value {
     assert!(!output.status.success(), "expected a failure");
     let value = parse_json(output);
@@ -3212,6 +3273,7 @@ fn single_json_error(output: &Output) -> Value {
     value
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn developer_journey_runs_without_the_dashboard_in_json_and_text() {
     let directory = tempfile::tempdir().unwrap();
@@ -3335,6 +3397,7 @@ fn developer_journey_runs_without_the_dashboard_in_json_and_text() {
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn developer_failures_print_one_json_object_on_stdout() {
     let stub = start_infra_stub();
@@ -3527,6 +3590,7 @@ fn developer_failures_print_one_json_object_on_stdout() {
     assert!(error["hint"].is_string());
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn commands_without_their_own_json_errors_still_print_one() {
     let output = cap()
@@ -3551,6 +3615,7 @@ fn commands_without_their_own_json_errors_still_print_one() {
     assert!(text.stdout.is_empty());
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn developer_ids_that_begin_with_a_dash_are_read_as_values() {
     let stub = start_infra_stub();
@@ -3667,6 +3732,7 @@ fn developer_ids_that_begin_with_a_dash_are_read_as_values() {
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn developer_dry_runs_show_the_target_and_change_nothing() {
     let stub = start_infra_stub();
@@ -3744,6 +3810,7 @@ fn developer_dry_runs_show_the_target_and_change_nothing() {
     );
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn upload_help_points_at_the_developer_upload() {
     let top = stdout(&run(&["--help"]));
@@ -3770,6 +3837,7 @@ fn upload_help_points_at_the_developer_upload() {
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 struct McpSession {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
@@ -3777,6 +3845,7 @@ struct McpSession {
     next_id: u64,
 }
 
+#[cfg(not(feature = "ux-walk"))]
 impl McpSession {
     fn start(server_url: &str) -> Self {
         Self::start_profile(server_url, None).0
@@ -3901,6 +3970,7 @@ impl McpSession {
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 impl Drop for McpSession {
     fn drop(&mut self) {
         let _ = self.child.kill();
@@ -3908,6 +3978,7 @@ impl Drop for McpSession {
     }
 }
 
+#[cfg(not(feature = "ux-walk"))]
 fn mcp_payload(result: &Value) -> Value {
     let content = result["content"].as_array().expect("tool result content");
     assert_eq!(content.len(), 1, "the payload must be returned once");
@@ -3918,6 +3989,7 @@ fn mcp_payload(result: &Value) -> Value {
     serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap()
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn mcp_developer_tools_finish_the_job_and_return_each_result_once() {
     let stub = start_infra_stub();
@@ -4038,6 +4110,7 @@ fn mcp_developer_tools_finish_the_job_and_return_each_result_once() {
     assert_eq!(stub.writes().len(), writes_before);
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn developer_waits_stop_at_their_deadline() {
     let stub = start_infra_stub();
@@ -4131,6 +4204,7 @@ fn developer_waits_stop_at_their_deadline() {
     assert_eq!(error["videoId"], INFRA_STALLED_VIDEO);
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn account_command_failures_keep_their_typed_fields_in_json() {
     let unreachable = |args: &[&str]| {
@@ -4171,6 +4245,7 @@ fn account_command_failures_keep_their_typed_fields_in_json() {
     assert!(!error["message"].as_str().unwrap().is_empty());
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[test]
 fn mcp_upload_announces_the_video_id_before_a_cancelled_wait() {
     let stub = start_infra_stub();
@@ -4361,6 +4436,7 @@ fn scratch_home_with_stored_login(stored_server: &str) -> tempfile::TempDir {
     home
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[cfg(target_os = "linux")]
 #[test]
 fn auth_status_and_caps_with_legacy_key_never_reach_the_stored_logins_server() {
@@ -4407,6 +4483,7 @@ fn auth_status_and_caps_with_legacy_key_never_reach_the_stored_logins_server() {
     );
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[cfg(target_os = "linux")]
 #[test]
 fn auth_status_and_caps_refuse_a_stored_login_for_another_server() {
@@ -4449,6 +4526,7 @@ fn auth_status_and_caps_refuse_a_stored_login_for_another_server() {
     );
 }
 
+#[cfg(not(feature = "ux-walk"))]
 #[cfg(target_os = "linux")]
 #[test]
 fn auth_status_and_caps_keep_using_the_stored_login_without_env() {
