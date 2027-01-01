@@ -26,8 +26,54 @@ fn load_desktop_store_value() -> Option<Value> {
         })
 }
 
+fn rules_may_run(store: &Value) -> bool {
+    !cfg!(feature = "ux-walk")
+        || store
+            .as_object()
+            .is_some_and(cap_automation::earlier_rules::settled)
+}
+
+/// The saved rules as they stand for the person: off while none of them may run.
 pub fn load_store() -> Option<AutomationsStore> {
-    cap_automation::load_store_from_json(&load_desktop_store_value()?)
+    saved_rules(&load_desktop_store_value()?)
+}
+
+fn saved_rules(value: &Value) -> Option<AutomationsStore> {
+    let mut store = cap_automation::load_store_from_json(value)?;
+    if !rules_may_run(value) {
+        for rule in &mut store.rules {
+            rule.enabled = false;
+        }
+    }
+    Some(store)
+}
+
+/// The rules to run for `trigger`, or the line to print when one would have run but all are off.
+fn rules_to_run(value: &Value, trigger: Trigger) -> Result<Option<AutomationsStore>, String> {
+    let Some(store) = cap_automation::load_store_from_json(value) else {
+        return Ok(None);
+    };
+    if rules_may_run(value) {
+        return Ok(Some(store));
+    }
+    if store
+        .rules
+        .iter()
+        .any(|rule| rule.enabled && rule.trigger == trigger)
+    {
+        return Err(format!(
+            "No automations ran: {app} switches off the ones saved by an earlier version. Open {app} once, then switch on the ones you want in Settings > Automations.",
+            app = fork_brand::APP_NAME
+        ));
+    }
+    Ok(None)
+}
+
+fn runnable_store(trigger: Trigger) -> Option<AutomationsStore> {
+    rules_to_run(&load_desktop_store_value()?, trigger).unwrap_or_else(|off| {
+        eprintln!("{off}");
+        None
+    })
 }
 
 /// `(total_rules, enabled_rules)` configured in Cap Desktop, for `cap doctor`.
@@ -528,14 +574,7 @@ fn reveal_path(path: &Path) -> Result<(), String> {
         .map_err(|error| format!("Failed to reveal: {error}"))
 }
 
-async fn run_trigger(trigger: Trigger, ctx: TriggerContext) {
-    let Some(store) = load_store() else {
-        return;
-    };
-    run_trigger_with_store(&store, trigger, ctx).await;
-}
-
-async fn run_trigger_with_store(store: &AutomationsStore, trigger: Trigger, ctx: TriggerContext) {
+async fn run_trigger(store: &AutomationsStore, trigger: Trigger, ctx: TriggerContext) {
     if store.rules.is_empty() {
         return;
     }
@@ -563,9 +602,9 @@ async fn run_trigger_with_store(store: &AutomationsStore, trigger: Trigger, ctx:
 }
 
 pub async fn run_screenshot(path: &Path, target: &ScreenCaptureTarget) {
-    if load_store().is_none() {
+    let Some(store) = runnable_store(Trigger::ScreenshotTaken) else {
         return;
-    }
+    };
 
     let mut ctx = TriggerContext::new().with_image_path(path.to_path_buf());
     if let Some(kind) = capture_target_kind(target) {
@@ -574,19 +613,19 @@ pub async fn run_screenshot(path: &Path, target: &ScreenCaptureTarget) {
     if let Some(title) = target.title() {
         ctx = ctx.with_window_title(title);
     }
-    run_trigger(Trigger::ScreenshotTaken, ctx).await;
+    run_trigger(&store, Trigger::ScreenshotTaken, ctx).await;
 }
 
 pub async fn run_recording_finished(project_path: &Path, mode: AutomationRecordingMode) {
-    let Some(store) = load_store() else {
-        return;
-    };
     let trigger = match mode {
         AutomationRecordingMode::Studio => Trigger::StudioRecordingFinished,
         AutomationRecordingMode::Instant => Trigger::InstantRecordingFinished,
     };
+    let Some(store) = runnable_store(trigger) else {
+        return;
+    };
     let ctx = recording_finished_context(project_path, mode, &store);
-    run_trigger_with_store(&store, trigger, ctx).await;
+    run_trigger(&store, trigger, ctx).await;
 }
 
 fn recording_finished_context(
@@ -630,15 +669,15 @@ fn recording_finished_context(
 }
 
 pub async fn run_upload_completed(project_path: &Path, link: &str, id: &str) {
-    if load_store().is_none() {
+    let Some(store) = runnable_store(Trigger::UploadCompleted) else {
         return;
-    }
+    };
 
     let ctx = TriggerContext::new()
         .with_project_path(project_path.to_path_buf())
         .with_share_link(link.to_string())
         .with_share_id(id.to_string());
-    run_trigger(Trigger::UploadCompleted, ctx).await;
+    run_trigger(&store, Trigger::UploadCompleted, ctx).await;
 }
 
 /// `cap automations list` — print the automation rules shared with Cap Desktop.
@@ -693,6 +732,31 @@ pub fn list(format: crate::OutputFormat) -> Result<(), String> {
 mod tests {
     use super::*;
     use cap_automation::{Action, AutomationRule, MatchMode};
+
+    #[cfg(feature = "ux-walk")]
+    #[test]
+    fn rules_saved_before_automations_ran_stay_off_until_the_app_settles_them() {
+        let mut settings = serde_json::json!({ "automations": { "version": 1, "rules": [
+            { "id": "delete", "name": "Delete", "enabled": true,
+              "trigger": "studioRecordingFinished", "actions": [{ "type": "deleteLocalFiles" }] },
+            { "id": "off", "name": "Off", "enabled": false, "trigger": "screenshotTaken",
+              "actions": [{ "type": "openFile" }] }
+        ] } });
+        let said = rules_to_run(&settings, Trigger::StudioRecordingFinished).unwrap_err();
+        assert!(said.contains(fork_brand::APP_NAME) && !said.contains('\n'));
+        for quiet in [Trigger::ScreenshotTaken, Trigger::UploadCompleted] {
+            assert!(rules_to_run(&settings, quiet).unwrap().is_none());
+        }
+        let listed = saved_rules(&settings).unwrap();
+        assert!(listed.rules.iter().all(|rule| !rule.enabled));
+
+        settings["forkEarlierAutomations"] = serde_json::json!({ "settled": true });
+        let store = rules_to_run(&settings, Trigger::StudioRecordingFinished)
+            .unwrap()
+            .unwrap();
+        assert!(store.rules[0].enabled && !store.rules[1].enabled);
+        assert!(saved_rules(&settings).unwrap().rules[0].enabled);
+    }
 
     #[tokio::test]
     async fn cli_save_to_location_preserves_a_screenshot_already_at_the_destination() {

@@ -2515,6 +2515,7 @@ pub fn new_uuid_v4() -> String {
 /// `set_automations` (`src-tauri/src/automation.rs:834-837`).
 pub const AUTOMATIONS: &str = "automations";
 
+use cap_automation::earlier_rules;
 pub use cap_automation::{MeetingField, Trigger};
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
@@ -2750,20 +2751,12 @@ pub fn set_automations(automations: &AutomationsStore) -> bool {
     set_store_value(AUTOMATIONS, value)
 }
 
-/// Fork-only: 0.6.4 saved rules while saying it did not run them. The first
-/// build that does run them switches those off once and keeps this section as
-/// its record; until the record is on disk, no rule runs.
-const EARLIER_AUTOMATIONS: &str = "forkEarlierAutomations";
-const EARLIER_AUTOMATIONS_SETTLED: &str = "settled";
-const EARLIER_AUTOMATIONS_SWITCHED_OFF: &str = "switchedOff";
-
+/// Whether the app has switched off the rules 0.6.4 saved, which it does once
+/// at launch. The command line (`apps/cli/src/automation.rs`) makes the same
+/// check and never does the switching itself.
 pub fn automations_may_run() -> bool {
     !crate::fork_policy::FORK
-        || bool_at(
-            &store_section(EARLIER_AUTOMATIONS),
-            EARLIER_AUTOMATIONS_SETTLED,
-            false,
-        )
+        || cached_store(&tauri_store_path()).is_some_and(|store| earlier_rules::settled(&store))
 }
 
 /// Switches off every rule saved before this build, in the same write as the
@@ -2774,11 +2767,7 @@ pub fn settle_earlier_automations() -> bool {
         return true;
     }
     update_store(|store| {
-        let settled = store
-            .get(EARLIER_AUTOMATIONS)
-            .and_then(Value::as_object)
-            .is_some_and(|section| bool_at(section, EARLIER_AUTOMATIONS_SETTLED, false));
-        if settled {
+        if earlier_rules::settled(store) {
             return false;
         }
         let mut switched_off = 0;
@@ -2796,10 +2785,10 @@ pub fn settle_earlier_automations() -> bool {
             }
         }
         store.insert(
-            EARLIER_AUTOMATIONS.into(),
+            earlier_rules::SECTION.into(),
             serde_json::json!({
-                EARLIER_AUTOMATIONS_SETTLED: true,
-                EARLIER_AUTOMATIONS_SWITCHED_OFF: switched_off,
+                earlier_rules::SETTLED: true,
+                earlier_rules::SWITCHED_OFF: switched_off,
             }),
         );
         true
@@ -2811,15 +2800,15 @@ pub fn settle_earlier_automations() -> bool {
 /// person has read the notice about it.
 pub fn automations_switched_off() -> u32 {
     u32_at(
-        &store_section(EARLIER_AUTOMATIONS),
-        EARLIER_AUTOMATIONS_SWITCHED_OFF,
+        &store_section(earlier_rules::SECTION),
+        earlier_rules::SWITCHED_OFF,
         0,
     )
 }
 
 pub fn dismiss_automations_switched_off() -> bool {
-    update_store_section(EARLIER_AUTOMATIONS, |section| {
-        section.remove(EARLIER_AUTOMATIONS_SWITCHED_OFF).is_some()
+    update_store_section(earlier_rules::SECTION, |section| {
+        section.remove(earlier_rules::SWITCHED_OFF).is_some()
     })
 }
 

@@ -1,3 +1,4 @@
+pub mod earlier_rules;
 mod types;
 
 pub use types::*;
