@@ -1982,7 +1982,11 @@ impl GeneralSettings {
             // is how the setting was re-defaulted without inheriting the old
             // key's values.
             custom_cursor_capture: bool_at(general, "custom_cursor_capture2", true),
-            auto_zoom_on_clicks: bool_at(general, "autoZoomOnClicks", true),
+            auto_zoom_on_clicks: bool_at(
+                general,
+                "autoZoomOnClicks",
+                crate::fork_policy::AUTO_ZOOM_ON_CLICKS,
+            ),
             default_zoom_amount: opt_f32_at(general, "defaultZoomAmount"),
             capture_keyboard_events: bool_at(general, "captureKeyboardEvents", true),
             macbook_notch_overlay: bool_at(general, "macbookNotchOverlay", false),
@@ -4210,8 +4214,24 @@ mod tests {
         assert_eq!(settings.instant_mode_max_resolution, 1920);
         assert_eq!(GeneralSettings::default().new_zoom_amount(), 2.0);
         assert_eq!(GeneralSettings::default().zoom_amount_for(0), 1.5);
-        assert!(GeneralSettings::default().auto_zoom_on_clicks);
+        assert_eq!(
+            GeneralSettings::default().auto_zoom_on_clicks,
+            !crate::fork_policy::FORK
+        );
         assert_eq!(settings.zoom_amount_for(0), 2.5);
+    }
+
+    #[test]
+    fn a_saved_auto_zoom_choice_outlives_the_default() {
+        for saved in [true, false] {
+            let general = serde_json::json!({ "autoZoomOnClicks": saved });
+            let settings = GeneralSettings::from_sections(
+                general.as_object().unwrap(),
+                &Map::new(),
+                &Map::new(),
+            );
+            assert_eq!(settings.auto_zoom_on_clicks, saved);
+        }
     }
 
     /// The teleprompter's own section: defaults when absent, and a per-key

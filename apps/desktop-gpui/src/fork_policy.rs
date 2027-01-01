@@ -22,6 +22,10 @@ pub const NOTES: bool = !FORK || cfg!(test);
 /// Upstream's tests keep upstream's answer.
 pub const MCP_SERVER: bool = !FORK || cfg!(test);
 
+/// Whether new Studio recordings zoom in on clicks when nothing is saved. The
+/// fork leaves that to the person, as it did before upstream turned it on.
+pub const AUTO_ZOOM_ON_CLICKS: bool = !FORK;
+
 pub const fn link(upstream: &'static str, fork: &'static str) -> &'static str {
     if FORK { fork } else { upstream }
 }
