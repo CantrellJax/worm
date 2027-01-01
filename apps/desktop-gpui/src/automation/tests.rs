@@ -796,6 +796,25 @@ async fn delete_never_touches_a_recording_still_being_recorded() {
 }
 
 #[tokio::test]
+async fn delete_waits_until_notes_have_copied_the_recording() {
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    let _live = crate::library::RecordingInProgress::begin(&project);
+    let host = GpuiAutomationHost::default();
+    let ctx = TriggerContext::new().with_project_path(project.clone());
+    let hold = hold_for_notes(&project);
+    let mut deletion = std::pin::pin!(host.delete_local_files(&ctx));
+    assert!(futures_util::poll!(&mut deletion).is_pending());
+
+    // The notes engine is not there in a test, so the copy fails, which lets go of the recording.
+    assert!(crate::ux_walk::notes::process(Path::new("/missing.json"), hold).is_err());
+    assert_eq!(
+        deletion.await,
+        Err(tr::dialog::delete_recording::recording_active().to_string())
+    );
+}
+
+#[tokio::test]
 async fn delete_never_touches_a_recording_open_in_an_editor() {
     let root = tempfile::tempdir().unwrap();
     let project = recording_project(root.path());

@@ -522,12 +522,19 @@ impl RecordingSession {
             });
             return;
         }
-        self.run_notes(file, topic, cx);
+        let hold = crate::automation::hold_for_notes(&notes.source_project);
+        self.run_notes(file, topic, hold, cx);
     }
 
     /// Processes a completed notes journal off the main thread and reports where it got to.
     /// Independent of the recording: a new recording can start while it runs.
-    pub fn run_notes(&mut self, file: std::path::PathBuf, topic: String, cx: &mut Context<Self>) {
+    fn run_notes(
+        &mut self,
+        file: std::path::PathBuf,
+        topic: String,
+        hold: crate::automation::InstantRulesHold,
+        cx: &mut Context<Self>,
+    ) {
         self.walk.notes_status = Some(NotesStatus {
             file: file.clone(),
             topic: topic.clone(),
@@ -538,7 +545,7 @@ impl RecordingSession {
             let job = file.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { crate::ux_walk::notes::process(&job) })
+                .spawn(async move { crate::ux_walk::notes::process(&job, hold) })
                 .await;
             this.update(cx, |this, cx| {
                 if this

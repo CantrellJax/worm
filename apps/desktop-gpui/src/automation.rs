@@ -438,6 +438,13 @@ struct InstantRuleHolds {
 }
 
 impl InstantRuleHolds {
+    fn new() -> Self {
+        Self {
+            held: Mutex::new(HashMap::new()),
+            released: tokio::sync::Notify::new(),
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, usize>> {
         self.held
             .lock()
@@ -447,17 +454,38 @@ impl InstantRuleHolds {
     fn is_held(&self, key: &str) -> bool {
         self.lock().contains_key(key)
     }
+
+    async fn finished(&self, project_dir: &Path) {
+        let key = hold_key(project_dir);
+        loop {
+            let mut released = std::pin::pin!(self.released.notified());
+            released.as_mut().enable();
+            if !self.is_held(&key) {
+                return;
+            }
+            released.await;
+        }
+    }
 }
 
 fn instant_rule_holds() -> &'static InstantRuleHolds {
     static HOLDS: OnceLock<InstantRuleHolds> = OnceLock::new();
-    HOLDS.get_or_init(|| InstantRuleHolds {
-        held: Mutex::new(HashMap::new()),
-        released: tokio::sync::Notify::new(),
-    })
+    HOLDS.get_or_init(InstantRuleHolds::new)
+}
+
+/// Fork-only: recordings that "Notes & action items" has yet to copy. A rule
+/// that deletes the recording waits for the copy.
+fn notes_copies() -> &'static InstantRuleHolds {
+    static COPIES: OnceLock<InstantRuleHolds> = OnceLock::new();
+    COPIES.get_or_init(InstantRuleHolds::new)
+}
+
+pub fn hold_for_notes(project_dir: &Path) -> InstantRulesHold {
+    InstantRulesHold::take_from(notes_copies(), project_dir)
 }
 
 pub struct InstantRulesHold {
+    holds: &'static InstantRuleHolds,
     key: String,
 }
 
@@ -474,17 +502,20 @@ fn hold_key(project_dir: &Path) -> String {
 
 impl InstantRulesHold {
     pub(crate) fn take(project_dir: &Path) -> Self {
+        Self::take_from(instant_rule_holds(), project_dir)
+    }
+
+    fn take_from(holds: &'static InstantRuleHolds, project_dir: &Path) -> Self {
         let key = hold_key(project_dir);
-        *instant_rule_holds().lock().entry(key.clone()).or_default() += 1;
-        Self { key }
+        *holds.lock().entry(key.clone()).or_default() += 1;
+        Self { holds, key }
     }
 }
 
 impl Drop for InstantRulesHold {
     fn drop(&mut self) {
-        let holds = instant_rule_holds();
         {
-            let mut held = holds.lock();
+            let mut held = self.holds.lock();
             if let Some(count) = held.get_mut(&self.key) {
                 *count -= 1;
                 if *count == 0 {
@@ -492,7 +523,7 @@ impl Drop for InstantRulesHold {
                 }
             }
         }
-        holds.released.notify_waiters();
+        self.holds.released.notify_waiters();
     }
 }
 
@@ -507,16 +538,7 @@ pub fn instant_rules_running(project_dir: &Path) -> bool {
 }
 
 pub async fn instant_rules_finished(project_dir: &Path) {
-    let key = hold_key(project_dir);
-    let holds = instant_rule_holds();
-    loop {
-        let mut released = std::pin::pin!(holds.released.notified());
-        released.as_mut().enable();
-        if !holds.is_held(&key) {
-            return;
-        }
-        released.await;
-    }
+    instant_rule_holds().finished(project_dir).await;
 }
 
 /// The Instant queue keeps the folder until the returned run finishes, since
@@ -1178,6 +1200,7 @@ impl AutomationHost for GpuiAutomationHost {
             tracing::info!(path = %project.display(), "automation: deleting screenshot");
             return ui(UiRequest::DeleteScreenshot(project)).await;
         }
+        notes_copies().finished(&project).await;
         crate::library::ensure_not_recording_in_progress(&project)?;
         crate::library::ensure_not_open_in_editor(&project)?;
         ensure_no_pending_upload(&project)?;
