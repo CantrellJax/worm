@@ -24,11 +24,21 @@ test("the checks run the safety tests", () => {
 		`cargo +1.95.0 test ${desktop} automation::tests`,
 		`cargo +1.95.0 test ${desktop} deeplink::walk::tests`,
 		`cargo +1.95.0 test ${desktop} main_window::ux_walk::tests`,
-		"cargo +1.95.0 test --locked -p cap --bin cap automation::tests -- --skip invalid_microphone_does_not_reserve_recording_path",
+		"cargo +1.95.0 test --locked -p cap --bin cap automation::tests",
 		"cargo +1.95.0 test --locked -p cap --test fork_commands",
 		"cargo +1.95.0 test --locked -p cap-automation",
 		"- run: node --test scripts/upstream-sync.test.mjs scripts/ux-walk-check.test.mjs",
 	]) {
 		assert.ok(commands.includes(command), command);
 	}
+});
+
+test("code nobody here has read builds on GitHub's machine", () => {
+	const native = jobs.slice(jobs.indexOf("\n  native:"));
+	const runsOn = native.match(/runs-on: (.*)/)[1];
+	assert.match(
+		runsOn,
+		/\(github\.head_ref \|\| github\.ref_name\) == 'upkeep\/cap-upstream'\) && '\["macos-15"\]' \|\| vars\.NATIVE_RUNS_ON/,
+	);
+	assert.match(runsOn, /head\.repo\.full_name != github\.repository/);
 });
