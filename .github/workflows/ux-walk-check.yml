@@ -145,7 +145,8 @@ jobs:
   native:
     needs: [canonical, library-contract]
     if: needs.canonical.outputs.ok == 'true' && needs.library-contract.result == 'success'
-    runs-on: ${{ fromJSON((github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository) && '["macos-15"]' || vars.NATIVE_RUNS_ON || '["macos-15"]') }}
+    # Code nobody here has read (a fork's pull request, the daily upstream update) runs on GitHub's machine, never on ours.
+    runs-on: ${{ fromJSON(((github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository) || (github.head_ref || github.ref_name) == 'upkeep/cap-upstream') && '["macos-15"]' || vars.NATIVE_RUNS_ON || '["macos-15"]') }}
     timeout-minutes: 90
     env:
       CARGO_BUILD_JOBS: '2'
@@ -214,8 +215,7 @@ jobs:
           cargo +1.95.0 test --locked -p fork-brand
           cargo +1.95.0 test --locked -p fork-cli-shim
           cargo +1.95.0 test --locked -p cap --bin cap walk::tests
-          # This one test asks macOS for the microphone and waits for an answer nobody gives on a runner.
-          cargo +1.95.0 test --locked -p cap --bin cap automation::tests -- --skip invalid_microphone_does_not_reserve_recording_path
+          cargo +1.95.0 test --locked -p cap --bin cap automation::tests
           cargo +1.95.0 test --locked -p cap --test fork_commands
           cargo +1.95.0 test --locked -p cap-automation
       - name: Exercise the native walk processor

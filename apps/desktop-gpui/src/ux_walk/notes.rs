@@ -119,8 +119,8 @@ pub fn for_recording(project: &Path) -> Result<PathBuf, String> {
 
 /// Copies the recording into the notes folder, then transcribes it and writes the brief.
 /// Blocking: run it off the main thread. The recording itself is never changed. `hold` keeps a
-/// rule from deleting the recording before the copy is made, and for good when it cannot be made;
-/// take it before any rule can run.
+/// rule from deleting the recording before the copy is made and, until the app quits, when it
+/// cannot be made; take it before any rule can run.
 pub fn process(file: &Path, hold: NotesHold) -> Result<(), String> {
     super::run_engine("snapshot", file)?;
     hold.copied();

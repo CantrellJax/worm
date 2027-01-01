@@ -491,7 +491,8 @@ fn notes_copies() -> &'static InstantRuleHolds {
     COPIES.get_or_init(InstantRuleHolds::new)
 }
 
-/// Recordings whose notes were wanted and could not be copied. No rule deletes those.
+/// Recordings whose notes were wanted and could not be copied. No rule deletes those while the app
+/// runs; the list is not saved.
 fn notes_not_copied() -> std::sync::MutexGuard<'static, HashSet<String>> {
     static NOT_COPIED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     NOT_COPIED

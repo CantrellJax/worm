@@ -39,8 +39,9 @@ jobs:
           tip "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" base
           tip https://github.com/CapSoftware/Cap.git upstream
   # Runs upstream's code. It can only read, and hands over git objects, a log or nothing. Whatever it
-  # leaves behind is untrusted, so no other job takes outputs, caches or files from it, except through
-  # `upstream-sync.sh fetch`.
+  # leaves behind is untrusted, so no other job here takes outputs or files from it, except through
+  # `upstream-sync.sh fetch`. Such code could still save a build cache under main, which the native
+  # check restores: that check holds no secret and no token that can write, and must stay that way.
   merge:
     needs: canonical
     if: needs.canonical.outputs.ok == 'true'
