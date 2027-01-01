@@ -174,6 +174,23 @@ fn rules_0_6_4_saves_after_a_downgrade_are_switched_off_again() {
 }
 
 #[test]
+fn the_notice_never_counts_more_rules_than_there_are() {
+    let settings = SavedSettings::new(Some(settings_from_0_6_4()));
+    assert!(settings.launch());
+    assert!(crate::store::set_store_value(
+        "automations",
+        settings_from_0_6_4()["automations"].clone()
+    ));
+    assert!(settings.launch());
+    assert_eq!(crate::store::automations_switched_off(), 3);
+
+    let mut rules = crate::store::automations();
+    rules.rules.truncate(1);
+    assert!(crate::store::set_automations(&rules));
+    assert_eq!(crate::store::automations_switched_off(), 1);
+}
+
+#[test]
 fn a_fresh_install_runs_the_rules_it_saves() {
     let settings = SavedSettings::new(None);
     assert!(settings.launch());

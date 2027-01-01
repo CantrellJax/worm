@@ -2807,13 +2807,18 @@ pub fn settle_earlier_automations() -> bool {
 }
 
 /// How many rules [`settle_earlier_automations`] switched off, until the
-/// person has read the notice about it.
+/// person has read the notice about it. A rule switched off twice before then
+/// was counted twice, and one may be gone by now, so never more than there are.
 pub fn automations_switched_off() -> u32 {
+    let rules = automations_value()
+        .and_then(|automations| automations.get("rules")?.as_array().map(Vec::len))
+        .unwrap_or(0);
     u32_at(
         &store_section(earlier_rules::SECTION),
         earlier_rules::SWITCHED_OFF,
         0,
     )
+    .min(u32::try_from(rules).unwrap_or(u32::MAX))
 }
 
 pub fn dismiss_automations_switched_off() -> bool {
