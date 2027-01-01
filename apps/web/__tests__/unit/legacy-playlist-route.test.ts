@@ -6,6 +6,10 @@ const mocks = vi.hoisted(() => ({
 	objects: {} as Record<string, string>,
 	source: { type: "MediaConvert" } as { type: string },
 	sign: vi.fn(),
+	viewerId: null as string | null,
+	overShareLimit: vi.fn(async () => false),
+	customBucket: false,
+	recordOverLength: vi.fn(async () => false),
 	dispose: async () => {},
 }));
 
@@ -18,6 +22,7 @@ vi.mock("@cap/env", () => ({
 vi.mock("@cap/web-backend", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@cap/web-backend")>();
 	const { Context, Effect, Option } = await import("effect");
+	const { CurrentUser } = await import("@cap/web-domain");
 	const bucket = {
 		provider: "s3",
 		getObject: (key: string) =>
@@ -32,9 +37,18 @@ vi.mock("@cap/web-backend", async (importOriginal) => {
 		...actual,
 		provideOptionalAuth: <A, E, R>(
 			effect: import("effect").Effect.Effect<A, E, R>,
-		) => effect,
+		) =>
+			mocks.viewerId
+				? Effect.provideService(effect, CurrentUser, {
+						id: mocks.viewerId,
+					} as Context.Tag.Service<typeof CurrentUser>)
+				: effect,
 		Storage: Object.assign(Context.GenericTag("LegacyPlaylistTestStorage"), {
-			getAccessForVideo: () => Effect.succeed([bucket, Option.none()] as const),
+			getAccessForVideo: () =>
+				Effect.succeed([
+					bucket,
+					mocks.customBucket ? Option.some(bucket) : Option.none(),
+				] as const),
 		}),
 		Videos: Object.assign(Context.GenericTag("LegacyPlaylistTestVideos"), {
 			testService: {
@@ -79,6 +93,15 @@ vi.mock("@/lib/server", async () => {
 	};
 });
 
+vi.mock("@/lib/shareable-link-quota", () => ({
+	isVideoLockedByShareableLinkLimit: mocks.overShareLimit,
+}));
+
+vi.mock("@/lib/free-plan-measure", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/free-plan-measure")>()),
+	recordFreePlanOverLength: mocks.recordOverLength,
+}));
+
 import { GET } from "@/app/api/playlist/route";
 
 const request = (type: string) =>
@@ -94,6 +117,8 @@ describe("HLS playlists on default storage", () => {
 	beforeEach(() => {
 		mocks.objects = {};
 		mocks.source = { type: "MediaConvert" };
+		mocks.viewerId = null;
+		mocks.overShareLimit.mockReset().mockResolvedValue(false);
 	});
 	afterAll(() => mocks.dispose());
 
@@ -177,5 +202,72 @@ describe("HLS playlists on default storage", () => {
 		expect(response.headers.get("location")).toBe(
 			signed("owner/recording/result.mp4"),
 		);
+	});
+
+	it("refuses an over-limit video to anyone but its owner", async () => {
+		mocks.overShareLimit.mockResolvedValue(true);
+		mocks.sign.mockClear();
+		for (const type of ["mp4", "master", "video"]) {
+			expect((await request(type)).status).toBe(403);
+		}
+		mocks.viewerId = "viewer";
+		expect((await request("mp4")).status).toBe(403);
+		expect(mocks.sign).not.toHaveBeenCalled();
+		expect(mocks.overShareLimit).toHaveBeenCalledWith("recording");
+
+		mocks.viewerId = "owner";
+		mocks.overShareLimit.mockClear();
+		const response = await request("mp4");
+		expect(response.status).toBe(302);
+		expect(response.headers.get("location")).toBe(
+			signed("owner/recording/result.mp4"),
+		);
+		expect(mocks.overShareLimit).not.toHaveBeenCalled();
+	});
+
+	it("keeps serving the video when the quota check fails", async () => {
+		mocks.overShareLimit.mockRejectedValue(new Error("db down"));
+		expect((await request("mp4")).status).toBe(302);
+	});
+});
+
+describe("HLS playlists on custom storage", () => {
+	const playlistKey = "owner/recording/combined-source/stream.m3u8";
+	const segments = (count: number) =>
+		`#EXTM3U\n${Array.from({ length: count }, (_, i) => `#EXTINF:4,\nsegment_${i}.ts`).join("\n")}\n`;
+
+	beforeEach(() => {
+		mocks.customBucket = true;
+		mocks.source = { type: "local" };
+		mocks.viewerId = null;
+		mocks.overShareLimit.mockReset().mockResolvedValue(false);
+		mocks.recordOverLength.mockReset().mockResolvedValue(false);
+		mocks.sign.mockClear();
+	});
+	afterAll(() => {
+		mocks.customBucket = false;
+	});
+
+	it("holds a combined-source playlist over the free limit before signing it", async () => {
+		mocks.objects = { [playlistKey]: segments(100) };
+		mocks.recordOverLength.mockResolvedValue(true);
+		expect((await request("video")).status).toBe(403);
+		expect(mocks.sign).not.toHaveBeenCalled();
+		expect(mocks.recordOverLength).toHaveBeenCalledWith(
+			"recording",
+			playlistKey,
+			400,
+		);
+	});
+
+	it("serves a playlist the limit does not hold", async () => {
+		mocks.objects = { [playlistKey]: segments(100) };
+		expect((await request("video")).status).toBe(200);
+		expect(mocks.sign).toHaveBeenCalledTimes(100);
+
+		mocks.objects = { [playlistKey]: segments(2) };
+		mocks.recordOverLength.mockClear();
+		expect((await request("video")).status).toBe(200);
+		expect(mocks.recordOverLength).not.toHaveBeenCalled();
 	});
 });

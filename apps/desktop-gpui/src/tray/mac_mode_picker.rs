@@ -506,7 +506,6 @@ impl ModePickerView {
         self.refresh();
         post(self.ivars().tag_base + i as isize);
         super::mac::apply(mode.into(), super::mac::current_option());
-        set_status_mode(mode);
 
         if !FLASH_ON_PICK {
             return;

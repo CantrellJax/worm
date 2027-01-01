@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
 	brand,
 	expand,
@@ -85,6 +87,42 @@ test("the built app's plist carries the name and usage strings in brand.json", (
 		edits.some(
 			(edit) => edit[0] === "-remove" && edit[1] === "CFBundleLocalizations",
 		),
+	);
+});
+
+test("no name or permission text in the built app's plist is upstream's", () => {
+	const source = JSON.parse(
+		execFileSync(
+			"python3",
+			[
+				"-c",
+				"import json, plistlib, sys; print(json.dumps(plistlib.load(open(sys.argv[1], 'rb'))))",
+				fileURLToPath(
+					new URL("../apps/desktop-gpui/Info.plist", import.meta.url),
+				),
+			],
+			{ encoding: "utf8" },
+		),
+	);
+	assert.ok(source.NSServices.length > 0);
+	const edited = new Map(
+		infoPlistEdits(source)
+			.filter((edit) => edit[0] === "-replace")
+			.map((edit) => [edit[1], edit[3]]),
+	);
+	const shown = [
+		...Object.keys(source).filter((key) => key.endsWith("UsageDescription")),
+		...source.NSServices.flatMap((_, index) => [
+			`NSServices.${index}.NSMenuItem.default`,
+			`NSServices.${index}.NSPortName`,
+		]),
+	];
+	for (const key of shown) {
+		assert.ok(edited.has(key), key);
+		assert.doesNotMatch(edited.get(key), /\bCap\b/, key);
+	}
+	assert.ok(
+		edited.get("NSServices.0.NSMenuItem.default").includes(brand.display_name),
 	);
 });
 

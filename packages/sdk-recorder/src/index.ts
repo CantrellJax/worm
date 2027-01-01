@@ -9,6 +9,7 @@ import type {
 	RecorderEventMap,
 	RecorderOptions,
 	RecorderPhase,
+	RecorderUpload,
 	RecordingResult,
 } from "./types";
 import { MultipartClient } from "./upload/multipart-client";
@@ -17,6 +18,7 @@ export type {
 	RecorderEventMap,
 	RecorderOptions,
 	RecorderPhase,
+	RecorderUpload,
 	RecordingResult,
 };
 
@@ -28,7 +30,7 @@ type EventHandler<K extends keyof RecorderEventMap> = (
 
 export class CapRecorder {
 	private options: Required<
-		Pick<RecorderOptions, "publicKey" | "apiBase" | "mode">
+		Pick<RecorderOptions, "createUpload" | "apiBase" | "mode">
 	> &
 		RecorderOptions;
 	private _phase: RecorderPhase = "idle";
@@ -38,6 +40,7 @@ export class CapRecorder {
 	private recordingStopped = Promise.resolve();
 	private streams: ManagedStreams | null = null;
 	private startup: AbortController | null = null;
+	private notifyingResult = false;
 	private chunks: Blob[] = [];
 	private durationInterval: ReturnType<typeof setInterval> | null = null;
 	private accumulatedMs = 0;
@@ -45,7 +48,6 @@ export class CapRecorder {
 	private selectedMimeType = "";
 	private maxDurationMs: number;
 	private maxDurationTimeout: ReturnType<typeof setTimeout> | null = null;
-	private client: MultipartClient;
 	private listeners = new Map<
 		string,
 		Set<EventHandler<keyof RecorderEventMap>>
@@ -58,10 +60,6 @@ export class CapRecorder {
 			mode: options.mode ?? "fullscreen",
 		};
 		this.maxDurationMs = options.maxDurationMs ?? 4 * 60 * 60 * 1000;
-		this.client = new MultipartClient(
-			this.options.apiBase,
-			this.options.publicKey,
-		);
 	}
 
 	get phase(): RecorderPhase {
@@ -83,10 +81,11 @@ export class CapRecorder {
 		if (!this.listeners.has(event)) {
 			this.listeners.set(event, new Set());
 		}
+		const registeredHandler = handler as EventHandler<keyof RecorderEventMap>;
 		const set = this.listeners.get(event);
-		if (set) set.add(handler as EventHandler<keyof RecorderEventMap>);
+		if (set) set.add(registeredHandler);
 		return () => {
-			this.listeners.get(event)?.delete(handler);
+			this.listeners.get(event)?.delete(registeredHandler);
 		};
 	}
 
@@ -111,16 +110,47 @@ export class CapRecorder {
 		this.emit("phasechange", { phase });
 	}
 
+	private finish<K extends "complete" | "error">(
+		phase: K,
+		event: RecorderEventMap[K],
+	) {
+		this.cleanup();
+		this.notifyingResult = true;
+		try {
+			this.setPhase(phase);
+			this.emit(phase, event);
+		} finally {
+			this.notifyingResult = false;
+		}
+	}
+
 	async start(options?: Pick<RecorderOptions, "maxDurationMs">): Promise<void> {
-		if (this._phase !== "idle") {
+		if (
+			this.startup ||
+			(this._phase !== "idle" &&
+				this._phase !== "error" &&
+				this._phase !== "complete")
+		) {
 			throw new Error(`Cannot start from phase "${this._phase}"`);
 		}
 		const maxDurationMs = options?.maxDurationMs ?? this.maxDurationMs;
 		const startup = new AbortController();
 		this.startup = startup;
+		if (this.notifyingResult) {
+			await Promise.resolve();
+			if (startup.signal.aborted) return;
+		}
+		const resetDuration = this._durationMs !== 0;
+		this._videoId = null;
+		this._durationMs = 0;
 
 		try {
+			if (resetDuration) {
+				this.emit("durationchange", { durationMs: 0 });
+				if (startup.signal.aborted) return;
+			}
 			this.setPhase("requesting-permission");
+			if (startup.signal.aborted) return;
 
 			const streams = await acquireStreams(
 				{
@@ -185,9 +215,7 @@ export class CapRecorder {
 			this.setPhase("recording");
 		} catch (error) {
 			if (startup.signal.aborted) return;
-			this.cleanup();
-			this.setPhase("error");
-			this.emit("error", {
+			this.finish("error", {
 				error: error instanceof Error ? error : new Error(String(error)),
 			});
 			throw error;
@@ -229,14 +257,12 @@ export class CapRecorder {
 
 		if (recorder.state !== "inactive") recorder.stop();
 		await stopped;
-		if (this.recorder !== recorder) {
-			throw new DOMException("Recording was canceled", "AbortError");
-		}
+		this.assertCurrentRecording(recorder);
 		if (streams) {
 			releaseStreams(streams);
 			this.streams = null;
 		}
-		return this.uploadRecording();
+		return this.uploadRecording(recorder);
 	}
 
 	destroy(): void {
@@ -247,23 +273,39 @@ export class CapRecorder {
 		this.setPhase("idle");
 	}
 
-	private async uploadRecording(): Promise<RecordingResult> {
+	private assertCurrentRecording(recorder: MediaRecorder) {
+		if (this.recorder !== recorder) {
+			throw new DOMException("Recording was canceled", "AbortError");
+		}
+	}
+
+	private async uploadRecording(
+		recorder: MediaRecorder,
+	): Promise<RecordingResult> {
+		const durationMs = this._durationMs;
 		this.setPhase("uploading");
 
 		try {
+			this.assertCurrentRecording(recorder);
 			const blob = new Blob(this.chunks, {
 				type: this.selectedMimeType || "video/webm",
 			});
 
-			const { videoId, shareUrl, embedUrl } = await this.client.createVideo({
-				userId: this.options.userId,
-			});
+			const { videoId, token, shareUrl, embedUrl } =
+				await this.options.createUpload();
+			if (!videoId || !token) {
+				throw new Error("createUpload must return a videoId and a token");
+			}
 
+			this.assertCurrentRecording(recorder);
 			this._videoId = videoId;
 
-			await this.client.uploadBlob(videoId, blob, {
-				durationMs: this._durationMs,
-			});
+			await new MultipartClient(this.options.apiBase, token).uploadBlob(
+				videoId,
+				blob,
+				{ durationMs },
+			);
+			this.assertCurrentRecording(recorder);
 
 			const result: RecordingResult = {
 				videoId,
@@ -271,16 +313,13 @@ export class CapRecorder {
 				embedUrl,
 			};
 
-			this.setPhase("complete");
-			this.emit("complete", result);
-			this.cleanup();
+			this.finish("complete", result);
 
 			return result;
 		} catch (error) {
-			this.setPhase("error");
+			this.assertCurrentRecording(recorder);
 			const err = error instanceof Error ? error : new Error(String(error));
-			this.emit("error", { error: err });
-			this.cleanup();
+			this.finish("error", { error: err });
 			throw err;
 		}
 	}

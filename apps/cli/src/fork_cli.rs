@@ -10,11 +10,10 @@ pub fn command() -> Command {
     }
 }
 
-pub fn parse() -> Cli {
+pub fn try_parse() -> Result<Cli, clap::Error> {
     let mut command = command();
-    let mut matches = command.clone().get_matches();
-    Cli::from_arg_matches_mut(&mut matches)
-        .unwrap_or_else(|error| error.format(&mut command).exit())
+    let mut matches = command.clone().try_get_matches()?;
+    Cli::from_arg_matches_mut(&mut matches).map_err(|error| error.format(&mut command))
 }
 
 fn rebrand(command: Command) -> Command {

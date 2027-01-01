@@ -10,16 +10,16 @@ import {
 	LoadingSpinner,
 } from "@cap/ui";
 import type { Video } from "@cap/web-domain";
-import { faVideo } from "@fortawesome/free-solid-svg-icons";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { faVideo } from "@fortawesome/free-solid-svg-icons/faVideo";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { Search } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import * as z from "zod";
+import { FontAwesomeIcon } from "@/components/FontAwesomeIcon";
 import VirtualizedVideoGrid from "./VirtualizedVideoGrid";
 
 export interface VideoData {
@@ -70,6 +70,7 @@ interface AddVideosDialogBaseProp<T> {
 		entityId: T,
 		videoIds: Video.VideoId[],
 	) => Promise<UpdateVideosResult>;
+	videosSourceId: string;
 	getVideos: () => Promise<VideosResult>;
 	getEntityVideoIds: () => Promise<VideoIdsResult>;
 }
@@ -86,10 +87,12 @@ function AddVideosDialogBase<T>({
 	onVideosAdded,
 	addVideos,
 	removeVideos,
+	videosSourceId,
 	getVideos,
 	getEntityVideoIds,
 }: AddVideosDialogBaseProp<T>) {
 	const [selectedVideos, setSelectedVideos] = useState<Video.VideoId[]>([]);
+	const dialogSession = useRef(0);
 	const [searchTerm, setSearchTerm] = useState("");
 	const filterTabs = ["all", "added", "notAdded"];
 
@@ -103,7 +106,7 @@ function AddVideosDialogBase<T>({
 	});
 
 	const { data: videosData, isLoading } = useQuery<VideoData[]>({
-		queryKey: ["user-videos"],
+		queryKey: ["user-videos", videosSourceId],
 		queryFn: async () => {
 			const result = await getVideos();
 			if (!result.success || !result.data) {
@@ -139,6 +142,7 @@ function AddVideosDialogBase<T>({
 		}: {
 			toAdd: Video.VideoId[];
 			toRemove: Video.VideoId[];
+			session: number;
 		}) => {
 			let addResult: UpdateVideosResult = { success: true };
 			let removeResult: UpdateVideosResult = { success: true };
@@ -150,10 +154,10 @@ function AddVideosDialogBase<T>({
 			}
 			return { addResult, removeResult };
 		},
-		onSuccess: async (result) => {
-			const { addResult, removeResult } = result || {};
+		onSuccess: async (result, { toAdd, toRemove, session }) => {
+			const { addResult, removeResult } = result;
+			const completed = addResult.success && removeResult.success;
 
-			// Invalidate both queries to ensure UI updates
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: ["user-videos"] }),
 				queryClient.invalidateQueries({
@@ -161,10 +165,20 @@ function AddVideosDialogBase<T>({
 				}),
 			]);
 
-			if ((addResult?.success ?? true) && (removeResult?.success ?? true)) {
+			if (completed) onVideosAdded?.();
+			if (session !== dialogSession.current) return;
+
+			setSelectedVideos((selected) =>
+				selected.filter(
+					(id) =>
+						!(addResult.success && toAdd.includes(id)) &&
+						!(removeResult.success && toRemove.includes(id)),
+				),
+			);
+
+			if (completed) {
 				toast.success("Videos updated successfully");
 				setSelectedVideos([]);
-				onVideosAdded?.();
 				onClose();
 			} else {
 				toast.error(
@@ -178,10 +192,8 @@ function AddVideosDialogBase<T>({
 		},
 	});
 
-	// Tab state: 'all', 'added', or 'notAdded'
 	const [videoTab, setVideoTab] = useState<(typeof filterTabs)[number]>("all");
 
-	// Memoize filtered videos for stable reference
 	const filteredVideos: VideoData[] = useMemo(() => {
 		let vids =
 			videosData?.filter((video: VideoData) =>
@@ -199,7 +211,6 @@ function AddVideosDialogBase<T>({
 		return vids;
 	}, [videosData, searchTerm, videoTab, entityVideoIds]);
 
-	// Memoize handleVideoToggle for stable reference
 	const handleVideoToggle = useCallback((videoId: Video.VideoId) => {
 		setSelectedVideos((prev) =>
 			prev.includes(videoId)
@@ -210,20 +221,24 @@ function AddVideosDialogBase<T>({
 
 	const handleUpdateVideos = () => {
 		if (!entityVideoIds) return;
-		// To add: selected and not already in entity
 		const toAdd = selectedVideos.filter((id) => !entityVideoIds.includes(id));
-		// To remove: selected and already in entity
 		const toRemove = selectedVideos.filter((id) => entityVideoIds.includes(id));
-		updateVideosMutation.mutate({ toAdd, toRemove });
+		updateVideosMutation.mutate({
+			toAdd,
+			toRemove,
+			session: dialogSession.current,
+		});
 	};
 
-	// Reset state when dialog closes
 	useEffect(() => {
 		if (!open) {
 			setSelectedVideos([]);
 			setSearchTerm("");
 			form.reset();
 		}
+		return () => {
+			dialogSession.current += 1;
+		};
 	}, [open, form]);
 
 	return (
@@ -239,7 +254,6 @@ function AddVideosDialogBase<T>({
 				>
 					<DialogTitle className="text-lg text-gray-12">Add Videos</DialogTitle>
 				</DialogHeader>
-				{/* Tabs for filtering */}
 				<div className="flex w-full h-12 border-b bg-gray-1 border-gray-4">
 					{filterTabs.map((tab) => (
 						<button

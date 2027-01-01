@@ -1,7 +1,7 @@
 //! `cap-cli-install` keeps owning the `cap` shim. This wraps it so the fork's
 //! command lands beside that shim, which stays as the old name's alias.
 
-pub use cap_cli_install::CliInstallStatus;
+pub use cap_cli_install::{CliInstallStatus, mcp, require_user_profile};
 use std::{
     ffi::OsStr,
     fs, io,

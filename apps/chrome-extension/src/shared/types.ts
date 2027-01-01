@@ -6,6 +6,8 @@ import type {
 } from "@cap/recorder-core";
 import type { Extension, Video } from "@cap/web-domain";
 
+import type { FailedRecording, LiveRecordingManifest } from "./storage";
+
 export const DEFAULT_CAMERA_DEVICE_ID = "__cap_default_camera__";
 export const DEFAULT_MICROPHONE_DEVICE_ID = "__cap_default_microphone__";
 
@@ -102,9 +104,7 @@ export type MicrophoneWarningSettings = {
 	enabled: boolean;
 };
 
-// "no-mic" — recording with the microphone disabled; "no-sound" — a mic is
-// selected but the offscreen probe heard nothing from it.
-export type MicrophoneWarningVariant = "no-mic" | "no-sound";
+export type MicrophoneWarningVariant = "no-mic" | "no-sound" | "unavailable";
 
 export type ExtensionSettings = {
 	apiBaseUrl: string;
@@ -118,6 +118,7 @@ export type ExtensionSettings = {
 };
 
 export type ExtensionAuth = {
+	apiBaseUrl?: string;
 	authApiKey: string;
 	userId: string;
 };
@@ -159,6 +160,9 @@ export type RecordingStatus =
 	  }
 	| {
 			phase: "creating";
+			// Set while the recorder waits on the browser's screen-share picker,
+			// which script cannot dismiss.
+			capturePending?: boolean;
 	  }
 	| {
 			phase: "recording" | "paused" | "uploading";
@@ -199,6 +203,11 @@ export type StartRecordingRequest = {
 	bootstrap: BootstrapData;
 	tabId?: number;
 	tabStreamId?: string;
+};
+
+type RestartRecordingRequest = {
+	type: "restart-recording";
+	startedAt: number;
 };
 
 export type StopRecordingRequest = {
@@ -248,7 +257,9 @@ export type AcknowledgeErrorRequest = {
 export type RetryUploadRequest = {
 	target: "offscreen";
 	type: "retry-upload";
-	videoId: string;
+	failed: FailedRecording;
+	settings: ExtensionSettings;
+	auth: ExtensionAuth;
 };
 
 export type EnumerateDevicesRequest = {
@@ -289,6 +300,7 @@ export type MediaPermissionSnapshot = {
 
 export type OffscreenRequest =
 	| StartRecordingRequest
+	| (RestartRecordingRequest & { target: "offscreen" })
 	| StopRecordingRequest
 	| PauseRecordingRequest
 	| ResumeRecordingRequest
@@ -314,6 +326,7 @@ export type OffscreenResponse =
 			devices?: MediaDeviceList;
 			permissions?: MediaPermissionSnapshot;
 			micProbe?: MicrophoneProbeResult;
+			retryInProgress?: boolean;
 	  }
 	| {
 			ok: false;
@@ -323,7 +336,22 @@ export type OffscreenResponse =
 			canceled?: boolean;
 	  };
 
+export type RecoveryAction =
+	| { kind: "manifest"; manifest: LiveRecordingManifest }
+	| { kind: "failure"; entry: FailedRecording }
+	| { kind: "cleanup"; sessionId: string; pending: boolean }
+	| { kind: "sweep" };
+
 export type ServiceWorkerRequest =
+	| { target: "service-worker"; type: "recording-sound-settings" }
+	| {
+			target: "service-worker";
+			type: "recording-recovery";
+			action: RecoveryAction;
+	  }
+	| { target: "service-worker"; type: "refresh-recovery" }
+	| { target: "service-worker"; type: "remove-recovery"; sessionId: string }
+	| (RestartRecordingRequest & { target: "service-worker" })
 	| {
 			target: "service-worker";
 			type: "auth-start";
@@ -367,6 +395,10 @@ export type ServiceWorkerRequest =
 	  }
 	| {
 			target: "service-worker";
+			type: "cancel-recording-start";
+	  }
+	| {
+			target: "service-worker";
 			type: "pause-recording";
 	  }
 	| {
@@ -399,7 +431,7 @@ export type ServiceWorkerRequest =
 	  }
 	| {
 			target: "service-worker";
-			type: "settings-updated";
+			type: "settings-updated" | "save-preferences" | "save-options";
 			settings: ExtensionSettings;
 	  }
 	| {
@@ -466,6 +498,7 @@ export type ServiceWorkerRequest =
 			target: "service-worker";
 			type: "retry-upload";
 			videoId: string;
+			sessionId?: string;
 	  }
 	| {
 			// Offscreen recorder → service worker → recorded tab's content overlay.
@@ -476,6 +509,7 @@ export type ServiceWorkerRequest =
 			tabId?: number;
 			seconds: number;
 			durationMs: number;
+			endsAt: number;
 	  }
 	| {
 			target: "service-worker";
@@ -498,6 +532,7 @@ export type ServiceWorkerResponse =
 			// Terminal failure of the most recent sign-in attempt; the popup
 			// shows it once the pending state clears.
 			authError?: string | null;
+			signOutWarning?: string;
 			bootstrap?: BootstrapData;
 			cameraDevices?: CameraDevice[];
 			microphoneDevices?: MicrophoneDevice[];
@@ -527,6 +562,7 @@ export type OverlayMessage =
 			type: "overlay-countdown";
 			seconds: number;
 			durationMs: number;
+			endsAt: number;
 	  }
 	| {
 			// Floating confirm prompt shown in the middle of the recorded/active
@@ -553,6 +589,7 @@ export type OverlayMessage =
 	  };
 
 export type RecordingStatusBroadcast = {
+	openRecovery?: boolean | "late";
 	target: "recording-status";
 	type: "recording-status-changed";
 	status: RecordingStatus;

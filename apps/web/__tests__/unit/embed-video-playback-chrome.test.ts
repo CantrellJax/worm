@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { Blob as NodeBlob } from "node:buffer";
 import {
 	act,
 	type ComponentProps,
@@ -14,6 +15,7 @@ import {
 	afterAll,
 	afterEach,
 	beforeAll,
+	beforeEach,
 	describe,
 	expect,
 	it,
@@ -26,6 +28,7 @@ import {
 } from "@/lib/share-branding";
 
 const dynamicImports = vi.hoisted(() => [] as Promise<unknown>[]);
+const capPlayerProps = vi.hoisted(() => [] as Record<string, unknown>[]);
 const dynamicControl = vi.hoisted(() => ({
 	gate: null as Promise<void> | null,
 	metadataReady: false,
@@ -107,8 +110,10 @@ vi.mock("motion/react", async () => {
 	};
 });
 
+const transcript = vi.hoisted(() => ({ content: null as string | null }));
+
 vi.mock("hooks/use-transcript", () => ({
-	useTranscript: () => ({ data: null, error: null }),
+	useTranscript: () => ({ data: transcript.content, error: null }),
 }));
 
 vi.mock("@/app/s/[videoId]/_components/ProgressCircle", () => ({
@@ -140,13 +145,13 @@ function attachVideoRef(
 
 vi.mock("@/app/s/[videoId]/_components/CapVideoPlayer", async () => {
 	const { createElement, useEffect, useState } = await import("react");
-	const DeferredVideoPlayer = ({
-		videoRef,
-		defaultPlaybackSpeed,
-	}: {
+	const DeferredVideoPlayer = (props: {
 		videoRef: Ref<HTMLVideoElement>;
 		defaultPlaybackSpeed?: number;
+		captionsSrc?: string;
 	}) => {
+		capPlayerProps.push(props as Record<string, unknown>);
+		const { videoRef, defaultPlaybackSpeed, captionsSrc } = props;
 		const [isMounted, setIsMounted] = useState(false);
 		useEffect(() => setIsMounted(true), []);
 		return isMounted
@@ -154,6 +159,7 @@ vi.mock("@/app/s/[videoId]/_components/CapVideoPlayer", async () => {
 					ref: (video: HTMLVideoElement | null) =>
 						attachVideoRef(videoRef, video),
 					"data-default-speed": defaultPlaybackSpeed,
+					"data-captions-src": captionsSrc,
 				})
 			: null;
 	};
@@ -187,7 +193,6 @@ type EmbedVideoProps = ComponentProps<typeof EmbedVideo>;
 const createProps = (
 	source: EmbedVideoProps["data"]["source"],
 ): EmbedVideoProps => ({
-	comments: [],
 	branding: { type: "cap" },
 	data: {
 		id: "video-id" as EmbedVideoProps["data"]["id"],
@@ -399,6 +404,110 @@ describe("EmbedVideo playback chrome", () => {
 		await act(async () => {
 			root.unmount();
 		});
+	});
+});
+
+describe("EmbedVideo playback source wiring", () => {
+	beforeAll(() => {
+		actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
+	});
+	afterAll(() => {
+		delete actEnvironment.IS_REACT_ACT_ENVIRONMENT;
+	});
+
+	it("passes server-resolved playback sources to the MP4 player", async () => {
+		const container = document.createElement("div");
+		document.body.append(container);
+		const root = createRoot(container);
+		const initialPlaybackUrl = Promise.resolve(
+			"https://cdn.example.com/video.mp4",
+		);
+
+		await act(async () => {
+			root.render(
+				createElement(EmbedVideo, {
+					...createProps({ type: "desktopMP4" }),
+					initialPlaybackUrl,
+					serverPlaybackUrl: "https://cdn.example.com/video.mp4",
+				}),
+			);
+		});
+
+		expect(capPlayerProps.at(-1)).toMatchObject({
+			initialPlaybackUrl,
+			serverPlaybackUrl: "https://cdn.example.com/video.mp4",
+		});
+		await act(async () => root.unmount());
+	});
+});
+
+describe("EmbedVideo captions", () => {
+	const createObjectURL = URL.createObjectURL;
+	const revokeObjectURL = URL.revokeObjectURL;
+	let blobs: Map<string, Blob>;
+
+	beforeAll(() => {
+		actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
+	});
+
+	beforeEach(() => {
+		blobs = new Map();
+		vi.stubGlobal("Blob", NodeBlob);
+		URL.createObjectURL = (blob: Blob) => {
+			const url = `blob:captions-${blobs.size}`;
+			blobs.set(url, blob);
+			return url;
+		};
+		URL.revokeObjectURL = () => {};
+	});
+
+	afterEach(() => {
+		transcript.content = null;
+		URL.createObjectURL = createObjectURL;
+		URL.revokeObjectURL = revokeObjectURL;
+		vi.unstubAllGlobals();
+		document.body.replaceChildren();
+	});
+
+	afterAll(() => {
+		delete actEnvironment.IS_REACT_ACT_ENVIRONMENT;
+	});
+
+	const renderCaptionsSrc = async () => {
+		const container = document.createElement("div");
+		document.body.append(container);
+		const root = createRoot(container);
+		const props = createProps({ type: "desktopMP4" });
+		await act(async () => {
+			root.render(
+				createElement(EmbedVideo, {
+					...props,
+					data: { ...props.data, transcriptionStatus: "COMPLETE" },
+				}),
+			);
+		});
+		const src = container.querySelector("video")?.dataset.captionsSrc;
+		await act(async () => root.unmount());
+		return src;
+	};
+
+	it("keeps each caption's own start and end time", async () => {
+		const vtt =
+			"WEBVTT\n\n1\n00:00:01.240 --> 00:00:02.880\nHi there.\n\n2\n00:00:02.950 --> 00:00:03.990\nLet's start.\n\n3\n00:00:09.700 --> 00:00:10.600\nAfter a pause.\n\n";
+		transcript.content = vtt;
+
+		const src = await renderCaptionsSrc();
+		const blob = src ? blobs.get(src) : undefined;
+		if (!blob) throw new Error("Missing captions track");
+		expect(blob.type).toBe("text/vtt");
+		expect(await blob.text()).toBe(vtt);
+	});
+
+	it("adds no captions track for a transcript without captions", async () => {
+		transcript.content = "WEBVTT\n\n";
+
+		expect(await renderCaptionsSrc()).toBe("");
+		expect(blobs.size).toBe(0);
 	});
 });
 

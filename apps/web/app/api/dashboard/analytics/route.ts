@@ -1,6 +1,8 @@
 import { getCurrentUser } from "@cap/database/auth/session";
+import { Organisation } from "@cap/web-domain";
 import type { NextRequest } from "next/server";
 
+import { getOrganizationAccess } from "@/actions/organization/authorization";
 import { getOrgAnalyticsData } from "@/app/(org)/dashboard/analytics/data";
 import type { AnalyticsRange } from "@/app/(org)/dashboard/analytics/types";
 import { canViewCapAnalytics } from "@/lib/cap-analytics-access";
@@ -33,15 +35,44 @@ export async function GET(request: NextRequest) {
 		: "7d";
 
 	try {
+		if (
+			!(await getOrganizationAccess(
+				user.id,
+				Organisation.OrganisationId.make(orgId),
+			))
+		) {
+			return Response.json({ error: "Forbidden" }, { status: 403 });
+		}
+
 		if (spaceId && !(await canViewSpaceAnalytics(user.id, orgId, spaceId))) {
 			return Response.json({ error: "Forbidden" }, { status: 403 });
 		}
 
-		if (capId && !(await canViewCapAnalytics(user.id, orgId, capId))) {
-			return Response.json({ error: "Forbidden" }, { status: 403 });
+		let analyticsOrgId = orgId;
+		if (capId) {
+			const cap = await canViewCapAnalytics(user.id, orgId, capId);
+			if (!cap) {
+				return Response.json({ error: "Forbidden" }, { status: 403 });
+			}
+			if (
+				cap.ownedByUser &&
+				!spaceId &&
+				cap.orgId !== orgId &&
+				(await getOrganizationAccess(
+					user.id,
+					Organisation.OrganisationId.make(cap.orgId),
+				))
+			) {
+				analyticsOrgId = cap.orgId;
+			}
 		}
 
-		const data = await getOrgAnalyticsData(orgId, range, spaceId, capId);
+		const data = await getOrgAnalyticsData(
+			analyticsOrgId,
+			range,
+			spaceId,
+			capId,
+		);
 		return Response.json({ data });
 	} catch (error) {
 		console.error("Failed to load analytics", error);

@@ -613,12 +613,23 @@ pub(crate) fn launch_installer(installer: &Path, arguments: &[&str]) -> Result<(
 
 #[cfg(target_os = "linux")]
 pub(crate) fn install_deb(package: &Path) -> Result<(), String> {
-    let status = std::process::Command::new("pkexec")
+    install_deb_with("pkexec", package)
+}
+
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn install_deb_with(elevate: &str, package: &Path) -> Result<(), String> {
+    let status = std::process::Command::new(elevate)
         .arg("dpkg")
         .arg("-i")
         .arg(package)
         .status()
-        .map_err(|error| format!("Could not ask for permission to install: {error}"))?;
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                crate::i18n::tr::dialog::update::pkexec_missing().to_string()
+            } else {
+                format!("Could not ask for permission to install: {error}")
+            }
+        })?;
     if status.success() {
         Ok(())
     } else {
@@ -807,6 +818,15 @@ mod tests {
         std::fs::write(&file, b"hello!\n").unwrap();
         assert!(verify_file(&file, &key, &signature).is_err());
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_pkexec_says_what_to_do_instead_of_the_os_error() {
+        let error = install_deb_with("cap-test-no-such-command", Path::new("/nonexistent.deb"))
+            .unwrap_err();
+        assert_eq!(error, crate::i18n::tr::dialog::update::pkexec_missing());
+        assert!(!error.contains("os error"));
     }
 
     #[test]

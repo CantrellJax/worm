@@ -21,6 +21,22 @@ git config rerere.autoupdate true
 
 After each merge, run `node --test scripts/fork-branding.test.mjs`. It fails when an upstream path no longer matches its master, upstream stopped drawing a protected path, or a fork name appears outside the door; re-copy the master, move it to the new path and update the guard, or route the name through the door.
 
+`cargo test` and the app's build script help too: the build fails on any English string that names a Cap service and has no replacement in `apps/desktop-gpui/locales-fork/en.toml`, and `entitlement.rs` lists every place upstream checks a plan or an account, so a new one fails its test.
+
+### Kept apart from upstream
+
+- `apps/desktop-gpui/src/fork_policy.rs` holds the switches for upstream features Worm leaves out. `NOTES` hides Notes (meeting notes, calendar, Ask), which runs on upstream's cloud, accounts and paid plan. `LINKS_FOLLOW_EDITS` keeps an edited screenshot from being uploaded again by itself.
+- Uploads go through `fork_sharing.rs` to your own sharing server; upstream's upload code stays in place behind it.
+- Workflows that need upstream's runners, secrets or release accounts are deleted. Git reports a changed one as a conflict: keep the deletion, and delete new ones of that kind. Check `gh workflow list --all` after a merge, because a workflow under a new file name starts enabled.
+
+### The upstream job
+
+`.github/workflows/ux-walk-upstream.yml` runs `scripts/upstream-sync.sh` every day. When upstream merges cleanly it updates the `upkeep/cap-upstream` branch and its draft pull request, with lockfiles regenerated. When it does not, it opens or updates one issue labelled `upstream-conflict` with the conflicted files, comments only when that list changes, and closes the issue once the merge lands. It never adds workflow files. `scripts/upstream-sync.sh` with no arguments shows what it would do.
+
+Merging runs upstream's code, so the work is split. The `merge` job can only read this repository; it merges, runs the checks and hands over the merge commit as a git bundle. The `publish` job holds the token that can write and runs only our `main`. It takes the bundle as untrusted: it pushes only a single merge of the two commits chosen before either job ran, whose files are what git gives for that merge apart from lockfiles and left-out workflows.
+
+To merge by hand, merge a pinned upstream commit with `git merge --no-ff <sha>`. Never squash or rebase it: the next merge would start over. Take upstream's `Cargo.lock`, `apps/desktop-gpui/Cargo.lock` and `bun.lock`, then let `cargo metadata` in each workspace and `bun install` add ours.
+
 ## Upstream Cap development and self-hosting
 
 The remaining documentation describes the underlying Cap platform. Its cloud features require the appropriate service or a self-hosted deployment.
@@ -64,13 +80,13 @@ See the [self-hosting guide](https://cap.so/docs/self-hosting) for email setup, 
 
 ## Local Development
 
-Cap is a Turborepo monorepo with Rust, TypeScript, Tauri, SolidStart, Next.js, Drizzle, MySQL, Tailwind CSS, and shared media crates.
+Cap is a Turborepo monorepo with Rust, GPUI, TypeScript, Next.js, Drizzle, MySQL, Tailwind CSS, and shared media crates.
 
 Requirements:
 
-- Node.js 20 or newer
-- Bun 1.4.0
-- Rust 1.88 or newer
+- Node.js 24 or newer
+- Bun 1.4.4
+- Rust 1.88 or newer, and 1.95.0 for `apps/desktop-gpui`
 - Docker for MySQL, MinIO, and local services
 
 Install and set up the repo:
@@ -89,7 +105,7 @@ Common commands:
 | `bun run dev:web` | Start the web app without the desktop app |
 | `bun run dev:desktop` | Start the desktop app |
 | `bun run build` | Build the workspace |
-| `bun run tauri:build` | Build the desktop release |
+| `bun run gpui:build` | Build the desktop release |
 | `bun run lint` | Run Biome linting |
 | `bun run format` | Format with Biome |
 | `bun run typecheck` | Run TypeScript project references |
@@ -107,14 +123,13 @@ Database commands:
 
 | Path | What lives there |
 | --- | --- |
-| `apps/desktop` | Tauri v2 desktop app with SolidStart UI and Rust backend |
+| `apps/desktop-gpui` | GPUI desktop app |
 | `apps/web` | Next.js web app for marketing, docs, dashboard, sharing, API routes, and auth |
 | `apps/cli` | Rust CLI |
 | `apps/media-server` | Media processing service used by the web app |
 | `apps/discord-bot` | Discord integration |
 | `packages/database` | Drizzle schema and database access |
 | `packages/ui` | Shared React UI |
-| `packages/ui-solid` | Shared Solid UI |
 | `packages/web-backend` | Backend service layer |
 | `packages/web-domain` | Web domain models and types |
 | `packages/env` | Environment validation |

@@ -120,6 +120,54 @@ export function glyphSvg(parts, { box }, height = 0) {
 	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}"${size} fill="none">\n${parts.glyph}\n</svg>\n`;
 }
 
+// The menu bar glyph while a recording runs or is paused: the badge sits in a
+// gap cut out of the lower right corner.
+export function trayBadgeSvg(parts, { box }, badge) {
+	const [x, y, width, height] = box.split(" ").map(Number);
+	const radius = height * 0.22;
+	const cx = x + width - radius;
+	const cy = y + height - radius;
+	const bar = radius * 0.62;
+	const shape =
+		badge === "recording"
+			? `<circle cx="${cx}" cy="${cy}" r="${radius}" fill="#000"/>`
+			: [cx - radius * 0.85, cx + radius * 0.85 - bar]
+					.map(
+						(left) =>
+							`<rect x="${left}" y="${cy - radius}" width="${bar}" height="${radius * 2}" rx="${bar * 0.3}" fill="#000"/>`,
+					)
+					.join("\n");
+	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}" fill="none">
+<defs><mask id="gap" maskUnits="userSpaceOnUse" x="${x}" y="${y}" width="${width}" height="${height}"><rect x="${x}" y="${y}" width="${width}" height="${height}" fill="#fff"/><circle cx="${cx}" cy="${cy}" r="${radius * 1.3}" fill="#000"/></mask></defs>
+<g mask="url(#gap)">
+${parts.glyph}
+</g>
+${shape}
+</svg>
+`;
+}
+
+export function renderTrayIcons(parts, glyph) {
+	const height = 72;
+	const width = Math.round(height * glyph.ratio);
+	const tray = path.join(root, "apps/desktop-gpui/assets/tray");
+	const name = "tray-default-icon-ux-walk";
+	render(
+		glyphSvg(parts, glyph),
+		width,
+		path.join(tray, `${name}.png`),
+		height,
+	);
+	for (const badge of ["recording", "paused"]) {
+		render(
+			trayBadgeSvg(parts, glyph, badge),
+			width,
+			path.join(tray, `${name}-${badge}.png`),
+			height,
+		);
+	}
+}
+
 export function logoMarkSvg(parts) {
 	return `${open("100 100 824 824", 40, 40)}\n${parts.defs}\n${stack(parts.tile, parts.rays, parts["mark-small"])}\n</svg>\n`;
 }
@@ -219,16 +267,7 @@ export async function generateBrandAssets() {
 		}
 		await fs.writeFile(path.join(app, "icon.ico"), icoBytes(images));
 
-		const trayHeight = 72;
-		render(
-			glyphSvg(parts, glyph),
-			Math.round(trayHeight * glyph.ratio),
-			path.join(
-				root,
-				"apps/desktop-gpui/assets/tray/tray-default-icon-ux-walk.png",
-			),
-			trayHeight,
-		);
+		renderTrayIcons(parts, glyph);
 		await fs.writeFile(
 			path.join(root, "apps/desktop-gpui/assets/icons/ux-walk.svg"),
 			glyphSvg(parts, glyph),

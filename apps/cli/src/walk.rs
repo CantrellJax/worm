@@ -2,7 +2,9 @@
 //! program (Z3's composer). The app records it exactly as from its own recorder and writes
 //! each step to `<walk settings folder>/external-walks/<id>.json`
 //! (`apps/desktop-gpui/src/ux_walk/external.rs`); this command sends the app's `start_walk`
-//! / `stop_walk` deep links and reads that file back.
+//! / `stop_walk` deep links and reads that file back. A web page can send those links too, so
+//! a start also leaves `<id>.request` with a one-time token the link repeats: the app starts
+//! a walk without asking only when the two match.
 
 use std::{
     path::{Path, PathBuf},
@@ -78,9 +80,7 @@ struct WalkStatus {
     format: OutputFormat,
 }
 
-/// How long the app has to write a walk's first status after the deep link is sent. Longer
-/// than any start: a missing file after this means the installed app predates `start_walk`
-/// or is not answering.
+/// How long a walk's status may be missing once the app is known to have it.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(250);
 
@@ -143,9 +143,74 @@ fn unknown(id: &str) -> String {
     format!("No walk with id {id}.")
 }
 
+/// How long the app honours a request (`REQUEST_LIFETIME` in the app's `external.rs`), and so the
+/// longest a start waits for its first answer: the app may still be opening.
+const REQUEST_LIFETIME: Duration = Duration::from_secs(90);
+
+/// The proof left for the app that this command, not a web page, asked for the walk. The app
+/// deletes it on use; what it did not use goes with this value.
+struct Request {
+    file: PathBuf,
+    token: String,
+}
+
+impl Request {
+    fn leave(directory: &Path, id: &str) -> Result<Self, String> {
+        let failed = |error: std::io::Error| format!("Could not ask for the walk: {error}");
+        std::fs::create_dir_all(directory).map_err(failed)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))
+                .map_err(failed)?;
+        }
+        let file = directory.join(format!("{id}.request"));
+        let abandoned = std::fs::symlink_metadata(&file)
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|left| left.elapsed().is_ok_and(|age| age > REQUEST_LIFETIME));
+        if abandoned {
+            let _ = std::fs::remove_file(&file);
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut opened = options.open(&file).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                format!("A walk with id {id} is already being started.")
+            } else {
+                failed(error)
+            }
+        })?;
+        let request = Self {
+            file,
+            token: format!(
+                "{}{}",
+                uuid::Uuid::new_v4().simple(),
+                uuid::Uuid::new_v4().simple()
+            ),
+        };
+        std::io::Write::write_all(&mut opened, request.token.as_bytes()).map_err(failed)?;
+        Ok(request)
+    }
+
+    /// Takes the request back. False when the app has already used it, so the walk is on its way.
+    fn withdraw(&self) -> bool {
+        std::fs::remove_file(&self.file).is_ok()
+    }
+}
+
+impl Drop for Request {
+    fn drop(&mut self) {
+        self.withdraw();
+    }
+}
+
 /// The `start_walk` deep link, in the app's `DeepLinkAction` grammar.
-pub fn start_link(id: &str, mode: &str, topic: &str, url: Option<&str>) -> String {
-    action_link(&json!({ "start_walk": { "id": id, "mode": mode, "topic": topic, "url": url } }))
+fn start_link(id: &str, mode: &str, topic: &str, url: Option<&str>, token: &str) -> String {
+    action_link(&json!({ "start_walk": {
+        "id": id, "mode": mode, "topic": topic, "url": url, "token": token
+    } }))
 }
 
 pub fn stop_link(id: &str) -> String {
@@ -203,25 +268,57 @@ async fn start(args: WalkStart) -> Result<Value, String> {
         Mode::Walk => "worm",
         Mode::Diatribe => "diatribe",
     };
-    send(&start_link(&id, mode, &args.topic, args.url.as_deref()))?;
+    let request = Request::leave(&directory, &id)?;
+    send(&start_link(
+        &id,
+        mode,
+        &args.topic,
+        args.url.as_deref(),
+        &request.token,
+    ))?;
+    first_answer(&directory, &id, &request, Duration::from_secs(args.timeout)).await
+}
+
+/// Waits for the walk to record, or for its state when `timeout` is up. Giving up on an app that
+/// has not answered takes the request back first, so what this reports stays true: a walk it says
+/// did not start cannot start later without the person being asked.
+async fn first_answer(
+    directory: &Path,
+    id: &str,
+    request: &Request,
+    timeout: Duration,
+) -> Result<Value, String> {
     let begun = Instant::now();
-    let deadline = Duration::from_secs(args.timeout);
+    let answer_by = timeout.clamp(POLL, REQUEST_LIFETIME);
+    let mut taken: Option<Instant> = None;
     loop {
-        match read(&directory, &id) {
-            Some(status) if state(&status) != "starting" || begun.elapsed() >= deadline => {
+        match read(directory, id) {
+            Some(status) if state(&status) != "starting" || begun.elapsed() >= timeout => {
                 return match status["error"].as_str() {
                     Some(error) if state(&status) == "failed" => Err(error.to_string()),
                     _ => Ok(status),
                 };
             }
-            None if begun.elapsed() >= ANSWER_TIMEOUT.min(deadline.max(POLL)) => {
-                return Err(
-                    "The app did not answer. Update it to a build with outside walks, and check that it can open."
-                        .into(),
-                );
-            }
-            _ => tokio::time::sleep(POLL).await,
+            Some(_) => {}
+            None => match taken {
+                Some(since) if since.elapsed() >= ANSWER_TIMEOUT => {
+                    return Err(format!(
+                        "The app took the request but has not said what became of it. Look at the app, or ask again with `walk status {id}`."
+                    ));
+                }
+                None if begun.elapsed() >= answer_by => {
+                    if request.withdraw() {
+                        return Err(
+                            "The app did not answer, so the walk was not started. Update it to a build with outside walks, and check that it can open."
+                                .into(),
+                        );
+                    }
+                    taken = Some(Instant::now());
+                }
+                _ => {}
+            },
         }
+        tokio::time::sleep(POLL).await;
     }
 }
 
@@ -337,20 +434,103 @@ mod tests {
                 "run-1",
                 "worm",
                 "Check out & pay",
-                Some("https://x.test/?a=1")
+                Some("https://x.test/?a=1"),
+                "secret"
             )),
             json!({ "start_walk": {
-                "id": "run-1", "mode": "worm", "topic": "Check out & pay", "url": "https://x.test/?a=1"
+                "id": "run-1", "mode": "worm", "topic": "Check out & pay", "url": "https://x.test/?a=1",
+                "token": "secret"
             }})
         );
         assert_eq!(
-            decode(&start_link("run-2", "diatribe", "Pricing", None)),
-            json!({ "start_walk": { "id": "run-2", "mode": "diatribe", "topic": "Pricing", "url": null } })
+            decode(&start_link("run-2", "diatribe", "Pricing", None, "secret")),
+            json!({ "start_walk": {
+                "id": "run-2", "mode": "diatribe", "topic": "Pricing", "url": null, "token": "secret"
+            } })
         );
         assert_eq!(
             decode(&stop_link("run-2")),
             json!({ "stop_walk": { "id": "run-2" } })
         );
+    }
+
+    /// The app checks each of these (`requested_here` in its `external.rs`).
+    #[test]
+    fn a_request_is_private_random_and_gone_with_its_command() {
+        let scratch = tempfile::tempdir().unwrap();
+        let directory = scratch.path().join("external-walks");
+        let request = Request::leave(&directory, "run-1").unwrap();
+        let file = directory.join("run-1.request");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), request.token);
+        assert_eq!(request.token.len(), 64);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&directory), 0o700);
+            assert_eq!(mode(&file), 0o600);
+        }
+        assert!(
+            Request::leave(&directory, "run-1").is_err(),
+            "a second command cannot take over the request"
+        );
+        let other = Request::leave(&directory, "run-2").unwrap();
+        assert_ne!(other.token, request.token);
+
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - REQUEST_LIFETIME - Duration::from_secs(1))
+            .unwrap();
+        let again = Request::leave(&directory, "run-1").expect("an abandoned request is replaced");
+        assert_ne!(again.token, request.token);
+        drop((request, other, again));
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 0);
+    }
+
+    fn answer(directory: &Path, state: &str) {
+        std::fs::write(
+            directory.join("run-1.json"),
+            json!({ "id": "run-1", "state": state, "step": "", "error": null }).to_string(),
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_app_that_never_answers_cannot_start_the_walk_later() {
+        let scratch = tempfile::tempdir().unwrap();
+        let request = Request::leave(scratch.path(), "run-1").unwrap();
+        let error = first_answer(scratch.path(), "run-1", &request, Duration::ZERO)
+            .await
+            .unwrap_err();
+        assert!(error.contains("did not answer"), "{error}");
+        assert!(!request.file.exists());
+    }
+
+    #[tokio::test]
+    async fn a_walk_the_app_took_is_not_reported_as_unanswered() {
+        let scratch = tempfile::tempdir().unwrap();
+        let request = Request::leave(scratch.path(), "run-1").unwrap();
+        std::fs::remove_file(&request.file).unwrap();
+        let waiting = first_answer(scratch.path(), "run-1", &request, Duration::ZERO);
+        tokio::pin!(waiting);
+        // Long past the timeout, the app has taken the request and is about to say so.
+        assert!(
+            tokio::time::timeout(POLL * 3, &mut waiting).await.is_err(),
+            "still waiting for the app's word"
+        );
+        answer(scratch.path(), "recording");
+        assert_eq!(waiting.await.unwrap()["state"], "recording");
+    }
+
+    #[tokio::test]
+    async fn a_question_still_open_at_the_timeout_returns_the_state_as_it_stands() {
+        let scratch = tempfile::tempdir().unwrap();
+        let request = Request::leave(scratch.path(), "run-1").unwrap();
+        answer(scratch.path(), "starting");
+        let status = first_answer(scratch.path(), "run-1", &request, Duration::ZERO).await;
+        assert_eq!(status.unwrap()["state"], "starting");
     }
 
     #[test]

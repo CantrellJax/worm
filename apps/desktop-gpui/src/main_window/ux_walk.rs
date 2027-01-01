@@ -355,7 +355,13 @@ impl MainWindow {
     }
 
     pub(crate) fn mode_choice(&self, cx: &gpui::App) -> ModeChoice {
-        if self.walk.selected && self.session.read(cx).editor_recording_target().is_none() {
+        // A picker opened by a screenshot shortcut takes a screenshot; one opened by a
+        // recording shortcut keeps recording the selected walk.
+        let other_capture = self.capture_mode.is_some_and(|mode| mode != Mode::Studio);
+        if self.walk.selected
+            && !other_capture
+            && self.session.read(cx).editor_recording_target().is_none()
+        {
             ModeChoice::UxWalk
         } else {
             ModeChoice::Capture(self.effective_mode(cx))
@@ -545,6 +551,23 @@ impl MainWindow {
         }
     }
 
+    /// What the recorder's own Start does for the selected walk. False when a walk still needs
+    /// its target picked.
+    pub(crate) fn start_selected_walk(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.diatribe_selected(cx) {
+            self.start_diatribe(DiatribeStart::Chosen, None, cx);
+        } else if self.armed_target().is_some() {
+            self.start_recording(window, cx);
+        } else {
+            return false;
+        }
+        true
+    }
+
     fn diatribe_blocked(&self, cx: &gpui::App) -> bool {
         self.session.read(cx).phase != Phase::Idle
             || self.is_preparing_recording()
@@ -679,11 +702,14 @@ impl MainWindow {
         let config = crate::recording::StartConfig {
             ux_walk: Some(request),
             mode: crate::recording::RecordingMode::Instant,
+            instant_account: crate::recording::RecordingMode::Instant.instant_account(),
+            instant_resolution_choice: None,
             target,
             device_settings,
             input_readiness,
             microphone: Some(microphone),
             camera: None,
+            camera_picture: None,
             system_audio: self.system_audio,
             excluded_windows,
             camera_feed: None,
@@ -691,6 +717,8 @@ impl MainWindow {
             mic_meter,
             #[cfg(target_os = "linux")]
             linux_instant_camera: None,
+            #[cfg(target_os = "linux")]
+            linux_instant_picture: None,
             start_gate: None,
         };
         self.start_recording_config(config, cx);
@@ -701,29 +729,29 @@ impl MainWindow {
     /// walk mode and choices are left as they were.
     pub(crate) fn start_external_walk(
         &mut self,
-        id: String,
+        permission: external::Permission,
         mode: external::Mode,
         topic: String,
         url: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        let prepared = self
+            .external_walk_page(mode, url.as_deref(), cx)
+            .and_then(|_| crate::ux_walk::request(&topic));
+        let mut request = match prepared {
+            Ok(request) => request,
+            Err(error) => {
+                permission.failed(&error);
+                return Err(error);
+            }
+        };
         let url = url
             .map(|url| url.trim().to_string())
             .filter(|url| !url.is_empty());
-        if let Some(url) = &url
-            && !reqwest::Url::parse(url)
-                .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
-        {
-            return Err(format!("Use an http or https start page, not {url}."));
-        }
-        if self.diatribe_blocked(cx) || self.walk.opening {
-            return Err("Another recording is in progress. Finish it, then try again.".into());
-        }
-        let mut request = crate::ux_walk::request(&topic)?;
+        let id = permission.begin(&request.topic)?;
         request.external = Some(id.clone());
         // An outside caller doesn't pick a project: it records into the last-used one.
         request.project = crate::ux_walk_projects::recording_project();
-        external::begin(&id, mode, &request.topic)?;
         self.watch_external_start(id.clone(), cx);
         match mode {
             external::Mode::Diatribe => {
@@ -769,6 +797,56 @@ impl MainWindow {
         Ok(())
     }
 
+    /// The page an outside start would open, none for a diatribe, or why it cannot start now.
+    pub(crate) fn external_walk_page(
+        &self,
+        mode: external::Mode,
+        url: Option<&str>,
+        cx: &gpui::App,
+    ) -> Result<Option<reqwest::Url>, String> {
+        let web_page = |url: &str| {
+            reqwest::Url::parse(url)
+                .ok()
+                .filter(|page| matches!(page.scheme(), "http" | "https"))
+                .ok_or_else(|| format!("Use an http or https start page, not {url}."))
+        };
+        let named = url
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+            .map(web_page)
+            .transpose()?;
+        if self.diatribe_blocked(cx) || self.walk.opening {
+            return Err("Another recording is in progress. Finish it, then try again.".into());
+        }
+        match mode {
+            external::Mode::Diatribe => Ok(None),
+            external::Mode::Walk if named.is_some() => Ok(named),
+            external::Mode::Walk => {
+                web_page(crate::ux_walk::text(&crate::ux_walk::load()?, "url")).map(Some)
+            }
+        }
+    }
+
+    /// The microphone and camera an outside start records with, as the person knows them.
+    pub(crate) fn external_walk_inputs(
+        &self,
+        mode: external::Mode,
+    ) -> (Option<String>, Option<String>) {
+        let microphone = self.microphone.as_ref().map(|mic| mic.name.clone());
+        match mode {
+            external::Mode::Walk => (
+                microphone,
+                self.camera
+                    .as_ref()
+                    .map(|camera| super::camera_label(&camera.label)),
+            ),
+            external::Mode::Diatribe => (
+                Some(microphone.unwrap_or_else(|| "system default".into())),
+                None,
+            ),
+        }
+    }
+
     /// The walk half of an outside start: a Studio recording of the walk's own Chrome window,
     /// with the recorder's microphone and camera, as the Record button would start it.
     fn record_external_walk(
@@ -777,7 +855,7 @@ impl MainWindow {
         window: crate::devices::WindowOption,
         cx: &mut Context<Self>,
     ) {
-        let (camera_feed, mic_feed, mic_meter, input_readiness, device_settings) = {
+        let (camera_feed, mic_feed, mic_meter, input_readiness, device_settings, camera_picture) = {
             let feeds = crate::feeds::Feeds::global(cx);
             feeds.update(cx, |feeds, cx| feeds.resume_camera_preview(cx));
             let feeds = feeds.read(cx);
@@ -787,6 +865,10 @@ impl MainWindow {
                 feeds.mic_meter(),
                 feeds.input_readiness(),
                 feeds.requested_device_settings(),
+                feeds
+                    .camera_picture
+                    .as_ref()
+                    .map(|picture| picture.path.clone()),
             )
         };
         self.devices.windows.retain(|known| known.id != window.id);
@@ -794,11 +876,14 @@ impl MainWindow {
         let config = crate::recording::StartConfig {
             ux_walk: Some(request),
             mode: crate::recording::RecordingMode::Studio,
+            instant_account: None,
+            instant_resolution_choice: None,
             target: ScreenCaptureTarget::Window { id: window.id },
             device_settings,
             input_readiness,
             microphone: self.microphone.as_ref().map(|mic| mic.name.clone()),
             camera: self.camera_id.clone(),
+            camera_picture,
             system_audio: self.system_audio,
             excluded_windows: Vec::new(),
             camera_feed,
@@ -806,6 +891,8 @@ impl MainWindow {
             mic_meter,
             #[cfg(target_os = "linux")]
             linux_instant_camera: None,
+            #[cfg(target_os = "linux")]
+            linux_instant_picture: None,
             start_gate: None,
         };
         self.start_recording_config(config, cx);
@@ -875,15 +962,19 @@ impl MainWindow {
 
     /// Whether the recorder offers "Notes & action items" for its next recording.
     fn notes_offered(&self, cx: &gpui::App) -> bool {
-        cfg!(all(target_os = "macos", feature = "ux-walk"))
-            && notes::applies(
-                self.mode_choice(cx),
-                self.session.read(cx).editor_recording_target().is_some(),
-            )
+        self.notes_offered_for(self.mode_choice(cx), cx)
     }
 
     fn notes_on(&self, cx: &gpui::App) -> bool {
         self.notes_offered(cx) && notes::wanted(self.walk.notes_default, self.walk.notes_choice)
+    }
+
+    fn notes_offered_for(&self, choice: ModeChoice, cx: &gpui::App) -> bool {
+        cfg!(all(target_os = "macos", feature = "ux-walk"))
+            && notes::applies(
+                choice,
+                self.session.read(cx).editor_recording_target().is_some(),
+            )
     }
 
     /// The notes request riding on an ordinary recording, when its switch is on. A notes
@@ -891,9 +982,13 @@ impl MainWindow {
     fn notes_start_request(
         &mut self,
         editor_flow: bool,
+        choice: ModeChoice,
         cx: &mut Context<Self>,
     ) -> Option<Request> {
-        if editor_flow || !self.notes_on(cx) {
+        if editor_flow
+            || !self.notes_offered_for(choice, cx)
+            || !notes::wanted(self.walk.notes_default, self.walk.notes_choice)
+        {
             return None;
         }
         // The flip covers this one recording; the next one starts from the default again.
@@ -913,10 +1008,12 @@ impl MainWindow {
     pub(super) fn ux_walk_start_request(
         &mut self,
         editor_flow: bool,
+        requested: Option<Mode>,
         cx: &mut Context<Self>,
     ) -> Result<Option<Request>, ()> {
-        if self.mode_choice(cx) != ModeChoice::UxWalk || editor_flow {
-            return Ok(self.notes_start_request(editor_flow, cx));
+        let choice = requested.map_or_else(|| self.mode_choice(cx), ModeChoice::Capture);
+        if choice != ModeChoice::UxWalk || editor_flow {
+            return Ok(self.notes_start_request(editor_flow, choice, cx));
         }
         match crate::ux_walk::request(self.walk.topic.read(cx).text()) {
             Ok(mut request) => {

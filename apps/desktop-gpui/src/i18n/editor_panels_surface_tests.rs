@@ -7,6 +7,7 @@ pub(super) fn is_editor_panels_surface_key(key: &str) -> bool {
         "editor.color.",
         "editor.audio.",
         "editor.crop.",
+        "editor.shape.",
     ]
     .iter()
     .any(|prefix| key.starts_with(prefix))
@@ -20,6 +21,7 @@ const FORMATTED: &[&str] = &[
     "editor.panel.keyboard.title",
     "editor.panel.audio.title",
     "editor.panel.mask.title",
+    "editor.shape.title",
     "editor.panel.camera3d.shots",
     "editor.panel.camera3d.pose_start",
     "editor.panel.camera3d.pose_end",
@@ -30,6 +32,16 @@ const FORMATTED: &[&str] = &[
     "editor.crop.hint",
     "editor.crop.editing_style",
     "editor.crop.editing_style_override",
+    "editor.panel.style_presets.delete_confirm",
+    "editor.panel.style_presets.font_missing",
+    "editor.panel.style_presets.mask.applied_all",
+    "editor.panel.style_presets.mask.apply_all",
+    "editor.panel.style_presets.shape.applied_all",
+    "editor.panel.style_presets.shape.apply_all",
+    "editor.panel.style_presets.style.applied_all",
+    "editor.panel.style_presets.style.apply_all",
+    "editor.panel.style_presets.text_segment.applied_all",
+    "editor.panel.style_presets.text_segment.apply_all",
 ];
 
 #[test]
@@ -40,15 +52,31 @@ fn editor_panels_match_the_literals_they_replaced() {
         (tr::editor::panel::enabled(), "Enabled"),
         (tr::editor::panel::name(), "Name"),
         (tr::editor::panel::duration(), "Duration"),
-        (tr::editor::panel::fade_duration(), "Fade Duration"),
+        (tr::editor::panel::fade_duration(), "Fade duration"),
         (tr::editor::panel::flip_horizontally(), "Flip horizontally"),
         (tr::editor::panel::flip_vertically(), "Flip vertically"),
         (tr::editor::panel::opacity(), "Opacity"),
         (tr::editor::panel::edge_in(), "In"),
         (tr::editor::panel::edge_out(), "Out"),
-        (tr::editor::panel::zoom::mode(), "Zoom Mode"),
-        (tr::editor::panel::zoom::amount(), "Zoom Amount"),
+        (tr::editor::panel::zoom::mode(), "Zoom mode"),
+        (tr::editor::panel::zoom::amount(), "Zoom amount"),
         (tr::editor::panel::zoom::mixed(), "Mixed"),
+        (tr::editor::panel::zoom::instant_cut(), "Instant"),
+        (
+            tr::editor::panel::zoom::transition_speed(),
+            "Transition speed",
+        ),
+        (
+            tr::editor::panel::zoom::separate_speeds(),
+            "Separate start and end speeds",
+        ),
+        (tr::editor::panel::zoom::start_early(), "Start zooms early"),
+        (tr::editor::panel::zoom::speed_in(), "Zoom in"),
+        (tr::editor::panel::zoom::speed_out(), "Zoom out"),
+        (tr::editor::panel::zoom::speed_slow(), "Slow"),
+        (tr::editor::panel::zoom::speed_normal(), "Normal"),
+        (tr::editor::panel::zoom::speed_fast(), "Fast"),
+        (tr::editor::panel::zoom::speed_instant(), "Instant"),
         (
             tr::editor::panel::zoom::positions_mixed(),
             "Segments zoom into different spots. Drag to move them all to the same one.",
@@ -73,7 +101,7 @@ fn editor_panels_match_the_literals_they_replaced() {
         (tr::editor::panel::font_weight::medium(), "Medium"),
         (tr::editor::panel::font_weight::semibold(), "Semibold"),
         (tr::editor::panel::font_weight::bold(), "Bold"),
-        (tr::editor::panel::font_weight::extra_bold(), "Extra Bold"),
+        (tr::editor::panel::font_weight::extra_bold(), "Extra bold"),
         (tr::editor::panel::font_weight::black(), "Black"),
         (tr::editor::panel::text_animation::none(), "None"),
         (tr::editor::panel::text_animation::fade(), "Fade"),
@@ -235,36 +263,37 @@ fn editor_panels_match_the_literals_they_replaced() {
         ),
         (tr::editor::panel::audio::change(), "Change"),
         (tr::editor::panel::audio::volume(), "Volume"),
-        (tr::editor::panel::audio::fade_in(), "Fade In"),
-        (tr::editor::panel::audio::fade_out(), "Fade Out"),
+        (tr::editor::panel::audio::fade_in(), "Fade in"),
+        (tr::editor::panel::audio::fade_out(), "Fade out"),
         (tr::editor::panel::mask::sensitive(), "Sensitive"),
         (tr::editor::panel::mask::highlight(), "Highlight"),
         (tr::editor::panel::mask::effect(), "Effect"),
         (tr::editor::panel::mask::blur(), "Blur"),
         (tr::editor::panel::mask::pixelate(), "Pixelate"),
-        (tr::editor::panel::mask::pixel_size(), "Pixel Size"),
+        (tr::editor::panel::mask::pixel_size(), "Pixel size"),
+        (tr::editor::panel::mask::solid(), "Solid"),
         (
             tr::editor::panel::mask::outside_darkness(),
-            "Outside Darkness",
+            "Outside darkness",
         ),
-        (tr::editor::panel::scene::camera_layout(), "Camera Layout"),
+        (tr::editor::panel::scene::camera_layout(), "Camera layout"),
         (tr::editor::panel::scene::transition(), "Transition"),
         (tr::editor::panel::scene::screen_zoom(), "Screen Zoom"),
         (
             tr::editor::panel::scene::screen_position(),
-            "Screen Position",
+            "Screen position",
         ),
         (tr::editor::panel::scene::camera_zoom(), "Camera Zoom"),
         (
             tr::editor::panel::scene::camera_position(),
-            "Camera Position",
+            "Camera position",
         ),
         (tr::editor::panel::scene::mode::default(), "Default"),
-        (tr::editor::panel::scene::mode::camera_only(), "Camera Only"),
-        (tr::editor::panel::scene::mode::hide_camera(), "Hide Camera"),
+        (tr::editor::panel::scene::mode::camera_only(), "Camera only"),
+        (tr::editor::panel::scene::mode::hide_camera(), "Hide camera"),
         (
             tr::editor::panel::scene::mode::split_screen(),
-            "Split Screen",
+            "Split screen",
         ),
         (tr::editor::panel::scene::mode::floating(), "Floating"),
         (
@@ -430,10 +459,10 @@ fn editor_panels_match_the_literals_they_replaced() {
         ),
         (
             tr::editor::panel::style::edit_background(),
-            "Edit Background & frame",
+            "Edit background & frame",
         ),
-        (tr::editor::panel::style::edit_camera(), "Edit Camera"),
-        (tr::editor::panel::style::edit_cursor(), "Edit Cursor"),
+        (tr::editor::panel::style::edit_camera(), "Edit camera"),
+        (tr::editor::panel::style::edit_cursor(), "Edit cursor"),
         (
             tr::editor::panel::style::crop_title(),
             "Screen crop (source pixels)",
@@ -445,11 +474,11 @@ fn editor_panels_match_the_literals_they_replaced() {
         (tr::editor::panel::style::reset_crop(), "Reset crop"),
         (
             tr::editor::panel::style::camera_only_background(),
-            "Camera Only background",
+            "Camera only background",
         ),
         (
             tr::editor::panel::style::camera_only_padding(),
-            "Camera Only padding",
+            "Camera only padding",
         ),
         (
             tr::editor::panel::style::camera_only_help(),
@@ -481,18 +510,22 @@ fn editor_panels_match_the_literals_they_replaced() {
         (tr::editor::sidebar::layout::title(), "Layout"),
         (
             tr::editor::sidebar::layout::background_blur(),
-            "Background Blur",
+            "Background blur",
         ),
         (tr::editor::sidebar::layout::padding(), "Padding"),
+        (
+            tr::editor::sidebar::layout::padding_style(),
+            "Padding style",
+        ),
         (
             tr::editor::sidebar::layout::custom_position(),
             "Custom screen position (dragged on canvas)",
         ),
         (
             tr::editor::sidebar::layout::rounded_corners(),
-            "Rounded Corners",
+            "Rounded corners",
         ),
-        (tr::editor::sidebar::layout::motion_blur(), "Motion Blur"),
+        (tr::editor::sidebar::layout::motion_blur(), "Motion blur"),
         (tr::editor::sidebar::background::title(), "Background"),
         (tr::editor::sidebar::desktop::importing(), "Importing..."),
         (
@@ -512,22 +545,22 @@ fn editor_panels_match_the_literals_they_replaced() {
         (tr::editor::sidebar::gradient::to(), "To"),
         (tr::editor::sidebar::gradient::angle(), "Angle"),
         (tr::editor::sidebar::gradient::noise(), "Noise"),
-        (tr::editor::sidebar::gradient::grain_scale(), "Grain Scale"),
-        (tr::editor::sidebar::corner::title(), "Corner Style"),
+        (tr::editor::sidebar::gradient::grain_scale(), "Grain scale"),
+        (tr::editor::sidebar::corner::title(), "Corner style"),
         (tr::editor::sidebar::corner::squircle(), "Squircle"),
         (tr::editor::sidebar::corner::rounded(), "Rounded"),
         (tr::editor::sidebar::border::title(), "Border"),
-        (tr::editor::sidebar::border::width(), "Border Width"),
-        (tr::editor::sidebar::border::color(), "Border Color"),
-        (tr::editor::sidebar::border::opacity(), "Border Opacity"),
+        (tr::editor::sidebar::border::width(), "Border width"),
+        (tr::editor::sidebar::border::color(), "Border color"),
+        (tr::editor::sidebar::border::opacity(), "Border opacity"),
         (tr::editor::sidebar::notch::title(), "MacBook notch"),
         (
             tr::editor::sidebar::notch::description(),
             "Draws a MacBook notch over the recording. Recordings made on a Mac with a notch use their own measurements; otherwise start from the size below and adjust to match.",
         ),
-        (tr::editor::sidebar::notch::width(), "Notch Width"),
-        (tr::editor::sidebar::notch::height(), "Notch Height"),
-        (tr::editor::sidebar::notch::position(), "Notch Position"),
+        (tr::editor::sidebar::notch::width(), "Notch width"),
+        (tr::editor::sidebar::notch::height(), "Notch height"),
+        (tr::editor::sidebar::notch::position(), "Notch position"),
         (tr::editor::sidebar::shadow::title(), "Shadow"),
         (
             tr::editor::sidebar::shadow::advanced(),
@@ -546,7 +579,7 @@ fn editor_panels_match_the_literals_they_replaced() {
             tr::editor::sidebar::style_group::editing_note(),
             "Editing this segment only. Global settings are unchanged.",
         ),
-        (tr::editor::sidebar::style_group::back(), "Back to Style"),
+        (tr::editor::sidebar::style_group::back(), "Back to style"),
         (tr::editor::sidebar::cursor::default(), "Default"),
         (tr::editor::sidebar::cursor::circle(), "Circle"),
         (tr::editor::sidebar::cursor::recorded(), "Recorded cursors"),
@@ -574,11 +607,56 @@ fn editor_panels_match_the_literals_they_replaced() {
             tr::editor::sidebar::cursor::description_circle(),
             "Replaces all cursor shapes with a circle.",
         ),
-        (tr::editor::sidebar::cursor::click_ripple(), "Click Ripple"),
+        (tr::editor::sidebar::cursor::click_ripple(), "Click ripple"),
         (tr::editor::sidebar::cursor::color(), "Color"),
         (tr::editor::sidebar::cursor::strength(), "Strength"),
         (tr::editor::sidebar::cursor::ripple_size(), "Size"),
         (tr::editor::sidebar::cursor::duration(), "Duration"),
+        (
+            tr::editor::sidebar::input_sounds::click_sounds(),
+            "Click sounds",
+        ),
+        (tr::editor::sidebar::input_sounds::deep(), "Deep"),
+        (
+            tr::editor::sidebar::input_sounds::deep_description(),
+            "Linear switches with a low, rounded thock.",
+        ),
+        (
+            tr::editor::sidebar::input_sounds::key_sounds(),
+            "Key sounds",
+        ),
+        (tr::editor::sidebar::input_sounds::laptop(), "Laptop"),
+        (
+            tr::editor::sidebar::input_sounds::laptop_description(),
+            "Soft, shallow laptop keys.",
+        ),
+        (
+            tr::editor::sidebar::input_sounds::mechanical(),
+            "Mechanical",
+        ),
+        (
+            tr::editor::sidebar::input_sounds::mechanical_description(),
+            "Crisp switches with a bright, tactile clack.",
+        ),
+        (tr::editor::sidebar::input_sounds::mouse(), "Mouse"),
+        (
+            tr::editor::sidebar::input_sounds::mouse_description(),
+            "The press and release of a mouse button.",
+        ),
+        (tr::editor::sidebar::input_sounds::trackpad(), "Trackpad"),
+        (
+            tr::editor::sidebar::input_sounds::trackpad_description(),
+            "The softer click of a laptop trackpad.",
+        ),
+        (
+            tr::editor::sidebar::input_sounds::typewriter(),
+            "Typewriter",
+        ),
+        (
+            tr::editor::sidebar::input_sounds::typewriter_description(),
+            "Type bars striking, with a carriage return on enter.",
+        ),
+        (tr::editor::sidebar::input_sounds::volume(), "Volume"),
         (tr::editor::sidebar::animated_gradient::still(), "Still"),
         (
             tr::editor::sidebar::animated_gradient::name_placeholder(),
@@ -613,14 +691,27 @@ fn editor_panels_match_the_literals_they_replaced() {
         (tr::editor::sidebar::animated_gradient::delete(), "Delete"),
         (
             tr::editor::sidebar::animated_gradient::remove_colour(),
-            "Remove colour",
+            "Remove color",
         ),
-        (tr::editor::sidebar::animated_gradient::colours(), "Colours"),
+        (tr::editor::sidebar::animated_gradient::colours(), "Colors"),
         (
             tr::editor::sidebar::animated_gradient::add_colour(),
-            "Add a colour",
+            "Add a color",
         ),
         (tr::editor::sidebar::animated_gradient::motion(), "Motion"),
+        (tr::editor::sidebar::animated_gradient::style(), "Style"),
+        (
+            tr::editor::sidebar::animated_gradient::style_dither(),
+            "Dither",
+        ),
+        (
+            tr::editor::sidebar::animated_gradient::style_smooth(),
+            "Smooth",
+        ),
+        (
+            tr::editor::sidebar::animated_gradient::control::dither_size(),
+            "Dither size",
+        ),
         (
             tr::editor::sidebar::animated_gradient::fine_tune(),
             "Fine-tune",
@@ -635,11 +726,11 @@ fn editor_panels_match_the_literals_they_replaced() {
         ),
         (
             tr::editor::sidebar::animated_gradient::control::flow_scale(),
-            "Flow Scale",
+            "Flow scale",
         ),
         (
             tr::editor::sidebar::animated_gradient::control::flow_strength(),
-            "Flow Strength",
+            "Flow strength",
         ),
         (
             tr::editor::sidebar::animated_gradient::control::curvature(),
@@ -663,15 +754,15 @@ fn editor_panels_match_the_literals_they_replaced() {
         ),
         (
             tr::editor::sidebar::animated_gradient::control::ripple_size(),
-            "Ripple Size",
+            "Ripple size",
         ),
         (
             tr::editor::sidebar::animated_gradient::control::grain_amount(),
-            "Grain Amount",
+            "Grain amount",
         ),
         (
             tr::editor::sidebar::animated_gradient::control::grain_size(),
-            "Grain Size",
+            "Grain size",
         ),
         (
             tr::editor::sidebar::animated_gradient::control::exposure(),
@@ -687,7 +778,7 @@ fn editor_panels_match_the_literals_they_replaced() {
         ),
         (
             tr::editor::sidebar::animated_gradient::control::motion_speed(),
-            "Motion Speed",
+            "Motion speed",
         ),
         (
             tr::editor::sidebar::animated_gradient::group::flow(),
@@ -703,13 +794,13 @@ fn editor_panels_match_the_literals_they_replaced() {
         ),
         (
             tr::editor::sidebar::animated_gradient::group::colour(),
-            "Colour",
+            "Color",
         ),
         (
             tr::editor::sidebar::animated_gradient::group::animation(),
             "Animation",
         ),
-        (tr::editor::color::title(), "Color Correction"),
+        (tr::editor::color::title(), "Color correction"),
         (tr::editor::color::apply_to_cursor(), "Apply to cursor"),
         (tr::editor::color::fine_tune(), "Fine-tune colors"),
         (tr::editor::color::preset::none::name(), "None"),
@@ -765,7 +856,7 @@ fn editor_panels_match_the_literals_they_replaced() {
         (tr::editor::color::slider::temperature(), "Temperature"),
         (tr::editor::color::slider::tint(), "Tint"),
         (tr::editor::color::slider::fade(), "Fade"),
-        (tr::editor::color::slider::split_tone(), "Split Tone"),
+        (tr::editor::color::slider::split_tone(), "Split tone"),
         (tr::editor::color::slider::vignette(), "Vignette"),
         (tr::editor::audio::library::done(), "Done"),
         (tr::editor::audio::library::change_title(), "Change audio"),
@@ -794,6 +885,146 @@ fn editor_panels_match_the_literals_they_replaced() {
         (tr::editor::crop::full(), "Full"),
         (tr::editor::crop::loading_frame(), "Loading frame…"),
         (tr::editor::crop::rendering_preview(), "Rendering preview…"),
+        (tr::editor::panel::style_presets::apply(), "Apply"),
+        (tr::editor::panel::style_presets::create(), "Save"),
+        (
+            tr::editor::panel::style_presets::create_title(),
+            "Save style preset",
+        ),
+        (tr::editor::panel::style_presets::custom(), "Custom style"),
+        (tr::editor::panel::style_presets::default_badge(), "Default"),
+        (tr::editor::panel::style_presets::delete(), "Delete"),
+        (
+            tr::editor::panel::style_presets::delete_title(),
+            "Delete style preset",
+        ),
+        (
+            tr::editor::panel::style_presets::empty(),
+            "No saved presets yet",
+        ),
+        (
+            tr::editor::panel::style_presets::empty_help(),
+            "Save a style to reuse it in any project.",
+        ),
+        (tr::editor::panel::style_presets::move_down(), "Move down"),
+        (tr::editor::panel::style_presets::move_up(), "Move up"),
+        (
+            tr::editor::panel::style_presets::remove_default(),
+            "Remove as default",
+        ),
+        (tr::editor::panel::style_presets::rename(), "Rename"),
+        (
+            tr::editor::panel::style_presets::rename_title(),
+            "Rename style preset",
+        ),
+        (
+            tr::editor::panel::style_presets::save(),
+            "Save style as preset",
+        ),
+        (
+            tr::editor::panel::style_presets::save_failed(),
+            "Couldn't save presets. Cap can't write its settings file.",
+        ),
+        (
+            tr::editor::panel::style_presets::set_default(),
+            "Set as default",
+        ),
+        (tr::editor::panel::style_presets::tooltip(), "Style presets"),
+        (
+            tr::editor::panel::style_presets::update(),
+            "Update with current style",
+        ),
+        (
+            tr::editor::panel::style_presets::captions::default_name(),
+            "My caption style",
+        ),
+        (
+            tr::editor::panel::style_presets::captions::use_for_new(),
+            "Use for new captions",
+        ),
+        (
+            tr::editor::panel::style_presets::captions::used_for_new(),
+            "New captions use this style",
+        ),
+        (
+            tr::editor::panel::style_presets::mask::default_name(),
+            "My mask style",
+        ),
+        (
+            tr::editor::panel::style_presets::mask::use_for_new(),
+            "Use for new masks",
+        ),
+        (
+            tr::editor::panel::style_presets::mask::used_for_new(),
+            "New masks use this style",
+        ),
+        (
+            tr::editor::panel::style_presets::style::default_name(),
+            "My style",
+        ),
+        (
+            tr::editor::panel::style_presets::style::use_for_new(),
+            "Use for new style segments",
+        ),
+        (
+            tr::editor::panel::style_presets::style::used_for_new(),
+            "New style segments use this style",
+        ),
+        (
+            tr::editor::panel::style_presets::shape::default_name(),
+            "My shape style",
+        ),
+        (
+            tr::editor::panel::style_presets::shape::use_for_new(),
+            "Use for new shapes",
+        ),
+        (
+            tr::editor::panel::style_presets::shape::used_for_new(),
+            "New shapes use this style",
+        ),
+        (
+            tr::editor::panel::style_presets::text_segment::default_name(),
+            "My text style",
+        ),
+        (
+            tr::editor::panel::style_presets::text_segment::use_for_new(),
+            "Use for new text",
+        ),
+        (
+            tr::editor::panel::style_presets::text_segment::used_for_new(),
+            "New text uses this style",
+        ),
+        (tr::editor::shape::stroke(), "Stroke"),
+        (tr::editor::shape::width(), "Width"),
+        (tr::editor::shape::fill(), "Fill"),
+        (tr::editor::shape::fill_opacity(), "Fill opacity"),
+        (tr::editor::shape::corner_radius(), "Corner radius"),
+        (tr::editor::shape::arrowhead(), "Arrowhead"),
+        (tr::editor::shape::number(), "Number"),
+        (tr::editor::shape::look(), "Look"),
+        (tr::editor::shape::shadow(), "Shadow"),
+        (tr::editor::shape::animation(), "Animation"),
+        (tr::editor::shape::draw(), "Draw a shape"),
+        (tr::editor::shape::toolbar(), "Shapes"),
+        (
+            tr::editor::shape::draw_hint(),
+            "Drag on the preview to draw. Click to place one.",
+        ),
+        (tr::editor::shape::decrease(), "Decrease"),
+        (tr::editor::shape::increase(), "Increase"),
+        (tr::editor::shape::kinds::arrow(), "Arrow"),
+        (tr::editor::shape::kinds::line(), "Line"),
+        (tr::editor::shape::kinds::rectangle(), "Rectangle"),
+        (tr::editor::shape::kinds::ellipse(), "Ellipse"),
+        (tr::editor::shape::kinds::highlight(), "Highlight"),
+        (tr::editor::shape::kinds::badge(), "Step"),
+        (tr::editor::shape::heads::filled(), "Filled"),
+        (tr::editor::shape::heads::open(), "Open"),
+        (tr::editor::shape::heads::double(), "Double"),
+        (tr::editor::shape::animations::none(), "None"),
+        (tr::editor::shape::animations::fade(), "Fade"),
+        (tr::editor::shape::animations::scale(), "Scale"),
+        (tr::editor::shape::animations::draw(), "Draw on"),
     ];
     for (translated, literal) in pairs {
         assert_eq!(translated, literal);
@@ -811,6 +1042,50 @@ fn editor_panels_match_the_literals_they_replaced() {
     for key in FORMATTED {
         assert!(KEYS.contains(key), "{key}");
     }
+}
+
+#[test]
+fn style_preset_messages_format_their_arguments() {
+    assert_eq!(
+        tr::editor::panel::style_presets::delete_confirm("Lower third"),
+        "Delete \"Lower third\"? Items that already use this style keep it."
+    );
+    assert_eq!(
+        tr::editor::panel::style_presets::font_missing("Inter", "System Sans"),
+        "Inter is not installed on this computer, so System Sans is used instead."
+    );
+    assert_eq!(
+        tr::editor::panel::style_presets::text_segment::apply_all(4),
+        "Apply to all text segments (4)"
+    );
+    assert_eq!(
+        tr::editor::panel::style_presets::text_segment::applied_all(4),
+        "Applied to all text segments (4)"
+    );
+    assert_eq!(
+        tr::editor::panel::style_presets::mask::apply_all(2),
+        "Apply to all masks (2)"
+    );
+    assert_eq!(
+        tr::editor::panel::style_presets::mask::applied_all(2),
+        "Applied to all masks (2)"
+    );
+    assert_eq!(
+        tr::editor::panel::style_presets::style::apply_all(3),
+        "Apply to all style segments (3)"
+    );
+    assert_eq!(
+        tr::editor::panel::style_presets::style::applied_all(3),
+        "Applied to all style segments (3)"
+    );
+    assert_eq!(
+        tr::editor::panel::style_presets::shape::apply_all(5),
+        "Apply to all shapes (5)"
+    );
+    assert_eq!(
+        tr::editor::panel::style_presets::shape::applied_all(5),
+        "Applied to all shapes (5)"
+    );
 }
 
 #[test]
@@ -842,8 +1117,12 @@ fn editor_panel_messages_format_like_the_code_they_replaced() {
             format!("Mask {}", index + 1)
         );
         assert_eq!(
+            tr::editor::shape::title(number),
+            format!("Shape {}", index + 1)
+        );
+        assert_eq!(
             tr::editor::crop::editing_style(number),
-            format!("Editing Style {} only", index + 1)
+            format!("Editing style {} only", index + 1)
         );
         assert_eq!(
             tr::editor::crop::editing_style_override(number),
