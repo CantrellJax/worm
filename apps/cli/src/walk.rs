@@ -2,7 +2,9 @@
 //! program (Z3's composer). The app records it exactly as from its own recorder and writes
 //! each step to `<walk settings folder>/external-walks/<id>.json`
 //! (`apps/desktop-gpui/src/ux_walk/external.rs`); this command sends the app's `start_walk`
-//! / `stop_walk` deep links and reads that file back.
+//! / `stop_walk` deep links and reads that file back. A web page can send those links too, so
+//! a start also leaves `<id>.request` with a one-time token the link repeats: the app starts
+//! a walk without asking only when the two match.
 
 use std::{
     path::{Path, PathBuf},
@@ -143,9 +145,68 @@ fn unknown(id: &str) -> String {
     format!("No walk with id {id}.")
 }
 
+/// How long the app honours a request (`REQUEST_LIFETIME` in the app's `external.rs`).
+const REQUEST_LIFETIME: Duration = Duration::from_secs(90);
+
+/// The proof left for the app that this command, not a web page, asked for the walk. The app
+/// deletes it on use; what it did not use goes with this value.
+struct Request {
+    file: PathBuf,
+    token: String,
+}
+
+impl Request {
+    fn leave(directory: &Path, id: &str) -> Result<Self, String> {
+        let failed = |error: std::io::Error| format!("Could not ask for the walk: {error}");
+        std::fs::create_dir_all(directory).map_err(failed)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))
+                .map_err(failed)?;
+        }
+        let file = directory.join(format!("{id}.request"));
+        let abandoned = std::fs::symlink_metadata(&file)
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|left| left.elapsed().is_ok_and(|age| age > REQUEST_LIFETIME));
+        if abandoned {
+            let _ = std::fs::remove_file(&file);
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut opened = options.open(&file).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                format!("A walk with id {id} is already being started.")
+            } else {
+                failed(error)
+            }
+        })?;
+        let request = Self {
+            file,
+            token: format!(
+                "{}{}",
+                uuid::Uuid::new_v4().simple(),
+                uuid::Uuid::new_v4().simple()
+            ),
+        };
+        std::io::Write::write_all(&mut opened, request.token.as_bytes()).map_err(failed)?;
+        Ok(request)
+    }
+}
+
+impl Drop for Request {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.file);
+    }
+}
+
 /// The `start_walk` deep link, in the app's `DeepLinkAction` grammar.
-pub fn start_link(id: &str, mode: &str, topic: &str, url: Option<&str>) -> String {
-    action_link(&json!({ "start_walk": { "id": id, "mode": mode, "topic": topic, "url": url } }))
+fn start_link(id: &str, mode: &str, topic: &str, url: Option<&str>, token: &str) -> String {
+    action_link(&json!({ "start_walk": {
+        "id": id, "mode": mode, "topic": topic, "url": url, "token": token
+    } }))
 }
 
 pub fn stop_link(id: &str) -> String {
@@ -203,7 +264,14 @@ async fn start(args: WalkStart) -> Result<Value, String> {
         Mode::Walk => "worm",
         Mode::Diatribe => "diatribe",
     };
-    send(&start_link(&id, mode, &args.topic, args.url.as_deref()))?;
+    let request = Request::leave(&directory, &id)?;
+    send(&start_link(
+        &id,
+        mode,
+        &args.topic,
+        args.url.as_deref(),
+        &request.token,
+    ))?;
     let begun = Instant::now();
     let deadline = Duration::from_secs(args.timeout);
     loop {
@@ -337,20 +405,59 @@ mod tests {
                 "run-1",
                 "worm",
                 "Check out & pay",
-                Some("https://x.test/?a=1")
+                Some("https://x.test/?a=1"),
+                "secret"
             )),
             json!({ "start_walk": {
-                "id": "run-1", "mode": "worm", "topic": "Check out & pay", "url": "https://x.test/?a=1"
+                "id": "run-1", "mode": "worm", "topic": "Check out & pay", "url": "https://x.test/?a=1",
+                "token": "secret"
             }})
         );
         assert_eq!(
-            decode(&start_link("run-2", "diatribe", "Pricing", None)),
-            json!({ "start_walk": { "id": "run-2", "mode": "diatribe", "topic": "Pricing", "url": null } })
+            decode(&start_link("run-2", "diatribe", "Pricing", None, "secret")),
+            json!({ "start_walk": {
+                "id": "run-2", "mode": "diatribe", "topic": "Pricing", "url": null, "token": "secret"
+            } })
         );
         assert_eq!(
             decode(&stop_link("run-2")),
             json!({ "stop_walk": { "id": "run-2" } })
         );
+    }
+
+    /// The app checks each of these (`requested_here` in its `external.rs`).
+    #[test]
+    fn a_request_is_private_random_and_gone_with_its_command() {
+        let scratch = tempfile::tempdir().unwrap();
+        let directory = scratch.path().join("external-walks");
+        let request = Request::leave(&directory, "run-1").unwrap();
+        let file = directory.join("run-1.request");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), request.token);
+        assert_eq!(request.token.len(), 64);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&directory), 0o700);
+            assert_eq!(mode(&file), 0o600);
+        }
+        assert!(
+            Request::leave(&directory, "run-1").is_err(),
+            "a second command cannot take over the request"
+        );
+        let other = Request::leave(&directory, "run-2").unwrap();
+        assert_ne!(other.token, request.token);
+
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - REQUEST_LIFETIME - Duration::from_secs(1))
+            .unwrap();
+        let again = Request::leave(&directory, "run-1").expect("an abandoned request is replaced");
+        assert_ne!(again.token, request.token);
+        drop((request, other, again));
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 0);
     }
 
     #[test]

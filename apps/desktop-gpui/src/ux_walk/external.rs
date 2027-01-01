@@ -5,6 +5,7 @@
 //! `apps/cli/src/walk.rs` reads the same file; keep the two in step.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -86,9 +87,22 @@ pub fn read(id: &str) -> Option<Status> {
     read_in(&directory(), id)
 }
 
+/// The folder is the person's alone: requests to start walks are left in it.
+fn create_private(directory: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(directory)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if std::fs::metadata(directory)?.permissions().mode() & 0o077 != 0 {
+            std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
+}
+
 pub fn write_in(directory: &Path, status: &Status) -> Result<(), String> {
     let file = file_in(directory, &status.id)?;
-    std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
+    create_private(directory).map_err(|e| e.to_string())?;
     let temporary = directory.join(format!(".{}.{}.tmp", status.id, std::process::id()));
     std::fs::write(
         &temporary,
@@ -146,65 +160,140 @@ impl Status {
     }
 }
 
-/// Starts tracking a new outside walk. An id already in use is refused, so a repeated deep
-/// link cannot restart a walk.
-pub fn begin(id: &str, mode: Mode, topic: &str) -> Result<Status, String> {
-    if !valid_id(id) {
-        return Err("Invalid walk id.".into());
+/// How long a request from `walk start` stands. It covers a cold launch of the app; the command
+/// waits no longer than this for its answer.
+pub const REQUEST_LIFETIME: Duration = Duration::from_secs(90);
+const TOKEN_LENGTH: usize = 64;
+
+/// The one-time secret that ties a `start_walk` link to the request `walk start` left. It has no
+/// way to be written out.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+pub struct Token(String);
+
+impl std::fmt::Debug for Token {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Token")
     }
-    if read(id).is_some() {
-        return Err("That walk id is already in use.".into());
-    }
-    let status = Status::starting(id, mode, topic);
-    write_in(&directory(), &status)?;
-    Ok(status)
 }
 
-/// Answers the caller while a walk link waits for the person to allow links from other apps,
-/// which happens once. Dropped without [`Permission::allowed`], the walk was refused.
+/// Whether `walk start` on this Mac asked for this walk. It leaves `<id>.request`, which only a
+/// program running as the person can write, and sends the same token in the link, so a web page
+/// that sends a link of its own has nothing to match. Good for one use.
+pub fn requested_here(directory: &Path, id: &str, token: Option<&Token>) -> bool {
+    let Some(Token(token)) = token.filter(|token| token.0.len() == TOKEN_LENGTH) else {
+        return false;
+    };
+    if !valid_id(id) {
+        return false;
+    }
+    let file = directory.join(format!("{id}.request"));
+    let Ok(metadata) = std::fs::symlink_metadata(&file) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    if std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o077 != 0 {
+        return false;
+    }
+    let fresh = metadata
+        .modified()
+        .ok()
+        .and_then(|written| written.elapsed().ok())
+        .is_some_and(|age| age <= REQUEST_LIFETIME);
+    if !fresh {
+        let _ = std::fs::remove_file(&file);
+        return false;
+    }
+    std::fs::read(&file).is_ok_and(|saved| saved == token.as_bytes())
+        && std::fs::remove_file(&file).is_ok()
+}
+
+/// Holds an outside walk's id from the moment its link arrives, and answers its caller while the
+/// person decides. An id already in use is refused, so a repeated link cannot restart a walk or
+/// touch the one that has it. Dropped before the walk begins, the walk was refused.
+#[derive(Debug, PartialEq)]
 pub struct Permission {
     directory: PathBuf,
     status: Status,
+    settled: bool,
 }
 
 impl Permission {
-    /// None for an id that is unusable or taken; starting the walk reports those itself.
-    pub fn waiting(id: &str, mode: Mode, topic: &str) -> Option<Self> {
-        Self::waiting_in(directory(), id, mode, topic)
-    }
-
-    fn waiting_in(directory: PathBuf, id: &str, mode: Mode, topic: &str) -> Option<Self> {
-        if !valid_id(id) || read_in(&directory, id).is_some() {
-            return None;
+    pub fn waiting(directory: PathBuf, id: &str, mode: Mode, topic: &str) -> Result<Self, String> {
+        if !valid_id(id) {
+            return Err("Invalid walk id.".into());
+        }
+        if read_in(&directory, id).is_some() {
+            return Err("That walk id is already in use.".into());
         }
         let mut status = Status::starting(id, mode, topic);
         status.step = format!(
             "Waiting for you to let other apps control {}…",
             fork_brand::APP_NAME
         );
-        write_in(&directory, &status)
-            .inspect_err(|error| tracing::warn!(%error, "could not save outside walk status"))
-            .ok()?;
-        Some(Self { directory, status })
+        write_in(&directory, &status)?;
+        Ok(Self {
+            directory,
+            status,
+            settled: false,
+        })
     }
 
-    /// Frees the id for the walk about to start.
-    pub fn allowed(self) {
-        if let Ok(file) = file_in(&self.directory, &self.status.id) {
-            let _ = std::fs::remove_file(file);
+    /// The person is being asked about this one walk.
+    pub fn asking(&mut self) {
+        self.status.step = format!("Waiting for you to confirm in {}…", fork_brand::APP_NAME);
+        self.save();
+    }
+
+    /// The walk takes over its id and status, which its caller can read throughout.
+    pub fn begin(mut self, topic: &str) -> Result<String, String> {
+        self.settled = true;
+        if let Some(stopped) = self.ended() {
+            return Err(stopped);
         }
-        std::mem::forget(self);
+        let id = self.status.id.clone();
+        write_in(
+            &self.directory,
+            &Status::starting(&id, self.status.mode, topic),
+        )?;
+        Ok(id)
+    }
+
+    pub fn failed(mut self, error: &str) {
+        self.settle(error);
+    }
+
+    /// Set when the walk was stopped while it waited, which stands.
+    fn ended(&self) -> Option<String> {
+        read_in(&self.directory, &self.status.id)
+            .filter(|status| status.state.is_final())
+            .map(|status| status.step)
+    }
+
+    fn settle(&mut self, error: &str) {
+        self.settled = true;
+        if self.ended().is_none() && self.status.fail(error) {
+            self.save();
+        }
+    }
+
+    fn save(&self) {
+        if let Err(error) = write_in(&self.directory, &self.status) {
+            tracing::warn!(%error, "could not save outside walk status");
+        }
     }
 }
 
 impl Drop for Permission {
     fn drop(&mut self) {
-        self.status.fail(&format!(
-            "{app} is not allowed to be controlled by other apps. Turn that on in {app} Settings → General → Automation.",
-            app = fork_brand::APP_NAME
-        ));
-        if let Err(error) = write_in(&self.directory, &self.status) {
-            tracing::warn!(%error, "could not save outside walk status");
+        if !self.settled {
+            self.settle(&format!(
+                "{app} is not allowed to be controlled by other apps. Turn that on in {app} Settings → General → Automation.",
+                app = fork_brand::APP_NAME
+            ));
         }
     }
 }
@@ -252,20 +341,62 @@ mod tests {
     #[test]
     fn a_walk_waiting_for_permission_answers_its_caller() {
         let dir = scratch();
-        let waiting = || Permission::waiting_in(dir.clone(), "abc", Mode::Walk, "Pricing");
-        let permission = waiting().unwrap();
+        let waiting = |id| Permission::waiting(dir.clone(), id, Mode::Walk, "Pricing");
+        let mut permission = waiting("abc").unwrap();
         let status = read_in(&dir, "abc").unwrap();
         assert_eq!(status.state, State::Starting);
         assert!(status.step.contains("Waiting for you"), "{}", status.step);
-        assert!(waiting().is_none(), "a taken id is left to its walk");
+        assert!(
+            waiting("abc").is_err(),
+            "a taken id is left to the walk that has it"
+        );
+        assert!(waiting("../abc").is_err());
+        permission.asking();
+        assert!(read_in(&dir, "abc").unwrap().step.contains("confirm"));
 
-        permission.allowed();
-        assert!(read_in(&dir, "abc").is_none(), "the walk can take the id");
+        assert_eq!(permission.begin("Pricing"), Ok("abc".to_string()));
+        let started = read_in(&dir, "abc").expect("the caller can read it throughout");
+        assert_eq!(started.step, "Opening a new Chrome window…");
 
-        drop(waiting().unwrap());
-        let refused = read_in(&dir, "abc").unwrap();
+        drop(waiting("refused").unwrap());
+        let refused = read_in(&dir, "refused").unwrap();
         assert_eq!(refused.state, State::Failed);
         assert!(refused.error.unwrap().contains("not allowed"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_walk_stopped_while_it_waits_stays_stopped() {
+        let dir = scratch();
+        let stop = |id: &str| {
+            let permission = Permission::waiting(dir.clone(), id, Mode::Walk, "Pricing").unwrap();
+            let mut status = read_in(&dir, id).unwrap();
+            assert!(status.fail("Stopped before it started."));
+            write_in(&dir, &status).unwrap();
+            permission
+        };
+        assert!(stop("begun").begin("Pricing").is_err());
+        stop("declined").failed("You chose not to start it.");
+        drop(stop("dropped"));
+        for id in ["begun", "declined", "dropped"] {
+            assert_eq!(
+                read_in(&dir, id).unwrap().error.as_deref(),
+                Some("Stopped before it started."),
+                "{id}"
+            );
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_status_folder_is_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = scratch();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_in(&dir, &Status::starting("abc", Mode::Walk, "Pricing")).unwrap();
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
         std::fs::remove_dir_all(dir).ok();
     }
 

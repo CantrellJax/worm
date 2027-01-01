@@ -729,29 +729,29 @@ impl MainWindow {
     /// walk mode and choices are left as they were.
     pub(crate) fn start_external_walk(
         &mut self,
-        id: String,
+        permission: external::Permission,
         mode: external::Mode,
         topic: String,
         url: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        let prepared = self
+            .external_walk_page(mode, url.as_deref(), cx)
+            .and_then(|_| crate::ux_walk::request(&topic));
+        let mut request = match prepared {
+            Ok(request) => request,
+            Err(error) => {
+                permission.failed(&error);
+                return Err(error);
+            }
+        };
         let url = url
             .map(|url| url.trim().to_string())
             .filter(|url| !url.is_empty());
-        if let Some(url) = &url
-            && !reqwest::Url::parse(url)
-                .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
-        {
-            return Err(format!("Use an http or https start page, not {url}."));
-        }
-        if self.diatribe_blocked(cx) || self.walk.opening {
-            return Err("Another recording is in progress. Finish it, then try again.".into());
-        }
-        let mut request = crate::ux_walk::request(&topic)?;
+        let id = permission.begin(&request.topic)?;
         request.external = Some(id.clone());
         // An outside caller doesn't pick a project: it records into the last-used one.
         request.project = crate::ux_walk_projects::recording_project();
-        external::begin(&id, mode, &request.topic)?;
         self.watch_external_start(id.clone(), cx);
         match mode {
             external::Mode::Diatribe => {
@@ -795,6 +795,56 @@ impl MainWindow {
             }
         }
         Ok(())
+    }
+
+    /// The page an outside start would open, none for a diatribe, or why it cannot start now.
+    pub(crate) fn external_walk_page(
+        &self,
+        mode: external::Mode,
+        url: Option<&str>,
+        cx: &gpui::App,
+    ) -> Result<Option<reqwest::Url>, String> {
+        let web_page = |url: &str| {
+            reqwest::Url::parse(url)
+                .ok()
+                .filter(|page| matches!(page.scheme(), "http" | "https"))
+                .ok_or_else(|| format!("Use an http or https start page, not {url}."))
+        };
+        let named = url
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+            .map(web_page)
+            .transpose()?;
+        if self.diatribe_blocked(cx) || self.walk.opening {
+            return Err("Another recording is in progress. Finish it, then try again.".into());
+        }
+        match mode {
+            external::Mode::Diatribe => Ok(None),
+            external::Mode::Walk if named.is_some() => Ok(named),
+            external::Mode::Walk => {
+                web_page(crate::ux_walk::text(&crate::ux_walk::load()?, "url")).map(Some)
+            }
+        }
+    }
+
+    /// The microphone and camera an outside start records with, as the person knows them.
+    pub(crate) fn external_walk_inputs(
+        &self,
+        mode: external::Mode,
+    ) -> (Option<String>, Option<String>) {
+        let microphone = self.microphone.as_ref().map(|mic| mic.name.clone());
+        match mode {
+            external::Mode::Walk => (
+                microphone,
+                self.camera
+                    .as_ref()
+                    .map(|camera| super::camera_label(&camera.label)),
+            ),
+            external::Mode::Diatribe => (
+                Some(microphone.unwrap_or_else(|| "system default".into())),
+                None,
+            ),
+        }
     }
 
     /// The walk half of an outside start: a Studio recording of the walk's own Chrome window,

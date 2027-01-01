@@ -41,6 +41,8 @@
 #[cfg(target_os = "macos")]
 pub(crate) mod consent;
 mod stop;
+#[cfg(feature = "ux-walk")]
+mod walk;
 pub(crate) use stop::invalidate as invalidate_stop;
 
 use std::collections::HashMap;
@@ -168,6 +170,10 @@ pub enum DeepLinkAction {
         topic: String,
         #[serde(default)]
         url: Option<String>,
+        /// Proof that `walk start` on this Mac sent the link. Left out wherever the link is
+        /// shown or written down.
+        #[serde(default, skip_serializing)]
+        token: Option<crate::ux_walk::external::Token>,
     },
     /// Fork-only: stop the outside walk `id`, which then saves and processes as usual.
     #[cfg(feature = "ux-walk")]
@@ -334,6 +340,8 @@ const SHOWN_SCHEME: &str = if crate::fork_policy::FORK && !cfg!(test) {
 enum QueuedAction {
     DeepLink(DeepLinkAction),
     Stop(stop::Request),
+    #[cfg(feature = "ux-walk")]
+    Walk(walk::Request),
     /// A file Cap was asked to open (Finder, Open Recent, the Dock icon,
     /// `open -a`): the user's own choice, never a command from another app.
     FileOpen(DeepLinkAction),
@@ -361,6 +369,8 @@ impl QueuedAction {
             #[cfg(target_os = "macos")]
             Self::Service(..) => None,
             Self::Stop(_) => Self::DeepLink(DeepLinkAction::StopRecording).upstream_command(),
+            #[cfg(feature = "ux-walk")]
+            Self::Walk(request) => Self::DeepLink(request.link()).upstream_command(),
             Self::DeepLink(link) => Some(format!(
                 "cap-desktop://action?value={}",
                 serde_json::to_string(link).unwrap_or_default()
@@ -398,6 +408,8 @@ impl QueuedAction {
         match self {
             Self::DeepLink(action) | Self::FileOpen(action) => action.execute(cx),
             Self::Stop(_) => Err("An external stop requires confirmation".into()),
+            #[cfg(feature = "ux-walk")]
+            Self::Walk(request) => request.start(cx),
             Self::Screenshot(action) => {
                 action.execute(cx);
                 Ok(())
@@ -472,6 +484,14 @@ pub(crate) fn submit_action(action: DeepLinkAction) {
             };
             QueuedAction::Stop(request)
         }
+        #[cfg(feature = "ux-walk")]
+        DeepLinkAction::StartWalk {
+            id,
+            mode,
+            topic,
+            url,
+            token,
+        } => QueuedAction::Walk(walk::Request::new(id, mode, topic, url, token)),
         other => QueuedAction::DeepLink(other),
     };
     if !enqueue(queued) {
@@ -668,13 +688,6 @@ pub fn init(cx: &mut App) {
     .detach();
     cx.spawn(async move |cx| {
         while let Ok((action, command, submitted_revision)) = gated.recv_async().await {
-            #[cfg(feature = "ux-walk")]
-            let walk_permission = match &action {
-                QueuedAction::DeepLink(DeepLinkAction::StartWalk {
-                    id, mode, topic, ..
-                }) => crate::ux_walk::external::Permission::waiting(id, *mode, topic),
-                _ => None,
-            };
             if submitted_revision != crate::url_api::switch_revision() {
                 continue;
             }
@@ -761,10 +774,6 @@ pub fn init(cx: &mut App) {
                     });
                 }
                 continue;
-            }
-            #[cfg(feature = "ux-walk")]
-            if let Some(permission) = walk_permission {
-                permission.allowed();
             }
             cx.update(|cx| action.dispatch(cx));
         }
@@ -959,37 +968,8 @@ impl DeepLinkAction {
                 Ok(())
             }
             #[cfg(feature = "ux-walk")]
-            DeepLinkAction::StartWalk {
-                id,
-                mode,
-                topic,
-                url,
-            } => {
-                if !crate::ux_walk::external::valid_id(&id) {
-                    return Err("Invalid walk id".into());
-                }
-                let main = cx.global::<app_windows::AppWindows>().main;
-                let started = main
-                    .update(cx, |view, _, cx| {
-                        view.start_external_walk(id.clone(), mode, topic.clone(), url, cx)
-                    })
-                    .map_err(|_| "The recording window is unavailable".to_string())
-                    .and_then(|result| result);
-                if let Err(error) = &started {
-                    // A refused start still answers its caller, unless the id was a repeat.
-                    if crate::ux_walk::external::read(&id).is_none() {
-                        let mut status =
-                            crate::ux_walk::external::Status::starting(&id, mode, &topic);
-                        status.fail(error);
-                        let _ = crate::ux_walk::external::write_in(
-                            &crate::ux_walk::external::directory(),
-                            &status,
-                        );
-                    } else {
-                        crate::ux_walk::external::fail(Some(&id), error);
-                    }
-                }
-                started
+            DeepLinkAction::StartWalk { .. } => {
+                Err("A walk link has to be checked before it starts".into())
             }
             #[cfg(feature = "ux-walk")]
             DeepLinkAction::StopWalk { id } => {
@@ -2156,6 +2136,7 @@ mod tests {
                 mode: Mode::Walk,
                 topic: "Checkout".into(),
                 url: Some("https://example.com".into()),
+                token: None,
             })
         );
         assert_eq!(
@@ -2167,6 +2148,7 @@ mod tests {
                 mode: Mode::Diatribe,
                 topic: "Pricing".into(),
                 url: None,
+                token: None,
             })
         );
         assert_eq!(
