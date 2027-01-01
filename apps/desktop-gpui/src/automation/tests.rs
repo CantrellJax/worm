@@ -49,6 +49,148 @@ fn succeeded(action: &Action) -> Option<PrecedingAction<'_>> {
     })
 }
 
+/// A settings store as an earlier build left it. Each `launch` is what
+/// [`init`] does with it before any rule can run.
+struct SavedSettings(tempfile::TempDir);
+
+impl SavedSettings {
+    fn new(contents: Option<serde_json::Value>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store");
+        if let Some(contents) = contents {
+            std::fs::write(&path, contents.to_string()).unwrap();
+        }
+        crate::store::set_test_tauri_store_path(Some(path));
+        Self(dir)
+    }
+
+    fn launch(&self) -> bool {
+        crate::store::settle_earlier_automations()
+    }
+
+    fn saved(&self) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(self.0.path().join("store")).unwrap()).unwrap()
+    }
+
+    fn running(&self) -> Option<Vec<String>> {
+        let store = runnable_store()?;
+        Some(
+            store
+                .rules
+                .into_iter()
+                .filter(|rule| rule.enabled)
+                .map(|rule| rule.id)
+                .collect(),
+        )
+    }
+
+    fn switch_on(&self, id: &str) {
+        let mut rules = crate::store::automations();
+        let rule = rules.rules.iter_mut().find(|rule| rule.id == id).unwrap();
+        rule.enabled = true;
+        assert!(crate::store::set_automations(&rules));
+    }
+}
+
+impl Drop for SavedSettings {
+    fn drop(&mut self) {
+        crate::store::set_test_tauri_store_path(None);
+    }
+}
+
+fn settings_from_0_6_4() -> serde_json::Value {
+    serde_json::json!({
+        "general_settings": { "hasCompletedStartup": true },
+        "automations": { "version": 1, "rules": [
+            { "id": "delete", "name": "Delete", "enabled": true,
+              "trigger": "studioRecordingFinished", "note": "kept",
+              "actions": [{ "type": "deleteLocalFiles" }] },
+            { "id": "unstated", "name": "Copy", "trigger": "screenshotTaken",
+              "actions": [{ "type": "copyToClipboard", "source": "raw" }] },
+            { "id": "off", "name": "Off", "enabled": false, "trigger": "screenshotTaken",
+              "actions": [{ "type": "revealInFileManager" }] }
+        ] }
+    })
+}
+
+#[test]
+fn rules_saved_before_automations_ran_are_switched_off_at_the_first_launch() {
+    let settings = SavedSettings::new(Some(settings_from_0_6_4()));
+    assert_eq!(settings.running(), None, "nothing runs before the launch");
+
+    assert!(settings.launch());
+
+    assert_eq!(settings.running(), Some(Vec::new()));
+    assert_eq!(crate::store::automations_switched_off(), 2);
+    let mut expected = settings_from_0_6_4();
+    for rule in expected["automations"]["rules"].as_array_mut().unwrap() {
+        rule["enabled"] = false.into();
+    }
+    let saved = settings.saved();
+    assert_eq!(saved["automations"], expected["automations"]);
+    assert_eq!(saved["general_settings"], expected["general_settings"]);
+
+    assert!(crate::store::dismiss_automations_switched_off());
+    assert_eq!(crate::store::automations_switched_off(), 0);
+    assert!(settings.launch());
+    assert_eq!(crate::store::automations_switched_off(), 0, "said once");
+}
+
+#[test]
+fn a_rule_switched_on_again_stays_on_at_the_next_launch() {
+    let settings = SavedSettings::new(Some(settings_from_0_6_4()));
+    assert!(settings.launch());
+    settings.switch_on("delete");
+    assert_eq!(settings.running(), Some(vec!["delete".to_string()]));
+
+    assert!(settings.launch());
+
+    assert_eq!(settings.running(), Some(vec!["delete".to_string()]));
+}
+
+#[test]
+fn a_fresh_install_runs_the_rules_it_saves() {
+    let settings = SavedSettings::new(None);
+    assert!(settings.launch());
+    assert_eq!(crate::store::automations_switched_off(), 0);
+    assert!(settings.saved().get("automations").is_none());
+
+    let first: crate::store::AutomationsStore =
+        serde_json::from_value(settings_from_0_6_4()["automations"].clone()).unwrap();
+    assert!(crate::store::set_automations(&first));
+    for _ in 0..2 {
+        assert_eq!(
+            settings.running(),
+            Some(vec!["delete".to_string(), "unstated".to_string()])
+        );
+        assert!(settings.launch());
+    }
+    assert_eq!(crate::store::automations_switched_off(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn no_rule_runs_until_switching_the_earlier_ones_off_is_saved() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let settings = SavedSettings::new(Some(settings_from_0_6_4()));
+    let lock = |mode| {
+        std::fs::set_permissions(settings.0.path(), std::fs::Permissions::from_mode(mode)).unwrap()
+    };
+    lock(0o500);
+    let settled = settings.launch();
+    let running = settings.running();
+    lock(0o700);
+
+    assert!(!settled);
+    assert_eq!(running, None);
+    assert_eq!(settings.saved(), settings_from_0_6_4());
+
+    assert!(settings.launch());
+    assert_eq!(settings.running(), Some(Vec::new()));
+    assert_eq!(crate::store::automations_switched_off(), 2);
+}
+
 #[test]
 fn rules_saved_by_the_settings_page_keep_their_enabled_state() {
     let dir = tempfile::tempdir().unwrap();

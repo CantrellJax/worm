@@ -1,4 +1,4 @@
-use gpui::{IntoElement, ParentElement, Styled, div, px};
+use gpui::{Context, Hsla, IntoElement, ParentElement, Styled, div, px};
 
 use super::ShortcutEffect;
 use crate::{settings_window::SettingsWindow, ui};
@@ -85,7 +85,55 @@ pub(super) fn after_instant_hint() -> &'static str {
     }
 }
 
+fn automations_switched_off_text(count: u32) -> String {
+    let app = fork_brand::APP_NAME;
+    if count == 1 {
+        format!(
+            "{app} now runs automations. The rule you saved earlier was switched off so it does not start by itself. Switch it on if you want it."
+        )
+    } else {
+        format!(
+            "{app} now runs automations. The {count} rules you saved earlier were switched off so none of them starts by itself. Switch on the ones you want."
+        )
+    }
+}
+
 impl SettingsWindow {
+    pub(super) fn render_automations_switched_off(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let count = crate::store::automations_switched_off();
+        let theme = self.theme;
+        (count > 0).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(8.))
+                .text_size(px(12.))
+                .line_height(px(18.))
+                .text_color(Hsla::from(theme.amber_11))
+                .child(automations_switched_off_text(count))
+                .child(
+                    ui::Button::settings(
+                        &theme,
+                        "automations-switched-off",
+                        ui::ButtonVariant::Gray,
+                        ui::ButtonSize::Xs,
+                    )
+                    .label("OK")
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        if !crate::store::dismiss_automations_switched_off() {
+                            tracing::warn!("saving that the automations notice was read failed");
+                        }
+                        cx.notify();
+                    })),
+                )
+                .into_any_element()
+        })
+    }
+
     pub(super) fn render_fork_feedback(&self) -> Vec<gpui::AnyElement> {
         let theme = self.theme;
         vec![

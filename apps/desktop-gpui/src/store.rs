@@ -2746,6 +2746,79 @@ pub fn set_automations(automations: &AutomationsStore) -> bool {
     set_store_value(AUTOMATIONS, value)
 }
 
+/// Fork-only: 0.6.4 saved rules while saying it did not run them. The first
+/// build that does run them switches those off once and keeps this section as
+/// its record; until the record is on disk, no rule runs.
+const EARLIER_AUTOMATIONS: &str = "forkEarlierAutomations";
+const EARLIER_AUTOMATIONS_SETTLED: &str = "settled";
+const EARLIER_AUTOMATIONS_SWITCHED_OFF: &str = "switchedOff";
+
+pub fn automations_may_run() -> bool {
+    !crate::fork_policy::FORK
+        || bool_at(
+            &store_section(EARLIER_AUTOMATIONS),
+            EARLIER_AUTOMATIONS_SETTLED,
+            false,
+        )
+}
+
+/// Switches off every rule saved before this build, in the same write as the
+/// record that it was done, so neither can land without the other. True once
+/// the record is on disk, whoever wrote it.
+pub fn settle_earlier_automations() -> bool {
+    if automations_may_run() {
+        return true;
+    }
+    update_store(|store| {
+        let settled = store
+            .get(EARLIER_AUTOMATIONS)
+            .and_then(Value::as_object)
+            .is_some_and(|section| bool_at(section, EARLIER_AUTOMATIONS_SETTLED, false));
+        if settled {
+            return false;
+        }
+        let mut switched_off = 0;
+        for rule in store
+            .get_mut(AUTOMATIONS)
+            .and_then(|automations| automations.get_mut("rules"))
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object_mut)
+        {
+            // A rule with no saved state counts as on, as it does when rules are read.
+            if rule.insert("enabled".into(), Value::Bool(false)) != Some(Value::Bool(false)) {
+                switched_off += 1;
+            }
+        }
+        store.insert(
+            EARLIER_AUTOMATIONS.into(),
+            serde_json::json!({
+                EARLIER_AUTOMATIONS_SETTLED: true,
+                EARLIER_AUTOMATIONS_SWITCHED_OFF: switched_off,
+            }),
+        );
+        true
+    });
+    automations_may_run()
+}
+
+/// How many rules [`settle_earlier_automations`] switched off, until the
+/// person has read the notice about it.
+pub fn automations_switched_off() -> u32 {
+    u32_at(
+        &store_section(EARLIER_AUTOMATIONS),
+        EARLIER_AUTOMATIONS_SWITCHED_OFF,
+        0,
+    )
+}
+
+pub fn dismiss_automations_switched_off() -> bool {
+    update_store_section(EARLIER_AUTOMATIONS, |section| {
+        section.remove(EARLIER_AUTOMATIONS_SWITCHED_OFF).is_some()
+    })
+}
+
 /// The preset names `applyPreset` offers -- `presetsStore.createQuery()` in
 /// automations.tsx, reading `store["presets"].presets[].name`.
 pub fn preset_names() -> Vec<String> {

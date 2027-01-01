@@ -604,9 +604,15 @@ impl SettingsWindow {
                 }
             }
             Page::Automations => {
+                let settled = store::settle_earlier_automations();
                 self.pages.automations = store::automations();
+                if !settled {
+                    for rule in &mut self.pages.automations.rules {
+                        rule.enabled = false;
+                    }
+                }
                 self.pages.automations_loaded = true;
-                self.pages.automations_save_failed = false;
+                self.pages.automations_save_failed = !settled;
                 self.pages.expanded_rule = None;
                 self.pages.rule_editor = None;
                 self.pages.compatibility_checks.clear();
@@ -7191,7 +7197,8 @@ impl SettingsWindow {
     fn automations_persist(&mut self) {
         self.pages.compatibility_checks.clear();
         self.pages.invalid_token = None;
-        self.pages.automations_save_failed = !store::set_automations(&self.pages.automations);
+        self.pages.automations_save_failed = !(store::settle_earlier_automations()
+            && store::set_automations(&self.pages.automations));
         if self.pages.automations_save_failed {
             tracing::warn!("saving the automations store failed");
         }
@@ -7598,6 +7605,7 @@ impl SettingsWindow {
         };
 
         let mut rule_content = Vec::new();
+        rule_content.extend(self.render_automations_switched_off(cx));
         if self.pages.automations_save_failed {
             rule_content.push(
                 div()

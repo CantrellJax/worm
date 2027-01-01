@@ -53,6 +53,9 @@ struct Runtime {
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 
 pub fn init(cx: &mut App) {
+    if !crate::store::settle_earlier_automations() {
+        tracing::error!("automations stay off: switching off the earlier rules was not saved");
+    }
     let (ui, requests) = flume::unbounded::<UiMessage>();
     let runtime = Runtime {
         handle: gpui_tokio::Tokio::handle(cx),
@@ -139,6 +142,13 @@ async fn ui(request: UiRequest) -> Result<(), String> {
 
 #[cfg(not(test))]
 fn load_store() -> Option<AutomationsStore> {
+    runnable_store()
+}
+
+fn runnable_store() -> Option<AutomationsStore> {
+    if !crate::store::automations_may_run() {
+        return None;
+    }
     parse_store(crate::store::automations_value()?)
 }
 
