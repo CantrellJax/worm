@@ -499,7 +499,7 @@ pub async fn authed_request_with(
 ) -> Result<reqwest::Response, AuthApiError> {
     if crate::fork_policy::OWN_SHARING {
         return Err(AuthApiError::Other(
-            "Choose your sharing server in Settings → Sharing.".into(),
+            crate::fork_policy::UPSTREAM_REQUEST_REFUSED.into(),
         ));
     }
     let (server, token) = if let Ok(context) = UPLOAD_REQUEST.try_with(Clone::clone) {

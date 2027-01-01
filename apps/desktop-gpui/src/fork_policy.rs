@@ -4,6 +4,9 @@ pub const FORK: bool = cfg!(feature = "ux-walk");
 /// cloud. Upstream's tests keep upstream's answer.
 pub const OWN_SHARING: bool = FORK && !cfg!(test);
 
+/// What a request to upstream's API is answered with under [`OWN_SHARING`].
+pub const UPSTREAM_REQUEST_REFUSED: &str = "Choose your sharing server in Settings → Sharing.";
+
 /// Whether an edited screenshot is uploaded again behind the link it already
 /// has. Our sharing server makes a new link for every upload, and nothing is
 /// shared without being asked for. Upstream's tests keep upstream's answer.

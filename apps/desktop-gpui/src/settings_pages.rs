@@ -9053,6 +9053,12 @@ async fn http_json(
     body: HttpBody,
     timeout: Option<Duration>,
 ) -> Result<(u16, Value), HttpError> {
+    // Every caller talks to upstream's cloud: integrations, feedback, changelog, license.
+    if crate::fork_policy::OWN_SHARING {
+        return Err(HttpError::Message(
+            crate::fork_policy::UPSTREAM_REQUEST_REFUSED.into(),
+        ));
+    }
     let mut request = reqwest::Client::new().request(method, &url);
     if !query.is_empty() {
         request = request.query(&query);

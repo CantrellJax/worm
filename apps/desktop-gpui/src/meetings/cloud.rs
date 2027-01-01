@@ -143,13 +143,20 @@ pub fn from_auth_error(error: crate::auth::AuthApiError) -> CloudError {
 }
 
 pub fn credentials() -> Result<(String, String), CloudError> {
+    if crate::fork_policy::OWN_SHARING {
+        return Err(CloudError::NotConfigured);
+    }
     let token = crate::store::auth_snapshot()
         .token
         .ok_or(CloudError::NotSignedIn)?;
     Ok((crate::auth::server_url(), token))
 }
 
+/// The client behind every request Notes sends itself: transcription, notes, Ask and sharing.
 pub fn client(total: Option<Duration>) -> Result<reqwest::Client, CloudError> {
+    if crate::fork_policy::OWN_SHARING {
+        return Err(CloudError::NotConfigured);
+    }
     // A long request waits for its answer as long as it may take in all.
     let read = total.map_or(Duration::from_secs(60), |t| t.max(Duration::from_secs(60)));
     let mut builder = reqwest::Client::builder()
