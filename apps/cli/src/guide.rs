@@ -504,6 +504,13 @@ fn build() -> Guide {
             command.notes =
                 Some("Use --component skill; the upstream cloud MCP adapter is not included.");
         }
+        if let Some(command) = guide
+            .commands
+            .iter_mut()
+            .find(|command| command.command == "upload")
+        {
+            command.summary = "Upload a .cap project, video, image or HTML page to your sharing server; returns a shareable link. Choose the server with `cap sharing configure`.";
+        }
         guide.commands.push(cmd("sharing status|configure|revoke", "Choose your sharing server, manage its credential, or revoke a share. Local recording never uploads automatically.", OutputMode::SingleJson, &[]));
         guide.env.retain(|item| {
             ![
@@ -515,9 +522,11 @@ fn build() -> Guide {
             .contains(&item.name)
         });
         guide.env.push(EnvVar { name: "CAP_UX_UPLOAD_TOKEN", required: false, used_by: "upload, sharing", description: "Optional headless upload credential for your configured server. Otherwise use the system credential store." });
-        guide
-            .notes
-            .retain(|text| !text.contains("paid processing") && !text.contains("MCP"));
+        guide.notes.retain(|text| {
+            !text.contains("paid processing")
+                && !text.contains("MCP")
+                && !text.contains("developer credentials")
+        });
         for note in &mut guide.notes {
             *note = fork_brand::cli_text_static(*note);
         }
@@ -556,5 +565,41 @@ pub fn run(format: OutputFormat) -> Result<(), String> {
             println!("\nRun `cap guide --json` for the full machine-readable manifest.");
             Ok(())
         }
+    }
+}
+
+#[cfg(all(test, feature = "ux-walk"))]
+mod tests {
+    use super::*;
+
+    const LEFT_OUT: [&str; 5] = [
+        "CAP_API_KEY",
+        "CAP_AGENT_TOKEN",
+        "developers ",
+        "developer credentials",
+        "auth login",
+    ];
+
+    #[test]
+    fn the_guide_names_nothing_this_command_line_leaves_out() {
+        let guide = serde_json::to_string(&build()).unwrap();
+        for name in LEFT_OUT {
+            assert!(!guide.contains(name), "{name}");
+        }
+        assert!(guide.contains(&format!("`{} sharing configure`", fork_brand::CLI_NAME)));
+    }
+
+    #[test]
+    fn help_names_nothing_this_command_line_leaves_out() {
+        fn check(mut command: clap::Command) {
+            let help = command.render_long_help().to_string();
+            for name in LEFT_OUT {
+                assert!(!help.contains(name), "{}: {name}", command.get_name());
+            }
+            for subcommand in command.get_subcommands() {
+                check(subcommand.clone());
+            }
+        }
+        check(crate::fork_cli::command());
     }
 }

@@ -231,8 +231,14 @@ enum Commands {
     Screenshot(screenshot::Screenshot),
     /// List recordings discovered in the desktop library (or a custom directory)
     Recordings(RecordingsArgs),
-    /// Upload a recording or video file to your personal Cap library and get a shareable link.
-    /// To upload to a Cap Infra developer app, use `cap developers videos upload`
+    #[cfg_attr(
+        feature = "ux-walk",
+        doc = "Upload a recording, video, image or page to your sharing server and get a shareable link.\nChoose the server with `cap sharing configure`"
+    )]
+    #[cfg_attr(
+        not(feature = "ux-walk"),
+        doc = "Upload a recording or video file to your personal Cap library and get a shareable link.\nTo upload to a Cap Infra developer app, use `cap developers videos upload`"
+    )]
     Upload(upload::UploadArgs),
     /// Configure your Cap sharing server or revoke a link
     Sharing(sharing::SharingArgs),
