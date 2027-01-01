@@ -41,6 +41,8 @@ fetch | publish | plan) ;;
 	exit 2
 	;;
 esac
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
 if [ "$mode" = fetch ]; then
 	mkdir "${handoff:?usage: upstream-sync.sh fetch DIR}"
 	# A run that is started again keeps the artifacts of its earlier attempts, so the newest counts.
@@ -51,8 +53,6 @@ if [ "$mode" = fetch ]; then
 		exit 0
 	fi
 	[[ "$artifact" =~ ^[0-9]+$ ]] || exit 1
-	scratch="$(mktemp -d)"
-	trap 'rm -rf "$scratch"' EXIT
 	if ! gh api "repos/$GH_REPO/actions/artifacts/$artifact/zip" | head -c "$ZIP_LIMIT" >"$scratch/handoff.zip"; then
 		echo "::error::Could not download what the merge step handed over, or it is too large."
 		exit 1
@@ -148,28 +148,29 @@ behind="$(git rev-list --count "$base..$upstream")"
 echo "$BASE is $behind upstream commits behind $short."
 
 set +e
-plan="$(git merge-tree --write-tree --name-only --no-messages "$base" "$upstream")"
+git merge-tree --write-tree --name-only --no-messages -z "$base" "$upstream" >"$scratch/plan"
 plan_status=$?
 set -e
 if [ "$plan_status" -gt 1 ]; then
 	echo "::error::Could not plan the merge of upstream $short."
 	exit 1
 fi
-planned="$(printf '%s\n' "$plan" | head -n 1)"
 
+# Names are read with -z throughout: without it git quotes one that is not plain ASCII, and the quoted
+# name matches no file.
 person_conflicts=""
-if [ "$plan_status" -eq 1 ]; then
-	while IFS= read -r path; do
-		[ -n "$path" ] || continue
+{
+	IFS= read -r -d '' planned
+	while IFS= read -r -d '' path; do
 		if is_lockfile "$path"; then
 			continue
 		fi
 		if [[ "$path" == .github/workflows/* ]] && ! in_commit "$base" "$path"; then
 			continue
 		fi
-		person_conflicts+="$path"$'\n'
-	done < <(printf '%s\n' "$plan" | tail -n +2 | sort -u)
-fi
+		person_conflicts+="$(shown "$path")"$'\n'
+	done
+} <"$scratch/plan"
 person_conflicts="${person_conflicts%$'\n'}"
 if [ -n "$person_conflicts" ]; then
 	count="$(printf '%s\n' "$person_conflicts" | wc -l | tr -d ' ')"
@@ -195,11 +196,12 @@ if [ "$mode" = merge ]; then
 			git show "$upstream:$lockfile" >"$lockfile"
 		fi
 	done
-	while IFS= read -r workflow; do
+	git ls-files -z --deduplicate -- .github/workflows >"$scratch/workflows"
+	while IFS= read -r -d '' workflow; do
 		if ! in_commit "$base" "$workflow"; then
-			git rm --quiet --force "$workflow"
+			git --literal-pathspecs rm --quiet --force -- "$workflow"
 		fi
-	done < <(git ls-files -- .github/workflows | sort -u)
+	done <"$scratch/workflows"
 	checks() {
 		cargo metadata --format-version 1 >/dev/null &&
 			./scripts/prepare-gpui-dependency.sh &&
@@ -208,8 +210,7 @@ if [ "$mode" = merge ]; then
 			git add -- "${LOCKFILES[@]}" &&
 			node --test scripts/fork-branding.test.mjs
 	}
-	log="$(mktemp)"
-	trap 'rm -f "$log"' EXIT
+	log="$scratch/checks.log"
 	if ! checks >"$log" 2>&1; then
 		echo "::warning::Upstream $short merges, but the lockfiles or the branding guard fail."
 		tail -c 100000 "$log" >"$handoff/checks.log"
@@ -271,9 +272,7 @@ git -c fetch.fsckObjects=true fetch --quiet --no-tags --no-recurse-submodules \
 [ "$(git show -s --format=%P "$incoming")" = "$base $upstream" ] ||
 	refuse "it is not one merge of $base and $upstream."
 # Beyond the plan made above, the merge step may only regenerate lockfiles and leave workflows out.
-differences="$(mktemp)"
-trap 'rm -f "$differences"' EXIT
-git diff-tree -r -z --no-renames "$planned" "$incoming^{tree}" >"$differences"
+git diff-tree -r -z --no-renames "$planned" "$incoming^{tree}" >"$scratch/differences"
 while IFS= read -r -d '' change && IFS= read -r -d '' path; do
 	read -r _ new_mode _ <<<"$change"
 	if is_lockfile "$path" && [ "$new_mode" = 100644 ]; then
@@ -283,18 +282,18 @@ while IFS= read -r -d '' change && IFS= read -r -d '' path; do
 		continue
 	fi
 	refuse "$(shown "$path") is not what merging gives."
-done <"$differences"
+done <"$scratch/differences"
 left_out=""
-planned_workflows="$(git ls-tree -r --name-only "$planned" -- .github/workflows)"
-while IFS= read -r workflow; do
-	if [ -z "$workflow" ] || in_commit "$base" "$workflow"; then
+git ls-tree -r -z --name-only "$planned" -- .github/workflows >"$scratch/workflows"
+while IFS= read -r -d '' workflow; do
+	if in_commit "$base" "$workflow"; then
 		continue
 	fi
 	if in_commit "$incoming" "$workflow"; then
 		refuse "it adds $(shown "$workflow")."
 	fi
 	left_out+="$(shown "$workflow")"$'\n'
-done <<<"$planned_workflows"
+done <"$scratch/workflows"
 left_out="${left_out%$'\n'}"
 
 # Upstream's code could write the handed over commit's author and message, so only its files are used.

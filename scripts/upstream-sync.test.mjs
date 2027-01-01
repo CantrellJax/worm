@@ -354,6 +354,26 @@ test("a clean merge is proposed with lockfiles regenerated and workflows left ou
 	assert.match(readFileSync(f.env.GITHUB_OUTPUT, "utf8"), /pushed=true/);
 });
 
+test("workflows with non-ASCII names are left out like any other", (t) => {
+	const f = fixture(t);
+	const removed = ".github/workflows/削除.yml";
+	const added = ".github/workflows/追加 [a].yml";
+	f.advance({ [removed]: "on: push\n" });
+	f.git(f.fork, "pull", "-q", "--no-rebase", f.env.UPSTREAM_URL, "main");
+	f.commit(f.fork, { [removed]: null }, "remove it here");
+	f.git(f.fork, "push", "-q", "origin", "main");
+	f.advance({ [removed]: "on: schedule\n", [added]: "on: schedule\n" });
+	f.run();
+	const { issues, prs } = f.state();
+	assert.deepEqual(issues, [], "no person is needed for a workflow left out");
+	assert.match(prs[0].body, /- `\.github\/workflows\/追加 \[a\]\.yml`/);
+	f.git(f.fork, "fetch", "-q", "origin", SYNC_REF);
+	assert.equal(
+		f.git(f.fork, "ls-tree", "--name-only", "FETCH_HEAD", ".github/workflows/"),
+		".github/workflows/kept.yml",
+	);
+});
+
 test("commits a person added to an open pull request are left alone", (t) => {
 	const f = fixture(t);
 	f.advance({ "new.txt": "upstream\n" });
@@ -433,6 +453,7 @@ test("only the planned merge of the two expected commits is pushed", (t) => {
 	f.advance({
 		"new.txt": "upstream\n",
 		".github/workflows/added.yml": "on: schedule\n",
+		".github/workflows/追加.yml": "on: schedule\n",
 	});
 	const commits = f.commits();
 	const clone = f.clones.merge;
@@ -472,6 +493,8 @@ test("only the planned merge of the two expected commits is pushed", (t) => {
 			amend({ ".github/workflows/mine.yml": "on: push\n" }),
 		"it adds \\.github/workflows/added\\.yml": () =>
 			amend({ ".github/workflows/added.yml": "on: schedule\n" }),
+		"it adds \\.github/workflows/追加\\.yml": () =>
+			amend({ ".github/workflows/追加.yml": "on: schedule\n" }),
 		"bun\\.lock is not what merging gives": () => {
 			rmSync(path.join(clone, "bun.lock"));
 			symlinkSync("/etc/passwd", path.join(clone, "bun.lock"));
