@@ -183,6 +183,8 @@ export function snapshotNativeWalk(file) {
 	fs.mkdirSync(media, { recursive: true });
 	const temporary = path.join(media, `.snapshot-${randomUUID()}.cap`);
 	copyCapProject(journal.sourceProject, temporary);
+	// The app's mark for "notes not copied yet" (automation.rs); this is that copy.
+	fs.rmSync(path.join(temporary, ".notes-not-copied"), { force: true });
 	checkCapProject(temporary);
 	fs.renameSync(temporary, source);
 	return source;

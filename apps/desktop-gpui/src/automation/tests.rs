@@ -843,6 +843,105 @@ async fn delete_waits_for_notes_and_keeps_a_recording_they_could_not_copy() {
     );
 }
 
+/// What the app knows about the recording's notes after it quit and started again.
+fn restart_for_notes(project: &Path) {
+    let key = hold_key(project);
+    notes_copies().lock().remove(&key);
+    notes_not_copied().remove(&key);
+}
+
+/// A rule that gets past the notes check stops at the next one, so nothing is deleted.
+async fn delete_past_notes(project: &Path) -> Result<(), String> {
+    let _live = crate::library::RecordingInProgress::begin(project);
+    GpuiAutomationHost::default()
+        .delete_local_files(&TriggerContext::new().with_project_path(project.to_path_buf()))
+        .await
+}
+
+fn notes_kept() -> Result<(), String> {
+    Err(NOTES_NOT_COPIED.to_string())
+}
+
+fn notes_let_go() -> Result<(), String> {
+    Err(tr::dialog::delete_recording::recording_active().to_string())
+}
+
+#[tokio::test]
+async fn a_recording_without_its_notes_copy_is_kept_after_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    assert_eq!(delete_past_notes(&project).await, notes_let_go());
+
+    drop(hold_for_notes(&project));
+    restart_for_notes(&project);
+    assert_eq!(delete_past_notes(&project).await, notes_kept());
+
+    hold_for_notes(&project).copied();
+    assert!(!project.join(NOTES_MARK).exists());
+    assert_eq!(delete_past_notes(&project).await, notes_let_go());
+    restart_for_notes(&project);
+    assert_eq!(delete_past_notes(&project).await, notes_let_go());
+}
+
+#[tokio::test]
+async fn quitting_while_notes_are_copied_keeps_the_recording_after_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    std::mem::forget(hold_for_notes(&project));
+    restart_for_notes(&project);
+    assert_eq!(delete_past_notes(&project).await, notes_kept());
+}
+
+#[tokio::test]
+async fn a_missing_or_odd_notes_mark_never_lets_a_delete_through() {
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    drop(hold_for_notes(&project));
+    std::fs::remove_file(project.join(NOTES_MARK)).unwrap();
+    assert_eq!(
+        delete_past_notes(&project).await,
+        notes_kept(),
+        "the running app still knows"
+    );
+
+    restart_for_notes(&project);
+    std::fs::create_dir(project.join(NOTES_MARK)).unwrap();
+    assert_eq!(delete_past_notes(&project).await, notes_kept());
+    hold_for_notes(&project).copied();
+    assert_eq!(
+        delete_past_notes(&project).await,
+        notes_kept(),
+        "a mark that cannot be cleared keeps the recording"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_notes_mark_that_cannot_be_checked_keeps_the_recording() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    let allow = |mode| {
+        std::fs::set_permissions(&project, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(0o000);
+    if project
+        .join(NOTES_MARK)
+        .symlink_metadata()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
+    {
+        assert!(notes_copy_missing(&project));
+    }
+
+    allow(0o500);
+    drop(hold_for_notes(&project));
+    assert!(
+        notes_copy_missing(&project),
+        "the running app remembers what it could not save"
+    );
+    allow(0o700);
+}
+
 #[tokio::test]
 async fn delete_never_touches_a_recording_open_in_an_editor() {
     let root = tempfile::tempdir().unwrap();
