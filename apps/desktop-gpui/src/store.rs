@@ -2741,18 +2741,21 @@ pub fn automations_value() -> Option<Value> {
 /// json!(store))` -- the key replaced wholesale, unlike the per-key
 /// [`set_store_setting`] writes.
 pub fn set_automations(automations: &AutomationsStore) -> bool {
-    let value = match serde_json::to_value(automations) {
+    let mut value = match serde_json::to_value(automations) {
         Ok(value) => value,
         Err(error) => {
             tracing::error!("serializing the automations store: {error}");
             return false;
         }
     };
+    if crate::fork_policy::FORK {
+        earlier_rules::mark_saved_here(&mut value);
+    }
     set_store_value(AUTOMATIONS, value)
 }
 
-/// Whether the app has switched off the rules 0.6.4 saved, which it does once
-/// at launch. The command line (`apps/cli/src/automation.rs`) makes the same
+/// Whether the app has switched off the rules 0.6.4 saved, which it does at
+/// launch, and again after a downgrade in which 0.6.4 saved rules. The command line (`apps/cli/src/automation.rs`) makes the same
 /// check and never does the switching itself.
 pub fn automations_may_run() -> bool {
     !crate::fork_policy::FORK
@@ -2770,7 +2773,11 @@ pub fn settle_earlier_automations() -> bool {
         if earlier_rules::settled(store) {
             return false;
         }
-        let mut switched_off = 0;
+        // A notice nobody has read yet keeps its count.
+        let mut switched_off = store
+            .get(earlier_rules::SECTION)
+            .and_then(Value::as_object)
+            .map_or(0, |section| u32_at(section, earlier_rules::SWITCHED_OFF, 0));
         for rule in store
             .get_mut(AUTOMATIONS)
             .and_then(|automations| automations.get_mut("rules"))
@@ -2783,6 +2790,9 @@ pub fn settle_earlier_automations() -> bool {
             if rule.insert("enabled".into(), Value::Bool(false)) != Some(Value::Bool(false)) {
                 switched_off += 1;
             }
+        }
+        if let Some(automations) = store.get_mut(AUTOMATIONS) {
+            earlier_rules::mark_saved_here(automations);
         }
         store.insert(
             earlier_rules::SECTION.into(),

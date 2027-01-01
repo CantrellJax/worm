@@ -126,6 +126,7 @@ fn rules_saved_before_automations_ran_are_switched_off_at_the_first_launch() {
     for rule in expected["automations"]["rules"].as_array_mut().unwrap() {
         rule["enabled"] = false.into();
     }
+    expected["automations"]["forkRunsRules"] = true.into();
     let saved = settings.saved();
     assert_eq!(saved["automations"], expected["automations"]);
     assert_eq!(saved["general_settings"], expected["general_settings"]);
@@ -146,6 +147,30 @@ fn a_rule_switched_on_again_stays_on_at_the_next_launch() {
     assert!(settings.launch());
 
     assert_eq!(settings.running(), Some(vec!["delete".to_string()]));
+}
+
+/// 0.6.4 keeps the record of the first switch-off, and replaces the rules as a whole.
+#[test]
+fn rules_0_6_4_saves_after_a_downgrade_are_switched_off_again() {
+    for first in [Some(settings_from_0_6_4()), None] {
+        let settings = SavedSettings::new(first);
+        assert!(settings.launch());
+        crate::store::dismiss_automations_switched_off();
+
+        assert!(crate::store::set_store_value(
+            "automations",
+            settings_from_0_6_4()["automations"].clone()
+        ));
+        assert_eq!(settings.running(), None, "nothing runs before the launch");
+
+        assert!(settings.launch());
+        assert_eq!(settings.running(), Some(Vec::new()));
+        assert_eq!(crate::store::automations_switched_off(), 2);
+
+        settings.switch_on("delete");
+        assert!(settings.launch());
+        assert_eq!(settings.running(), Some(vec!["delete".to_string()]));
+    }
 }
 
 #[test]

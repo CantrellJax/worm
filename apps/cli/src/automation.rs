@@ -751,6 +751,12 @@ mod tests {
         assert!(listed.rules.iter().all(|rule| !rule.enabled));
 
         settings["forkEarlierAutomations"] = serde_json::json!({ "settled": true });
+        assert!(
+            rules_to_run(&settings, Trigger::StudioRecordingFinished).is_err(),
+            "0.6.4 wrote these rules after the app had switched the earlier ones off"
+        );
+
+        settings["automations"]["forkRunsRules"] = true.into();
         let store = rules_to_run(&settings, Trigger::StudioRecordingFinished)
             .unwrap()
             .unwrap();
