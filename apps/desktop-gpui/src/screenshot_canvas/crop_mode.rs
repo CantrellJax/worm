@@ -641,13 +641,7 @@ impl ScreenshotEditorWindow {
         else {
             return;
         };
-        let typed = input
-            .read(cx)
-            .text()
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|value| value.is_finite() && *value > 0.);
+        let typed = ui::parse_number(&input.read(cx).text()).filter(|value| *value > 0.);
         let percent =
             mode.size_percent && matches!(field, SizeField::ImageWidth | SizeField::ImageHeight);
         let value = typed.filter(|value| percent || *value >= 1.).map(|value| {
