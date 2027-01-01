@@ -129,7 +129,7 @@ impl Page {
 
     /// The `name` field. Note "Shortcuts" for the `hotkeys` route -- the label
     /// and the route disagree in the shipping app.
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::General => tr::settings::nav::general(),
             Self::Quality => tr::settings::nav::quality(),

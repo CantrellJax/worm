@@ -3222,7 +3222,7 @@ impl SettingsWindow {
     pub(crate) fn render_cli(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         if let Err(reason) = cli_install::require_user_profile() {
             return vec![
-                self.section(tr::settings::nav::cli(), Some(reason), None, vec![])
+                self.section(Page::Cli.label(), Some(reason), None, vec![])
                     .into_any_element(),
             ];
         }

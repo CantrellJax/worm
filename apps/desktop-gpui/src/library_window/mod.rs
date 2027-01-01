@@ -687,7 +687,7 @@ fn open_new(cx: &mut App) -> bool {
             window_bounds: Some(window_bounds),
             display_id,
             titlebar: Some(gpui::TitlebarOptions {
-                title: Some(TITLE.into()),
+                title: Some(crate::fork_titles::window_title(TITLE).into()),
                 appears_transparent: true,
                 traffic_light_position: Some(crate::meetings_ui::documents::TRAFFIC_LIGHTS),
             }),
