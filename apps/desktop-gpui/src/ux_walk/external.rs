@@ -250,16 +250,30 @@ impl Permission {
     }
 
     /// The walk takes over its id and status, which its caller can read throughout.
-    pub fn begin(mut self, topic: &str) -> Result<String, String> {
-        self.settled = true;
+    pub fn begin(self, topic: &str) -> Result<String, String> {
+        self.begin_with(topic, write_in)
+    }
+
+    fn begin_with(
+        mut self,
+        topic: &str,
+        write: impl FnOnce(&Path, &Status) -> Result<(), String>,
+    ) -> Result<String, String> {
         if let Some(stopped) = self.ended() {
+            self.settled = true;
             return Err(stopped);
         }
         let id = self.status.id.clone();
-        write_in(
-            &self.directory,
-            &Status::starting(&id, self.status.mode, topic),
-        )?;
+        let starting = Status::starting(&id, self.status.mode, topic);
+        if let Err(error) = write(&self.directory, &starting) {
+            let error = format!(
+                "{} could not save where this stands, so it did not start: {error}",
+                fork_brand::APP_NAME
+            );
+            self.settle(&error);
+            return Err(error);
+        }
+        self.settled = true;
         Ok(id)
     }
 
@@ -378,6 +392,18 @@ mod tests {
         let interrupted = answer("interrupted");
         assert!(interrupted.contains("before you answered"), "{interrupted}");
         assert!(!interrupted.contains("not allowed"), "{interrupted}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_walk_whose_start_cannot_be_saved_is_reported_as_failed() {
+        let dir = scratch();
+        let permission = Permission::waiting(dir.clone(), "abc", Mode::Walk, "Pricing").unwrap();
+        let refused = permission.begin_with("Pricing", |_, _| Err("disk full".into()));
+        let status = read_in(&dir, "abc").unwrap();
+        assert_eq!(status.state, State::Failed);
+        assert!(status.error.as_ref().unwrap().contains("disk full"));
+        assert_eq!(refused.err(), status.error);
         std::fs::remove_dir_all(dir).ok();
     }
 
