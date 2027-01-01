@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::automation::InstantRulesHold;
+use crate::automation::NotesHold;
 use crate::main_window::Mode;
 use crate::mode_choice::ModeChoice;
 use crate::ux_walk_journal::{Journal, Kind, Request};
@@ -119,11 +119,11 @@ pub fn for_recording(project: &Path) -> Result<PathBuf, String> {
 
 /// Copies the recording into the notes folder, then transcribes it and writes the brief.
 /// Blocking: run it off the main thread. The recording itself is never changed. `hold` keeps a
-/// rule from deleting the recording before the copy is made; take it before any rule can run.
-pub fn process(file: &Path, hold: InstantRulesHold) -> Result<(), String> {
-    let copied = super::run_engine("snapshot", file);
-    drop(hold);
-    copied?;
+/// rule from deleting the recording before the copy is made, and for good when it cannot be made;
+/// take it before any rule can run.
+pub fn process(file: &Path, hold: NotesHold) -> Result<(), String> {
+    super::run_engine("snapshot", file)?;
+    hold.copied();
     super::run_engine("process", file).map(|_| ())
 }
 

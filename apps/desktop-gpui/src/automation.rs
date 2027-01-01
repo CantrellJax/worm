@@ -285,12 +285,23 @@ async fn run_trigger(store: &AutomationsStore, trigger: Trigger, ctx: TriggerCon
     for result in &results {
         for action in &result.action_results {
             match &action.error {
-                Some(error) => tracing::warn!(
-                    rule_id = %result.rule_id,
-                    action = action_name(&action.action),
-                    %error,
-                    "automation action did not complete"
-                ),
+                Some(error) => {
+                    tracing::warn!(
+                        rule_id = %result.rule_id,
+                        action = action_name(&action.action),
+                        %error,
+                        "automation action did not complete"
+                    );
+                    if error == NOTES_NOT_COPIED && crate::notifications::enabled() {
+                        tokio::task::spawn_blocking(|| {
+                            if let Err(error) =
+                                crate::notifications::show(fork_brand::APP_NAME, NOTES_NOT_COPIED)
+                            {
+                                tracing::warn!(%error, "could not say that the recording was kept");
+                            }
+                        });
+                    }
+                }
                 None => tracing::info!(
                     rule_id = %result.rule_id,
                     action = action_name(&action.action),
@@ -480,8 +491,46 @@ fn notes_copies() -> &'static InstantRuleHolds {
     COPIES.get_or_init(InstantRuleHolds::new)
 }
 
-pub fn hold_for_notes(project_dir: &Path) -> InstantRulesHold {
-    InstantRulesHold::take_from(notes_copies(), project_dir)
+/// Recordings whose notes were wanted and could not be copied. No rule deletes those.
+fn notes_not_copied() -> std::sync::MutexGuard<'static, HashSet<String>> {
+    static NOT_COPIED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    NOT_COPIED
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+const NOTES_NOT_COPIED: &str = "Notes could not be copied, so the recording was kept.";
+
+/// Dropped without [`NotesHold::copied`], the copy counts as failed.
+pub struct NotesHold {
+    hold: InstantRulesHold,
+    copied: bool,
+}
+
+impl NotesHold {
+    pub fn copied(mut self) {
+        self.copied = true;
+    }
+}
+
+impl Drop for NotesHold {
+    /// Runs before `hold` is released, so a waiting rule finds the outcome.
+    fn drop(&mut self) {
+        let mut failed = notes_not_copied();
+        if self.copied {
+            failed.remove(&self.hold.key);
+        } else {
+            failed.insert(self.hold.key.clone());
+        }
+    }
+}
+
+pub fn hold_for_notes(project_dir: &Path) -> NotesHold {
+    NotesHold {
+        hold: InstantRulesHold::take_from(notes_copies(), project_dir),
+        copied: false,
+    }
 }
 
 pub struct InstantRulesHold {
@@ -1201,6 +1250,9 @@ impl AutomationHost for GpuiAutomationHost {
             return ui(UiRequest::DeleteScreenshot(project)).await;
         }
         notes_copies().finished(&project).await;
+        if notes_not_copied().contains(&hold_key(&project)) {
+            return Err(NOTES_NOT_COPIED.into());
+        }
         crate::library::ensure_not_recording_in_progress(&project)?;
         crate::library::ensure_not_open_in_editor(&project)?;
         ensure_no_pending_upload(&project)?;
