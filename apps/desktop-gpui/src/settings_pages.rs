@@ -569,8 +569,10 @@ impl SettingsWindow {
                 if cli_install::require_user_profile().is_err() {
                     return;
                 }
-                for index in 0..AgentTarget::ALL.len() {
-                    self.agent_run(index, AgentAction::Check, window, cx);
+                if crate::fork_policy::MCP_SERVER {
+                    for index in 0..AgentTarget::ALL.len() {
+                        self.agent_run(index, AgentAction::Check, window, cx);
+                    }
                 }
                 self.cli_refresh(window, cx);
             }
@@ -3261,16 +3263,16 @@ impl SettingsWindow {
                 .into_any_element(),
         };
 
-        vec![
-            self.render_agents(cx),
-            self.section(
+        let agents = crate::fork_policy::MCP_SERVER.then(|| self.render_agents(cx));
+        let cli = self
+            .section(
                 tr::settings::cli::title(),
                 Some(tr::settings::cli::description()),
                 None,
                 vec![self.card(true).child(body).into_any_element()],
             )
-            .into_any_element(),
-        ]
+            .into_any_element();
+        agents.into_iter().chain([cli]).collect()
     }
 
     fn render_cli_status(

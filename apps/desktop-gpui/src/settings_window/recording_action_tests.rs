@@ -1,8 +1,10 @@
 use super::*;
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, size};
 
-/// Fork rows carry one more button, Share, after Open link and Edit.
+/// Fork rows carry one more button, Share, after Open link and Edit, which
+/// narrows the title and makes each row taller.
 const LINK_X: f32 = if crate::fork_policy::FORK { 388. } else { 432. };
+const SECOND_LINK_Y: f32 = if crate::fork_policy::FORK { 168. } else { 116. };
 
 struct RecordingActions {
     settings: Entity<SettingsWindow>,
@@ -160,7 +162,7 @@ fn held_recording_action_survives_an_unchanged_refresh(cx: &mut TestAppContext) 
 #[gpui::test]
 fn held_recording_action_follows_the_same_recording_after_reordering(cx: &mut TestAppContext) {
     let (settings, mut visual) = open_two_recordings(cx);
-    let old_link = point(px(LINK_X), px(116.));
+    let old_link = point(px(LINK_X), px(SECOND_LINK_Y));
     let new_link = point(px(LINK_X), px(40.));
     visual.simulate_mouse_move(old_link, None, Modifiers::none());
     visual.simulate_mouse_down(old_link, MouseButton::Left, Modifiers::none());

@@ -14,6 +14,11 @@ pub const LINKS_FOLLOW_EDITS: bool = !FORK || cfg!(test);
 /// account and paid plan. Upstream's tests keep upstream's answer.
 pub const NOTES: bool = !FORK || cfg!(test);
 
+/// Whether Settings offers to connect coding agents to the `mcp` server of
+/// upstream's command line, which this fork's command line leaves out.
+/// Upstream's tests keep upstream's answer.
+pub const MCP_SERVER: bool = !FORK || cfg!(test);
+
 pub const fn link(upstream: &'static str, fork: &'static str) -> &'static str {
     if FORK { fork } else { upstream }
 }

@@ -106,6 +106,26 @@ export function infoPlistEdits(plist) {
 			expand(brand.macos.screen_capture_usage),
 		],
 	];
+	const branded = (text) =>
+		text.replace(
+			new RegExp(`\\b${brand.upstream_name}\\b`, "g"),
+			brand.display_name,
+		);
+	const named = new Set(strings.map(([key]) => key));
+	for (const [key, value] of Object.entries(plist)) {
+		if (/^NS\w+UsageDescription$/.test(key) && !named.has(key)) {
+			strings.push([key, branded(value)]);
+		}
+	}
+	for (const [index, service] of (plist.NSServices ?? []).entries()) {
+		strings.push(
+			[
+				`NSServices.${index}.NSMenuItem.default`,
+				branded(service.NSMenuItem.default),
+			],
+			[`NSServices.${index}.NSPortName`, brand.display_name],
+		);
+	}
 	const edits = strings.map(([key, value]) => [
 		"-replace",
 		key,
