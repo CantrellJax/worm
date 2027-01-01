@@ -934,6 +934,7 @@ impl DeepLinkAction {
                     selection.as_ref().map(|camera| camera.label.as_str()),
                     capture_system_audio,
                 );
+                permit.ask();
                 app_windows::show_main_window(cx);
                 cx.activate(true);
                 let answer = main.update(cx, |_, window, cx| {
@@ -954,6 +955,7 @@ impl DeepLinkAction {
                 };
                 cx.spawn(async move |cx| {
                     let confirmed = answer.await == Ok(0);
+                    permit.answered();
                     cx.update(|cx| {
                         if !confirmed || !permit.is_current(cx) {
                             let _ = main.update(cx, |view, _, cx| {

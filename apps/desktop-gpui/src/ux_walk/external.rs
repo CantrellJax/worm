@@ -277,6 +277,14 @@ impl Permission {
         Ok(id)
     }
 
+    /// Start was pressed, but the recorder had moved on to something else by then.
+    pub fn overtaken(self) {
+        self.failed(&format!(
+            "Something else began in {} before you pressed Start, so this did not start. Try again.",
+            fork_brand::APP_NAME
+        ));
+    }
+
     /// Links from other apps are off, or were just turned off in answer to the question.
     pub fn refused(mut self) {
         self.settle(&format!(

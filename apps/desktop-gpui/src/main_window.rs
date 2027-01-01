@@ -1471,6 +1471,8 @@ struct LibraryRow<T> {
 #[derive(Default)]
 struct RecordingStartState {
     cancelled: Cell<bool>,
+    /// A link's question is on screen for this start.
+    asking: Cell<bool>,
     resolution_prompt: std::cell::OnceCell<crate::upload::bandwidth::Suggestion>,
     dismiss_prompt: Cell<Option<tokio::sync::oneshot::Sender<()>>>,
 }
@@ -1505,6 +1507,14 @@ impl RecordingStartPermit {
             RecordingSession::global(cx).read(cx).phase,
             app_windows::clean_capture_owned(cx),
         )
+    }
+
+    pub(crate) fn ask(&self) {
+        self.0.asking.set(true);
+    }
+
+    pub(crate) fn answered(&self) {
+        self.0.asking.set(false);
     }
 
     fn prompt_cancellation(&self) -> tokio::sync::oneshot::Receiver<()> {

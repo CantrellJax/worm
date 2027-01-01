@@ -111,6 +111,7 @@ impl Request {
             }
         };
         permission.asking();
+        permit.ask();
         app_windows::show_main_window(cx);
         cx.activate(true);
         let answer = main.update(cx, |_, window, cx| {
@@ -139,20 +140,28 @@ impl Request {
                     view.finish_deep_link_start(&permit);
                     cx.notify();
                 });
-                match answer {
-                    Ok(0) if current => {
-                        if let Err(error) = begin(permission, mode, topic, url, cx) {
-                            tracing::error!(%error, "could not start a walk from a link");
-                        }
-                    }
-                    Ok(0) | Err(_) => drop(permission),
-                    Ok(_) => permission.failed("You chose not to start it."),
+                if let Some(permission) = confirmed(permission, answer.ok(), current)
+                    && let Err(error) = begin(permission, mode, topic, url, cx)
+                {
+                    tracing::error!(%error, "could not start a walk from a link");
                 }
             });
         })
         .detach();
         Ok(())
     }
+}
+
+/// The permission to go on with, or none once the caller has been told why not. `pressed` is the
+/// button, none when the question closed without one.
+fn confirmed(permission: Permission, pressed: Option<usize>, current: bool) -> Option<Permission> {
+    match pressed {
+        Some(0) if current => return Some(permission),
+        Some(0) => permission.overtaken(),
+        Some(_) => permission.failed("You chose not to start it."),
+        None => drop(permission),
+    }
+    None
 }
 
 fn begin(
@@ -351,6 +360,28 @@ mod tests {
         assert!(!format!("{queued:?}").contains(TOKEN));
         let shown = queued.gated_command().unwrap();
         assert!(shown.contains("https://example.com/pay") && !shown.contains(TOKEN));
+    }
+
+    #[test]
+    fn an_answer_that_starts_nothing_says_what_happened() {
+        let dir = tempfile::tempdir().unwrap();
+        let answer = |id: &str, pressed, current| {
+            let permission = arrive(dir.path(), id, None).permission.unwrap();
+            let kept = confirmed(permission, pressed, current);
+            let started = kept.is_some();
+            let error = read_in(dir.path(), id).unwrap().error;
+            drop(kept);
+            (started, error.unwrap_or_default())
+        };
+        assert_eq!(answer("start", Some(0), true), (true, String::new()));
+        let (started, overtaken) = answer("overtaken", Some(0), false);
+        assert!(!started);
+        assert!(overtaken.contains("Something else began"), "{overtaken}");
+        assert!(!overtaken.contains("closed its question"), "{overtaken}");
+        let (_, declined) = answer("declined", Some(1), true);
+        assert_eq!(declined, "You chose not to start it.");
+        let (_, closed) = answer("closed", None, true);
+        assert!(closed.contains("closed its question"), "{closed}");
     }
 
     #[test]
