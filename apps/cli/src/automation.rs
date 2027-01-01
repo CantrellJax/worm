@@ -18,12 +18,8 @@ const WEBHOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 fn load_desktop_store_value() -> Option<Value> {
-    crate::credentials::desktop_store_paths()
-        .into_iter()
-        .find_map(|path| {
-            let bytes = std::fs::read(path).ok()?;
-            serde_json::from_slice::<Value>(&bytes).ok()
-        })
+    let bytes = std::fs::read(crate::credentials::own_desktop_store_path()?).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn rules_may_run(store: &Value) -> bool {

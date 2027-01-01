@@ -45,6 +45,11 @@ pub(crate) fn desktop_store_paths() -> Vec<std::path::PathBuf> {
     })
 }
 
+/// The settings of the app this command line belongs to, never another install's.
+pub(crate) fn own_desktop_store_path() -> Option<std::path::PathBuf> {
+    desktop_store_paths().into_iter().next()
+}
+
 #[derive(Serialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum CredentialSource {

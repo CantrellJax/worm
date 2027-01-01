@@ -119,6 +119,50 @@ fn recordings_list_reads_the_isolated_profile_or_the_folder_it_is_given() {
     assert!(list("missing", None).is_empty());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn rules_come_only_from_the_settings_of_the_app_this_belongs_to() {
+    let home = tempfile::tempdir().unwrap();
+    let settings = |app: &str| {
+        let folder = home.path().join("Library/Application Support").join(app);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder.join("store")
+    };
+    let rule = |name: &str| {
+        serde_json::json!({
+            "forkEarlierAutomations": { "settled": true },
+            "automations": { "version": 1, "forkRunsRules": true, "rules": [
+                { "id": name, "name": name, "enabled": true, "trigger": "screenshotTaken",
+                  "actions": [{ "type": "openFile" }] }
+            ] }
+        })
+        .to_string()
+    };
+    let listed = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_cap"))
+            .args(["automations", "list", "--json"])
+            .env("HOME", home.path())
+            .env_remove("CAP_GPUI_APP_DATA_DIR")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        json(&output)["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|rule| rule["name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+
+    std::fs::write(settings(fork_brand::DEV_BUNDLE_ID), rule("development")).unwrap();
+    assert!(listed().is_empty(), "the app has no settings file");
+    let own = settings(fork_brand::BUNDLE_ID);
+    std::fs::write(&own, "{ cut short").unwrap();
+    assert!(listed().is_empty(), "the app's settings file is unreadable");
+    std::fs::write(&own, rule("own")).unwrap();
+    assert_eq!(listed(), ["own"]);
+}
+
 #[test]
 fn the_guide_describes_the_project_commands() {
     let guide = json(&run(&["guide", "--json"]));
