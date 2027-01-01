@@ -6,9 +6,10 @@
 #                                 DIR/merge.bundle, or DIR/checks.log when a check fails.
 #   upstream-sync.sh publish DIR  Runs nothing from upstream, and takes DIR as untrusted. Plans the
 #                                 merge again itself; a conflict a person has to settle opens the
-#                                 issue, or updates the one that is open. Otherwise pushes the
-#                                 bundle once it is the planned merge of the two expected commits,
-#                                 and opens the pull request if none is open.
+#                                 issue, or updates the one that is open. Otherwise checks that the
+#                                 bundle is the planned merge of the two expected commits, commits
+#                                 its files itself and pushes that, and opens the pull request if
+#                                 none is open.
 #   upstream-sync.sh              Only says what it would do.
 #
 # Lockfiles are regenerated, never merged by hand. Workflows this fork removed stay removed, and
@@ -22,6 +23,7 @@ BASE="${BASE_BRANCH:-main}"
 SYNC_BRANCH="${SYNC_BRANCH:-upkeep/cap-upstream}"
 LABEL="upstream-conflict"
 BOT_NAME="github-actions[bot]"
+BOT_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
 LOCKFILES=(Cargo.lock apps/desktop-gpui/Cargo.lock bun.lock)
 
 mode="${1:-plan}"
@@ -270,17 +272,24 @@ while IFS= read -r workflow; do
 done <<<"$planned_workflows"
 left_out="${left_out%$'\n'}"
 
+# Upstream's code could write the handed over commit's author and message, so only its files are used.
+proposed="$(
+	GIT_AUTHOR_NAME="$BOT_NAME" GIT_AUTHOR_EMAIL="$BOT_EMAIL" \
+		GIT_COMMITTER_NAME="$BOT_NAME" GIT_COMMITTER_EMAIL="$BOT_EMAIL" \
+		git commit-tree "$incoming^{tree}" -p "$base" -p "$upstream" -m "Merge upstream Cap main @ $short"
+)"
+
 if ! git -c core.hooksPath=/dev/null push --quiet \
-	--force-with-lease="refs/heads/$SYNC_BRANCH:$sync_sha" origin "$incoming:refs/heads/$SYNC_BRANCH"; then
+	--force-with-lease="refs/heads/$SYNC_BRANCH:$sync_sha" origin "$proposed:refs/heads/$SYNC_BRANCH"; then
 	report "Upstream merge needs a person: the branch cannot be pushed" \
-		"$(printf 'Upstream %s merges into `%s` and passes the branding guard, but this job could not push `%s`. Its token may not change workflow files, so a merge that carries workflow changes has to be pushed by a person.' \
+		"$(printf 'Upstream %s merges into `%s`, but this job could not push `%s`. Its token may not change workflow files, so a merge that carries workflow changes has to be pushed by a person.' \
 			"$short" "$BASE" "$SYNC_BRANCH")" \
 		"push $(git merge-base "$base" "$upstream")"
 	exit 0
 fi
 
 if [ -z "$open_pr" ]; then
-	body="$(printf 'Merges %s upstream commits, up to %s, as a real merge commit. Merge it with a merge commit, never a squash.\n\nLockfiles were regenerated and the branding guard passed. Nothing is merged, released or installed by this job.' "$behind" "$short")"
+	body="$(printf 'Merges %s upstream commits, up to %s, as a real merge commit. Merge it with a merge commit, never a squash.\n\nThe lockfiles come from the job that runs upstream'"'"'s code, and so does the word that the branding guard passed. Check the lockfile changes before merging. Nothing is merged, released or installed by this job.' "$behind" "$short")"
 	if [ -n "$left_out" ]; then
 		body+="$(printf '\n\nWorkflows upstream has that this repository leaves out:\n\n%s' "$(printf '%s\n' "$left_out" | listed)")"
 	fi

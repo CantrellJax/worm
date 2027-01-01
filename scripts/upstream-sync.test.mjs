@@ -424,6 +424,62 @@ test("only the planned merge of the two expected commits is pushed", (t) => {
 	assert.equal(f.branch(), "");
 });
 
+test("the pushed commit takes only its files from the merge step", (t) => {
+	const f = fixture(t);
+	f.advance({ "new.txt": "upstream\n" });
+	const commits = f.commits();
+	f.merge(commits);
+	const clone = f.clones.merge;
+	const forged = f.git(
+		clone,
+		"-c",
+		"user.name=A Person",
+		"-c",
+		"user.email=person@example.invalid",
+		"commit-tree",
+		"HEAD^{tree}",
+		"-p",
+		commits.BASE_SHA,
+		"-p",
+		commits.UPSTREAM_SHA,
+		"-m",
+		"Fixes #1",
+	);
+	f.git(clone, "update-ref", SYNC_REF, forged);
+	f.git(
+		clone,
+		"bundle",
+		"create",
+		"-q",
+		path.join(f.handoff, "merge.bundle"),
+		SYNC_REF,
+		`^${commits.BASE_SHA}`,
+		`^${commits.UPSTREAM_SHA}`,
+	);
+	const result = f.publish(commits);
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+
+	f.git(f.fork, "fetch", "-q", "origin", SYNC_REF);
+	const show = (format, commit = "FETCH_HEAD") =>
+		f.git(f.fork, "show", "-s", `--format=${format}`, commit);
+	const bot =
+		"github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>";
+	assert.equal(show("%an <%ae>"), bot);
+	assert.equal(show("%cn <%ce>"), bot);
+	assert.equal(
+		show("%B"),
+		`Merge upstream Cap main @ ${commits.UPSTREAM_SHA.slice(0, 10)}`,
+	);
+	assert.equal(show("%P"), `${commits.BASE_SHA} ${commits.UPSTREAM_SHA}`);
+	assert.equal(show("%T"), f.git(clone, "rev-parse", `${forged}^{tree}`));
+	const [pr] = f.state().prs;
+	assert.match(
+		pr.body,
+		/lockfiles come from the job that runs upstream's code/,
+	);
+	assert.match(pr.body, /Check the lockfile changes before merging/);
+});
+
 test("a run with no step changes nothing", (t) => {
 	const f = fixture(t);
 	f.advance({ "shared.txt": "upstream\n" });
