@@ -2196,6 +2196,17 @@ impl RecordingSession {
                             }
                             #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
+                        } else if crate::fork_policy::FORK
+                            && this.mode() == Some(crate::recording::RecordingMode::Instant)
+                            && !low_storage
+                        {
+                            // The fork keeps Instant recordings local, so there is no link yet.
+                            crate::automation::instant_recording_finished(
+                                project_dir,
+                                None,
+                                None,
+                                None,
+                            );
                         }
                     }
                     #[cfg(windows)]

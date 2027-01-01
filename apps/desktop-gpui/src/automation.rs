@@ -404,15 +404,7 @@ pub fn instant_recording_finished(
     let run = spawn_run(
         Trigger::InstantRecordingFinished,
         event_key(&project_dir),
-        move |_| {
-            with_share(
-                TriggerContext::new()
-                    .with_project_path(project_dir)
-                    .with_recording_mode(AutomationRecordingMode::Instant),
-                share_link,
-                share_id,
-            )
-        },
+        move |_| instant_context(project_dir, share_link, share_id),
     );
     if let (Some(run), Some(runtime)) = (run, RUNTIME.get()) {
         runtime.handle.spawn(async move {
@@ -420,6 +412,20 @@ pub fn instant_recording_finished(
             let _ = run.await;
         });
     }
+}
+
+fn instant_context(
+    project_dir: PathBuf,
+    share_link: Option<String>,
+    share_id: Option<String>,
+) -> TriggerContext {
+    with_share(
+        TriggerContext::new()
+            .with_project_path(project_dir)
+            .with_recording_mode(AutomationRecordingMode::Instant),
+        share_link,
+        share_id,
+    )
 }
 
 /// Instant recordings whose finished rules may still read the folder. The

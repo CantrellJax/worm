@@ -6873,6 +6873,10 @@ fn trigger_context(trigger: Trigger) -> &'static [TriggerContextField] {
     match trigger {
         Trigger::ScreenshotTaken => &[CaptureTarget, WindowTitle, ProjectPath, FilePath],
         Trigger::StudioRecordingFinished => &[RecordingMode, Duration, ProjectPath],
+        // Our own sharing has no link until someone shares the recording.
+        Trigger::InstantRecordingFinished if crate::fork_policy::OWN_SHARING => {
+            &[RecordingMode, ProjectPath]
+        }
         Trigger::InstantRecordingFinished => &[RecordingMode, ProjectPath, ShareLink],
         Trigger::RecordingStarted => &[],
         Trigger::UploadCompleted => &[ProjectPath, ShareLink],
@@ -7148,7 +7152,11 @@ const TEMPLATES: [Template; 8] = [
         build: || {
             template_rule(
                 tr::settings::automations::template::webhook_share::name(),
-                Trigger::InstantRecordingFinished,
+                if crate::fork_policy::OWN_SHARING {
+                    Trigger::UploadCompleted
+                } else {
+                    Trigger::InstantRecordingFinished
+                },
                 vec![Action::Webhook {
                     url: String::new(),
                     method: "POST".to_string(),

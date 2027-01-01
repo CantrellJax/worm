@@ -1293,6 +1293,62 @@ async fn upload_completed_for_a_screenshot_keeps_its_image() {
     ));
 }
 
+/// The fork's Instant recordings stay on this Mac until someone shares them.
+#[cfg(unix)]
+#[tokio::test]
+async fn instant_rules_run_for_a_recording_that_was_never_shared() {
+    use cap_project::{InstantRecordingMeta, RecordingMeta, RecordingMetaInner};
+
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("instant.cap");
+    std::fs::create_dir_all(project.join("content")).unwrap();
+    std::fs::write(project.join("content/output.mp4"), PLAYABLE_MP4).unwrap();
+    RecordingMeta {
+        platform: None,
+        project_path: project.clone(),
+        pretty_name: "Instant".into(),
+        sharing: None,
+        inner: RecordingMetaInner::Instant(InstantRecordingMeta::Complete {
+            fps: 30,
+            sample_rate: None,
+        }),
+        upload: None,
+    }
+    .save_for_project()
+    .unwrap();
+    let seen = root.path().join("seen");
+    let script = r#"printf '%s|%s' "$CAP_PROJECT_PATH" "${CAP_SHARE_LINK-no link}" > "$1""#;
+    let rules = store(vec![rule(
+        "instant",
+        Trigger::InstantRecordingFinished,
+        true,
+        vec![Action::RunCommand {
+            program: "sh".into(),
+            args: vec![
+                "-c".into(),
+                script.into(),
+                "rule".into(),
+                seen.display().to_string(),
+            ],
+            cwd: None,
+            env: HashMap::new(),
+            use_shell: false,
+        }],
+    )]);
+
+    run_trigger(
+        &rules,
+        Trigger::InstantRecordingFinished,
+        instant_context(project.clone(), None, None),
+    )
+    .await;
+
+    assert_eq!(
+        std::fs::read_to_string(&seen).unwrap(),
+        format!("{}|no link", project.display())
+    );
+}
+
 /// Delete-after-upload waits on this: a hold taken at Stop stays until the
 /// last one is dropped, and a waiter wakes only then.
 #[tokio::test]
