@@ -2515,6 +2515,7 @@ pub fn new_uuid_v4() -> String {
 /// `set_automations` (`src-tauri/src/automation.rs:834-837`).
 pub const AUTOMATIONS: &str = "automations";
 
+use cap_automation::earlier_rules;
 pub use cap_automation::{MeetingField, Trigger};
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
@@ -2740,30 +2741,25 @@ pub fn automations_value() -> Option<Value> {
 /// json!(store))` -- the key replaced wholesale, unlike the per-key
 /// [`set_store_setting`] writes.
 pub fn set_automations(automations: &AutomationsStore) -> bool {
-    let value = match serde_json::to_value(automations) {
+    let mut value = match serde_json::to_value(automations) {
         Ok(value) => value,
         Err(error) => {
             tracing::error!("serializing the automations store: {error}");
             return false;
         }
     };
+    if crate::fork_policy::FORK {
+        earlier_rules::mark_saved_here(&mut value);
+    }
     set_store_value(AUTOMATIONS, value)
 }
 
-/// Fork-only: 0.6.4 saved rules while saying it did not run them. The first
-/// build that does run them switches those off once and keeps this section as
-/// its record; until the record is on disk, no rule runs.
-const EARLIER_AUTOMATIONS: &str = "forkEarlierAutomations";
-const EARLIER_AUTOMATIONS_SETTLED: &str = "settled";
-const EARLIER_AUTOMATIONS_SWITCHED_OFF: &str = "switchedOff";
-
+/// Whether the app has switched off the rules 0.6.4 saved, which it does at
+/// launch, and again after a downgrade in which 0.6.4 saved rules. The command line (`apps/cli/src/automation.rs`) makes the same
+/// check and never does the switching itself.
 pub fn automations_may_run() -> bool {
     !crate::fork_policy::FORK
-        || bool_at(
-            &store_section(EARLIER_AUTOMATIONS),
-            EARLIER_AUTOMATIONS_SETTLED,
-            false,
-        )
+        || cached_store(&tauri_store_path()).is_some_and(|store| earlier_rules::settled(&store))
 }
 
 /// Switches off every rule saved before this build, in the same write as the
@@ -2774,14 +2770,14 @@ pub fn settle_earlier_automations() -> bool {
         return true;
     }
     update_store(|store| {
-        let settled = store
-            .get(EARLIER_AUTOMATIONS)
-            .and_then(Value::as_object)
-            .is_some_and(|section| bool_at(section, EARLIER_AUTOMATIONS_SETTLED, false));
-        if settled {
+        if earlier_rules::settled(store) {
             return false;
         }
-        let mut switched_off = 0;
+        // A notice nobody has read yet keeps its count.
+        let mut switched_off = store
+            .get(earlier_rules::SECTION)
+            .and_then(Value::as_object)
+            .map_or(0, |section| u32_at(section, earlier_rules::SWITCHED_OFF, 0));
         for rule in store
             .get_mut(AUTOMATIONS)
             .and_then(|automations| automations.get_mut("rules"))
@@ -2795,11 +2791,14 @@ pub fn settle_earlier_automations() -> bool {
                 switched_off += 1;
             }
         }
+        if let Some(automations) = store.get_mut(AUTOMATIONS) {
+            earlier_rules::mark_saved_here(automations);
+        }
         store.insert(
-            EARLIER_AUTOMATIONS.into(),
+            earlier_rules::SECTION.into(),
             serde_json::json!({
-                EARLIER_AUTOMATIONS_SETTLED: true,
-                EARLIER_AUTOMATIONS_SWITCHED_OFF: switched_off,
+                earlier_rules::SETTLED: true,
+                earlier_rules::SWITCHED_OFF: switched_off,
             }),
         );
         true
@@ -2808,18 +2807,23 @@ pub fn settle_earlier_automations() -> bool {
 }
 
 /// How many rules [`settle_earlier_automations`] switched off, until the
-/// person has read the notice about it.
+/// person has read the notice about it. A rule switched off twice before then
+/// was counted twice, and one may be gone by now, so never more than there are.
 pub fn automations_switched_off() -> u32 {
+    let rules = automations_value()
+        .and_then(|automations| automations.get("rules")?.as_array().map(Vec::len))
+        .unwrap_or(0);
     u32_at(
-        &store_section(EARLIER_AUTOMATIONS),
-        EARLIER_AUTOMATIONS_SWITCHED_OFF,
+        &store_section(earlier_rules::SECTION),
+        earlier_rules::SWITCHED_OFF,
         0,
     )
+    .min(u32::try_from(rules).unwrap_or(u32::MAX))
 }
 
 pub fn dismiss_automations_switched_off() -> bool {
-    update_store_section(EARLIER_AUTOMATIONS, |section| {
-        section.remove(EARLIER_AUTOMATIONS_SWITCHED_OFF).is_some()
+    update_store_section(earlier_rules::SECTION, |section| {
+        section.remove(earlier_rules::SWITCHED_OFF).is_some()
     })
 }
 

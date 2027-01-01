@@ -285,12 +285,23 @@ async fn run_trigger(store: &AutomationsStore, trigger: Trigger, ctx: TriggerCon
     for result in &results {
         for action in &result.action_results {
             match &action.error {
-                Some(error) => tracing::warn!(
-                    rule_id = %result.rule_id,
-                    action = action_name(&action.action),
-                    %error,
-                    "automation action did not complete"
-                ),
+                Some(error) => {
+                    tracing::warn!(
+                        rule_id = %result.rule_id,
+                        action = action_name(&action.action),
+                        %error,
+                        "automation action did not complete"
+                    );
+                    if error == NOTES_NOT_COPIED && crate::notifications::enabled() {
+                        tokio::task::spawn_blocking(|| {
+                            if let Err(error) =
+                                crate::notifications::show(fork_brand::APP_NAME, NOTES_NOT_COPIED)
+                            {
+                                tracing::warn!(%error, "could not say that the recording was kept");
+                            }
+                        });
+                    }
+                }
                 None => tracing::info!(
                     rule_id = %result.rule_id,
                     action = action_name(&action.action),
@@ -438,6 +449,13 @@ struct InstantRuleHolds {
 }
 
 impl InstantRuleHolds {
+    fn new() -> Self {
+        Self {
+            held: Mutex::new(HashMap::new()),
+            released: tokio::sync::Notify::new(),
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, usize>> {
         self.held
             .lock()
@@ -447,17 +465,77 @@ impl InstantRuleHolds {
     fn is_held(&self, key: &str) -> bool {
         self.lock().contains_key(key)
     }
+
+    async fn finished(&self, project_dir: &Path) {
+        let key = hold_key(project_dir);
+        loop {
+            let mut released = std::pin::pin!(self.released.notified());
+            released.as_mut().enable();
+            if !self.is_held(&key) {
+                return;
+            }
+            released.await;
+        }
+    }
 }
 
 fn instant_rule_holds() -> &'static InstantRuleHolds {
     static HOLDS: OnceLock<InstantRuleHolds> = OnceLock::new();
-    HOLDS.get_or_init(|| InstantRuleHolds {
-        held: Mutex::new(HashMap::new()),
-        released: tokio::sync::Notify::new(),
-    })
+    HOLDS.get_or_init(InstantRuleHolds::new)
+}
+
+/// Fork-only: recordings that "Notes & action items" has yet to copy. A rule
+/// that deletes the recording waits for the copy.
+fn notes_copies() -> &'static InstantRuleHolds {
+    static COPIES: OnceLock<InstantRuleHolds> = OnceLock::new();
+    COPIES.get_or_init(InstantRuleHolds::new)
+}
+
+/// Recordings whose notes were wanted and could not be copied. No rule deletes those while the app
+/// runs; the list is not saved.
+fn notes_not_copied() -> std::sync::MutexGuard<'static, HashSet<String>> {
+    static NOT_COPIED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    NOT_COPIED
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+const NOTES_NOT_COPIED: &str = "Notes could not be copied, so the recording was kept.";
+
+/// Dropped without [`NotesHold::copied`], the copy counts as failed.
+pub struct NotesHold {
+    hold: InstantRulesHold,
+    copied: bool,
+}
+
+impl NotesHold {
+    pub fn copied(mut self) {
+        self.copied = true;
+    }
+}
+
+impl Drop for NotesHold {
+    /// Runs before `hold` is released, so a waiting rule finds the outcome.
+    fn drop(&mut self) {
+        let mut failed = notes_not_copied();
+        if self.copied {
+            failed.remove(&self.hold.key);
+        } else {
+            failed.insert(self.hold.key.clone());
+        }
+    }
+}
+
+pub fn hold_for_notes(project_dir: &Path) -> NotesHold {
+    NotesHold {
+        hold: InstantRulesHold::take_from(notes_copies(), project_dir),
+        copied: false,
+    }
 }
 
 pub struct InstantRulesHold {
+    holds: &'static InstantRuleHolds,
     key: String,
 }
 
@@ -474,17 +552,20 @@ fn hold_key(project_dir: &Path) -> String {
 
 impl InstantRulesHold {
     pub(crate) fn take(project_dir: &Path) -> Self {
+        Self::take_from(instant_rule_holds(), project_dir)
+    }
+
+    fn take_from(holds: &'static InstantRuleHolds, project_dir: &Path) -> Self {
         let key = hold_key(project_dir);
-        *instant_rule_holds().lock().entry(key.clone()).or_default() += 1;
-        Self { key }
+        *holds.lock().entry(key.clone()).or_default() += 1;
+        Self { holds, key }
     }
 }
 
 impl Drop for InstantRulesHold {
     fn drop(&mut self) {
-        let holds = instant_rule_holds();
         {
-            let mut held = holds.lock();
+            let mut held = self.holds.lock();
             if let Some(count) = held.get_mut(&self.key) {
                 *count -= 1;
                 if *count == 0 {
@@ -492,7 +573,7 @@ impl Drop for InstantRulesHold {
                 }
             }
         }
-        holds.released.notify_waiters();
+        self.holds.released.notify_waiters();
     }
 }
 
@@ -507,16 +588,7 @@ pub fn instant_rules_running(project_dir: &Path) -> bool {
 }
 
 pub async fn instant_rules_finished(project_dir: &Path) {
-    let key = hold_key(project_dir);
-    let holds = instant_rule_holds();
-    loop {
-        let mut released = std::pin::pin!(holds.released.notified());
-        released.as_mut().enable();
-        if !holds.is_held(&key) {
-            return;
-        }
-        released.await;
-    }
+    instant_rule_holds().finished(project_dir).await;
 }
 
 /// The Instant queue keeps the folder until the returned run finishes, since
@@ -1177,6 +1249,10 @@ impl AutomationHost for GpuiAutomationHost {
         if ctx.image_path.is_some() {
             tracing::info!(path = %project.display(), "automation: deleting screenshot");
             return ui(UiRequest::DeleteScreenshot(project)).await;
+        }
+        notes_copies().finished(&project).await;
+        if notes_not_copied().contains(&hold_key(&project)) {
+            return Err(NOTES_NOT_COPIED.into());
         }
         crate::library::ensure_not_recording_in_progress(&project)?;
         crate::library::ensure_not_open_in_editor(&project)?;

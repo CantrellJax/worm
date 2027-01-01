@@ -13,6 +13,7 @@ on:
       - apps/cli/**
       - apps/cloud/**
       - packages/feedback-widget/**
+      - crates/automation/**
       - crates/cloud-sharing/**
       - crates/fork-brand/**
       - crates/fork-cli-shim/**
@@ -22,6 +23,8 @@ on:
       - scripts/build-desktop-binaries*
       - scripts/build-macos-packages*
       - scripts/bundle-ux-walk*
+      - scripts/upstream-sync*
+      - scripts/ux-walk-check*
       - vendor/ux-walk/**
       - .github/workflows/ux-walk-*.yml
   push:
@@ -31,6 +34,7 @@ on:
       - apps/cli/**
       - apps/cloud/**
       - packages/feedback-widget/**
+      - crates/automation/**
       - crates/cloud-sharing/**
       - crates/fork-brand/**
       - crates/fork-cli-shim/**
@@ -40,6 +44,8 @@ on:
       - scripts/build-desktop-binaries*
       - scripts/build-macos-packages*
       - scripts/bundle-ux-walk.mjs
+      - scripts/upstream-sync*
+      - scripts/ux-walk-check*
       - vendor/ux-walk/**
 
 permissions:
@@ -84,6 +90,19 @@ jobs:
       - run: npm ci --ignore-scripts --prefix packages/feedback-widget
       - run: npm ci --ignore-scripts --prefix apps/cloud
       - run: npm run check --prefix packages/feedback-widget
+  upstream-sync:
+    needs: canonical
+    if: needs.canonical.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test scripts/upstream-sync.test.mjs scripts/ux-walk-check.test.mjs
   library-contract:
     needs: canonical
     if: needs.canonical.outputs.ok == 'true'
@@ -126,7 +145,8 @@ jobs:
   native:
     needs: [canonical, library-contract]
     if: needs.canonical.outputs.ok == 'true' && needs.library-contract.result == 'success'
-    runs-on: ${{ fromJSON((github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository) && '["macos-15"]' || vars.NATIVE_RUNS_ON || '["macos-15"]') }}
+    # Code nobody here has read (a fork's pull request, the daily upstream update) runs on GitHub's machine, never on ours.
+    runs-on: ${{ fromJSON(((github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository) || (github.head_ref || github.ref_name) == 'upkeep/cap-upstream') && '["macos-15"]' || vars.NATIVE_RUNS_ON || '["macos-15"]') }}
     timeout-minutes: 90
     env:
       CARGO_BUILD_JOBS: '2'
@@ -195,6 +215,9 @@ jobs:
           cargo +1.95.0 test --locked -p fork-brand
           cargo +1.95.0 test --locked -p fork-cli-shim
           cargo +1.95.0 test --locked -p cap --bin cap walk::tests
+          cargo +1.95.0 test --locked -p cap --bin cap automation::tests
+          cargo +1.95.0 test --locked -p cap --test fork_commands
+          cargo +1.95.0 test --locked -p cap-automation
       - name: Exercise the native walk processor
         run: |
           command -v ffmpeg >/dev/null || brew install ffmpeg
@@ -236,6 +259,9 @@ jobs:
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui ux_walk_items::
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui ux_walk::external::tests
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui deeplink::tests::parses_outside_walk_actions
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui deeplink::walk::tests
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui main_window::ux_walk::tests
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui automation::tests
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui session::
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui app_windows::tests::defaults_exclude_our_windows_with_the_instant_camera_carve_out
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui app_windows::tests::default_exclusion_titles_line_up_with_the_table

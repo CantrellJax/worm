@@ -126,6 +126,7 @@ fn rules_saved_before_automations_ran_are_switched_off_at_the_first_launch() {
     for rule in expected["automations"]["rules"].as_array_mut().unwrap() {
         rule["enabled"] = false.into();
     }
+    expected["automations"]["forkRunsRules"] = true.into();
     let saved = settings.saved();
     assert_eq!(saved["automations"], expected["automations"]);
     assert_eq!(saved["general_settings"], expected["general_settings"]);
@@ -146,6 +147,47 @@ fn a_rule_switched_on_again_stays_on_at_the_next_launch() {
     assert!(settings.launch());
 
     assert_eq!(settings.running(), Some(vec!["delete".to_string()]));
+}
+
+/// 0.6.4 keeps the record of the first switch-off, and replaces the rules as a whole.
+#[test]
+fn rules_0_6_4_saves_after_a_downgrade_are_switched_off_again() {
+    for first in [Some(settings_from_0_6_4()), None] {
+        let settings = SavedSettings::new(first);
+        assert!(settings.launch());
+        crate::store::dismiss_automations_switched_off();
+
+        assert!(crate::store::set_store_value(
+            "automations",
+            settings_from_0_6_4()["automations"].clone()
+        ));
+        assert_eq!(settings.running(), None, "nothing runs before the launch");
+
+        assert!(settings.launch());
+        assert_eq!(settings.running(), Some(Vec::new()));
+        assert_eq!(crate::store::automations_switched_off(), 2);
+
+        settings.switch_on("delete");
+        assert!(settings.launch());
+        assert_eq!(settings.running(), Some(vec!["delete".to_string()]));
+    }
+}
+
+#[test]
+fn the_notice_never_counts_more_rules_than_there_are() {
+    let settings = SavedSettings::new(Some(settings_from_0_6_4()));
+    assert!(settings.launch());
+    assert!(crate::store::set_store_value(
+        "automations",
+        settings_from_0_6_4()["automations"].clone()
+    ));
+    assert!(settings.launch());
+    assert_eq!(crate::store::automations_switched_off(), 3);
+
+    let mut rules = crate::store::automations();
+    rules.rules.truncate(1);
+    assert!(crate::store::set_automations(&rules));
+    assert_eq!(crate::store::automations_switched_off(), 1);
 }
 
 #[test]
@@ -768,6 +810,37 @@ async fn delete_never_touches_a_recording_still_being_recorded() {
         Err(tr::dialog::delete_recording::recording_active().to_string())
     );
     assert!(project.join("recording-meta.json").is_file());
+}
+
+#[tokio::test]
+async fn delete_waits_for_notes_and_keeps_a_recording_they_could_not_copy() {
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    let host = GpuiAutomationHost::default();
+    let ctx = TriggerContext::new().with_project_path(project.clone());
+    let hold = hold_for_notes(&project);
+    let mut deletion = std::pin::pin!(host.delete_local_files(&ctx));
+    assert!(futures_util::poll!(&mut deletion).is_pending());
+
+    // The notes engine is not there in a test, so the copy fails.
+    assert!(crate::ux_walk::notes::process(Path::new("/missing.json"), hold).is_err());
+    assert_eq!(deletion.await, Err(NOTES_NOT_COPIED.to_string()));
+    assert!(project.join("recording-meta.json").is_file());
+
+    drop(hold_for_notes(&project));
+    assert_eq!(
+        host.delete_local_files(&ctx).await,
+        Err(NOTES_NOT_COPIED.to_string()),
+        "a copy nobody reported was not made"
+    );
+
+    hold_for_notes(&project).copied();
+    let _live = crate::library::RecordingInProgress::begin(&project);
+    assert_eq!(
+        host.delete_local_files(&ctx).await,
+        Err(tr::dialog::delete_recording::recording_active().to_string()),
+        "a later copy lets the rule go on"
+    );
 }
 
 #[tokio::test]

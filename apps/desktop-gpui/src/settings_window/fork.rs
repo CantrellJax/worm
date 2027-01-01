@@ -394,6 +394,7 @@ impl SettingsWindow {
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let project = path.clone();
+            let hold = crate::automation::hold_for_notes(&project);
             let journal = cx
                 .background_executor()
                 .spawn(async move { crate::ux_walk::notes::for_recording(&project) })
@@ -418,7 +419,7 @@ impl SettingsWindow {
             };
             let result = cx
                 .background_executor()
-                .spawn(async move { crate::ux_walk::notes::process(&file) })
+                .spawn(async move { crate::ux_walk::notes::process(&file, hold) })
                 .await;
             this.update_in(cx, |this, window, cx| {
                 this.finish_recording_notes(path, result, window, cx)

@@ -7,7 +7,7 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 
-use super::{MainWindow, Mode, TargetType};
+use super::{MainWindow, Mode, RecordingStartPermit, TargetType};
 use crate::{
     app_windows,
     mode_choice::ModeChoice,
@@ -815,8 +815,11 @@ impl MainWindow {
             .filter(|url| !url.is_empty())
             .map(web_page)
             .transpose()?;
-        if self.diatribe_blocked(cx) || self.walk.opening {
-            return Err("Another recording is in progress. Finish it, then try again.".into());
+        if let Some(reason) = external_start_blocked(
+            self.deep_link_start.as_ref(),
+            self.diatribe_blocked(cx) || self.walk.opening,
+        ) {
+            return Err(reason);
         }
         match mode {
             external::Mode::Diatribe => Ok(None),
@@ -1466,10 +1469,36 @@ impl MainWindow {
     }
 }
 
+/// Why an outside start cannot begin now. A link's question holds the recorder like a recording
+/// does, but nothing is being recorded yet.
+fn external_start_blocked(start: Option<&RecordingStartPermit>, busy: bool) -> Option<String> {
+    if start.is_some_and(|start| start.0.asking.get()) {
+        return Some(format!(
+            "{} is already asking about another recording. Answer that first, then try again.",
+            fork_brand::APP_NAME
+        ));
+    }
+    busy.then(|| "Another recording is in progress. Finish it, then try again.".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::devices::MicrophoneOption;
+
+    #[test]
+    fn an_outside_start_is_told_whether_a_question_or_a_recording_is_in_the_way() {
+        let permit = RecordingStartPermit::prepare(Phase::Idle, false, false).unwrap();
+        let blocked = |busy| external_start_blocked(Some(&permit), busy).unwrap_or_default();
+        permit.ask();
+        let question = blocked(true);
+        assert!(question.contains("already asking"), "{question}");
+        assert!(!question.contains("in progress"), "{question}");
+        permit.answered();
+        assert!(blocked(true).contains("Another recording is in progress"));
+        assert_eq!(blocked(false), "");
+        assert!(external_start_blocked(None, true).is_some());
+    }
 
     fn microphone(name: &str) -> MicrophoneOption {
         MicrophoneOption {
