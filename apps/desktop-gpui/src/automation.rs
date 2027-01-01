@@ -491,8 +491,9 @@ fn notes_copies() -> &'static InstantRuleHolds {
     COPIES.get_or_init(InstantRuleHolds::new)
 }
 
-/// Recordings whose notes were wanted and could not be copied. No rule deletes those while the app
-/// runs; the list is not saved.
+/// Recordings whose notes were wanted and could not be copied. No rule deletes those. The file
+/// [`NOTES_MARK`] in the recording says the same after a restart; this list also covers a
+/// recording whose folder could not take the file.
 fn notes_not_copied() -> std::sync::MutexGuard<'static, HashSet<String>> {
     static NOT_COPIED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     NOT_COPIED
@@ -503,9 +504,40 @@ fn notes_not_copied() -> std::sync::MutexGuard<'static, HashSet<String>> {
 
 const NOTES_NOT_COPIED: &str = "Notes could not be copied, so the recording was kept.";
 
+/// The notes engine leaves this file out of its copy (`ux-walk/native-walk.mjs`).
+const NOTES_MARK: &str = ".notes-not-copied";
+
+fn save_notes_mark(project: &Path) -> std::io::Result<()> {
+    match std::fs::File::create_new(project.join(NOTES_MARK)) {
+        Ok(file) => file.sync_all()?,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    #[cfg(unix)]
+    std::fs::File::open(project)?.sync_all()?;
+    Ok(())
+}
+
+fn clear_notes_mark(project: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(project.join(NOTES_MARK)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// A mark that cannot be checked counts as there: the recording is kept.
+pub fn notes_copy_missing(project: &Path) -> bool {
+    notes_not_copied().contains(&hold_key(project))
+        || match project.join(NOTES_MARK).symlink_metadata() {
+            Ok(_) => true,
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        }
+}
+
 /// Dropped without [`NotesHold::copied`], the copy counts as failed.
 pub struct NotesHold {
     hold: InstantRulesHold,
+    project: PathBuf,
     copied: bool,
 }
 
@@ -519,17 +551,28 @@ impl Drop for NotesHold {
     /// Runs before `hold` is released, so a waiting rule finds the outcome.
     fn drop(&mut self) {
         let mut failed = notes_not_copied();
-        if self.copied {
+        let saved = if self.copied {
             failed.remove(&self.hold.key);
+            clear_notes_mark(&self.project)
         } else {
             failed.insert(self.hold.key.clone());
+            save_notes_mark(&self.project)
+        };
+        if let Err(error) = saved {
+            tracing::warn!(%error, copied = self.copied, "could not update the notes mark");
         }
     }
 }
 
+/// Marks the recording before the copy starts, so quitting halfway leaves it marked.
 pub fn hold_for_notes(project_dir: &Path) -> NotesHold {
+    let hold = InstantRulesHold::take_from(notes_copies(), project_dir);
+    if let Err(error) = save_notes_mark(project_dir) {
+        tracing::warn!(%error, "could not save the notes mark");
+    }
     NotesHold {
-        hold: InstantRulesHold::take_from(notes_copies(), project_dir),
+        hold,
+        project: project_dir.to_path_buf(),
         copied: false,
     }
 }
@@ -1251,7 +1294,7 @@ impl AutomationHost for GpuiAutomationHost {
             return ui(UiRequest::DeleteScreenshot(project)).await;
         }
         notes_copies().finished(&project).await;
-        if notes_not_copied().contains(&hold_key(&project)) {
+        if notes_copy_missing(&project) {
             return Err(NOTES_NOT_COPIED.into());
         }
         crate::library::ensure_not_recording_in_progress(&project)?;
@@ -2054,4 +2097,4 @@ fn apply_body_template(template: &str, ctx: &TriggerContext) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

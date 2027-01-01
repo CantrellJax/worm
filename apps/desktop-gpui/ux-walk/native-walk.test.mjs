@@ -88,6 +88,18 @@ test("refuses an active or aborted native capture before touching media", async 
 	assert.equal(fs.existsSync(path.join(f.directory, "media")), false);
 });
 
+test("the copy for notes leaves the app's not-copied mark behind", (t) => {
+	const f = fixture(t);
+	const mark = path.join(f.source, ".notes-not-copied");
+	fs.writeFileSync(mark, "");
+	const snapshot = snapshotNativeWalk(f.file);
+	assert.deepEqual(fs.readdirSync(snapshot).sort(), [
+		"recording-meta.json",
+		"source.mp4",
+	]);
+	assert.equal(fs.existsSync(mark), true);
+});
+
 test("snapshots once and preserves original project plus journal on export failure", async (t) => {
 	const f = fixture(t);
 	const snapshot = snapshotNativeWalk(f.file);

@@ -977,7 +977,7 @@ impl ScreenshotEditorWindow {
         ) else {
             return;
         };
-        if let Some(value) = parse_value(&input.read(cx).text()) {
+        if let Some(value) = ui::parse_number(&input.read(cx).text()) {
             self.set_panel_value(slider, value, window, cx);
         }
         self.refresh_value_text(cx);
@@ -1961,25 +1961,9 @@ impl ScreenshotEditorWindow {
     }
 }
 
-/// A typed slider value: a finite number, else nothing (the value stays).
-fn parse_value(text: &str) -> Option<f64> {
-    text.trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn typed_values_take_numbers_only() {
-        assert_eq!(parse_value(" 88 "), Some(88.));
-        assert_eq!(parse_value("999"), Some(999.));
-        assert_eq!(parse_value("abc"), None);
-        assert_eq!(parse_value("NaN"), None);
-    }
 
     #[test]
     fn the_image_slides_half_a_panel_into_place() {
