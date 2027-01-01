@@ -38,7 +38,9 @@ jobs:
           }
           tip "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" base
           tip https://github.com/CapSoftware/Cap.git upstream
-  # Runs upstream's code. It can only read, and hands over git objects or a log.
+  # Runs upstream's code. It can only read, and hands over git objects, a log or nothing. Whatever it
+  # leaves behind is untrusted, so no other job takes outputs, caches or files from it, except through
+  # `upstream-sync.sh fetch`.
   merge:
     needs: canonical
     if: needs.canonical.outputs.ok == 'true'
@@ -58,6 +60,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
+          # It would be saved after upstream's code ran, for other workflows on main to restore.
+          no-cache: true
       - name: Install the pinned Rust toolchains
         run: |
           rustup toolchain install --profile minimal
@@ -74,7 +78,7 @@ jobs:
         with:
           name: upstream-merge
           path: ${{ runner.temp }}/upstream-merge
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 3
   # Holds the token that can write, and runs only this repository's main.
   publish:
@@ -85,16 +89,19 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
-      actions: write
+      actions: read
+    outputs:
+      pushed: ${{ steps.proposal.outputs.pushed }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.canonical.outputs.base }}
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
-        with:
-          name: upstream-merge
-          path: ${{ runner.temp }}/upstream-merge
+      - name: Take the two files the merge job may hand over
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/upstream-sync.sh fetch "$RUNNER_TEMP/upstream-merge"
       - name: Propose the merge, or say on an issue why it needs a person
         id: proposal
         env:
@@ -103,8 +110,15 @@ jobs:
           BASE_SHA: ${{ needs.canonical.outputs.base }}
           UPSTREAM_SHA: ${{ needs.canonical.outputs.upstream }}
         run: scripts/upstream-sync.sh publish "$RUNNER_TEMP/upstream-merge"
+  dispatch:
+    needs: publish
+    if: needs.publish.outputs.pushed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
       - name: Dispatch checks for the update branch
-        if: steps.proposal.outputs.pushed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run ux-walk-check.yml --repo "$GITHUB_REPOSITORY" --ref upkeep/cap-upstream

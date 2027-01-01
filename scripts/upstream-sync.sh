@@ -4,6 +4,8 @@
 #   upstream-sync.sh merge DIR    Merges onto the sync branch as a real merge commit and checks it.
 #                                 Runs upstream's code, so it needs no token and uses none. Leaves
 #                                 DIR/merge.bundle, or DIR/checks.log when a check fails.
+#   upstream-sync.sh fetch DIR    Creates DIR with those files from this run's upstream-merge artifact,
+#                                 never unpacking it: see upstream-sync-handoff.py.
 #   upstream-sync.sh publish DIR  Runs nothing from upstream, and takes DIR as untrusted. Plans the
 #                                 merge again itself; a conflict a person has to settle opens the
 #                                 issue, or updates the one that is open. Otherwise checks that the
@@ -24,6 +26,7 @@ SYNC_BRANCH="${SYNC_BRANCH:-upkeep/cap-upstream}"
 LABEL="upstream-conflict"
 BOT_NAME="github-actions[bot]"
 BOT_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+ZIP_LIMIT=$((40 * 1024 * 1024))
 LOCKFILES=(Cargo.lock apps/desktop-gpui/Cargo.lock bun.lock)
 
 mode="${1:-plan}"
@@ -32,14 +35,33 @@ case "$mode" in
 merge)
 	unset GH_TOKEN GITHUB_TOKEN
 	;;
-publish | plan) ;;
+fetch | publish | plan) ;;
 *)
-	echo "usage: upstream-sync.sh [merge DIR | publish DIR]" >&2
+	echo "usage: upstream-sync.sh [merge DIR | fetch DIR | publish DIR]" >&2
 	exit 2
 	;;
 esac
+if [ "$mode" = fetch ]; then
+	mkdir "${handoff:?usage: upstream-sync.sh fetch DIR}"
+	# A run that is started again keeps the artifacts of its earlier attempts, so the newest counts.
+	artifacts="repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts?name=upstream-merge&per_page=100"
+	artifact="$(gh api "$artifacts" | jq -r '[.artifacts[] | select(.name == "upstream-merge" and (.expired | not))] | max_by(.id) | .id // empty')"
+	if [ -z "$artifact" ]; then
+		echo "The merge step handed nothing over."
+		exit 0
+	fi
+	[[ "$artifact" =~ ^[0-9]+$ ]] || exit 1
+	scratch="$(mktemp -d)"
+	trap 'rm -rf "$scratch"' EXIT
+	if ! gh api "repos/$GH_REPO/actions/artifacts/$artifact/zip" | head -c "$ZIP_LIMIT" >"$scratch/handoff.zip"; then
+		echo "::error::Could not download what the merge step handed over, or it is too large."
+		exit 1
+	fi
+	python3 -I "$(dirname "${BASH_SOURCE[0]}")/upstream-sync-handoff.py" "$scratch/handoff.zip" "$handoff"
+	exit 0
+fi
 if [ "$mode" != plan ]; then
-	mkdir -p "${handoff:?usage: upstream-sync.sh [merge DIR | publish DIR]}"
+	mkdir -p "${handoff:?usage: upstream-sync.sh [merge DIR | fetch DIR | publish DIR]}"
 	handoff="$(cd "$handoff" && pwd)"
 fi
 
@@ -88,18 +110,22 @@ listed() {
 }
 
 is_lockfile() {
-	printf '%s\n' "${LOCKFILES[@]}" | grep -qxF -- "$1"
+	local lockfile
+	for lockfile in "${LOCKFILES[@]}"; do
+		if [ "$1" = "$lockfile" ]; then
+			return 0
+		fi
+	done
+	return 1
 }
 
 in_commit() {
 	git cat-file -e "$1:$2" 2>/dev/null
 }
 
-# Records what the merge step found; the publish step decides for itself.
-outcome() {
-	if [ "$mode" = merge ]; then
-		printf '%s\n' "$1" >"$handoff/outcome"
-	fi
+# A path upstream chose, made safe to show in a log line or a Markdown code span.
+shown() {
+	printf '%s' "$1" | LC_ALL=C tr '\000-\037\177`' '?'
 }
 
 git config merge.ours.driver true
@@ -115,7 +141,6 @@ fi
 short="$(git rev-parse --short=10 "$upstream")"
 if git merge-base --is-ancestor "$upstream" "$base"; then
 	echo "$BASE already contains upstream $short."
-	outcome contained
 	clear_report "\`$BASE\` now contains upstream $short."
 	exit 0
 fi
@@ -150,7 +175,6 @@ if [ -n "$person_conflicts" ]; then
 	count="$(printf '%s\n' "$person_conflicts" | wc -l | tr -d ' ')"
 	echo "::warning::Merging upstream $short conflicts in $count file(s)."
 	printf '%s\n' "$person_conflicts"
-	outcome conflict
 	report "Upstream merge needs a person: $count conflicted file(s)" \
 		"$(printf 'Merging upstream %s into `%s` (%s commits behind) conflicts in:\n\n%s\n\nMerge by hand as UPSTREAM-DEVELOPMENT.md describes. This issue is updated by each run and closes itself once the merge is clean or lands.' \
 			"$short" "$BASE" "$behind" "$(printf '%s\n' "$person_conflicts" | listed)")" \
@@ -184,16 +208,16 @@ if [ "$mode" = merge ]; then
 			git add -- "${LOCKFILES[@]}" &&
 			node --test scripts/fork-branding.test.mjs
 	}
-	if ! checks >"$handoff/checks.log" 2>&1; then
+	log="$(mktemp)"
+	trap 'rm -f "$log"' EXIT
+	if ! checks >"$log" 2>&1; then
 		echo "::warning::Upstream $short merges, but the lockfiles or the branding guard fail."
+		tail -c 100000 "$log" >"$handoff/checks.log"
 		tail -n 40 "$handoff/checks.log"
-		outcome checks-failed
 		exit 0
 	fi
-	rm -f "$handoff/checks.log"
 	git -c core.hooksPath=/dev/null commit --quiet -m "Merge upstream Cap main @ $short"
 	git bundle create --quiet "$handoff/merge.bundle" "refs/heads/$SYNC_BRANCH" "^$base" "^$upstream"
-	outcome merged
 	exit 0
 fi
 
@@ -224,8 +248,9 @@ if [ -n "$sync_sha" ] && [ -n "$open_pr" ]; then
 fi
 
 if [ -f "$handoff/checks.log" ]; then
-	# Upstream's code wrote this log, so it may not end the code block it is shown in.
-	log="$(tail -n 40 "$handoff/checks.log" | LC_ALL=C tr -d '\000-\010\013-\037' | LC_ALL=C cut -c1-400 | sed 's/```/~~~/g')"
+	# Upstream's code wrote this log, so only plain text of a bounded size is shown, and it may not
+	# end the code block it is shown in.
+	log="$(tail -n 40 "$handoff/checks.log" | LC_ALL=C tr -cd '\011\012\040-\176' | LC_ALL=C cut -c1-400 | sed 's/```/~~~/g')"
 	report "Upstream merge needs a person: a check fails" \
 		"$(printf 'Upstream %s merges into `%s`, but regenerating the lockfiles or `node --test scripts/fork-branding.test.mjs` fails:\n\n```\n%s\n```\n\nNothing was pushed.' \
 			"$short" "$BASE" "$log")" \
@@ -257,7 +282,7 @@ while IFS= read -r -d '' change && IFS= read -r -d '' path; do
 	if [[ "$path" == .github/workflows/* ]] && [ "$new_mode" = 000000 ] && ! in_commit "$base" "$path"; then
 		continue
 	fi
-	refuse "$path is not what merging gives."
+	refuse "$(shown "$path") is not what merging gives."
 done <"$differences"
 left_out=""
 planned_workflows="$(git ls-tree -r --name-only "$planned" -- .github/workflows)"
@@ -266,9 +291,9 @@ while IFS= read -r workflow; do
 		continue
 	fi
 	if in_commit "$incoming" "$workflow"; then
-		refuse "it adds $workflow."
+		refuse "it adds $(shown "$workflow")."
 	fi
-	left_out+="$workflow"$'\n'
+	left_out+="$(shown "$workflow")"$'\n'
 done <<<"$planned_workflows"
 left_out="${left_out%$'\n'}"
 
