@@ -376,8 +376,10 @@ mod tests {
         assert_eq!(answer("start", Some(0), true), (true, String::new()));
         let (started, overtaken) = answer("overtaken", Some(0), false);
         assert!(!started);
-        assert!(overtaken.contains("Something else began"), "{overtaken}");
-        assert!(!overtaken.contains("closed its question"), "{overtaken}");
+        assert_eq!(
+            overtaken,
+            "This start was called off before you pressed Start."
+        );
         let (_, declined) = answer("declined", Some(1), true);
         assert_eq!(declined, "You chose not to start it.");
         let (_, closed) = answer("closed", None, true);
