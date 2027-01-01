@@ -393,6 +393,14 @@ impl QueuedAction {
         )
     }
 
+    /// Links from other apps are not allowed. A walk's caller is waiting to hear it.
+    fn refused(self) {
+        #[cfg(feature = "ux-walk")]
+        if let Self::Walk(request) = self {
+            request.refused();
+        }
+    }
+
     fn dispatch(self, cx: &mut App) {
         #[cfg(target_os = "linux")]
         if crate::screenshot::CAPTURE_VISIBILITY.try_read().is_err() {
@@ -689,6 +697,9 @@ pub fn init(cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Ok((action, command, submitted_revision)) = gated.recv_async().await {
             if submitted_revision != crate::url_api::switch_revision() {
+                if !crate::url_api::allowed() {
+                    action.refused();
+                }
                 continue;
             }
             let stop_target = if let QueuedAction::Stop(request) = &action {
@@ -713,6 +724,7 @@ pub fn init(cx: &mut App) {
                 crate::url_api::Gate::Run => {}
                 crate::url_api::Gate::Drop => {
                     tracing::info!("URL scheme API is off; action dropped");
+                    action.refused();
                     continue;
                 }
                 crate::url_api::Gate::Ask => {
@@ -753,6 +765,7 @@ pub fn init(cx: &mut App) {
                     crate::url_api::remember_answer(allow);
                     if !allow {
                         tracing::info!("URL scheme API turned off from its prompt");
+                        action.refused();
                         continue;
                     }
                 }

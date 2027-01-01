@@ -213,7 +213,8 @@ pub fn requested_here(directory: &Path, id: &str, token: Option<&Token>) -> bool
 
 /// Holds an outside walk's id from the moment its link arrives, and answers its caller while the
 /// person decides. An id already in use is refused, so a repeated link cannot restart a walk or
-/// touch the one that has it. Dropped before the walk begins, the walk was refused.
+/// touch the one that has it. Dropped before it is settled, the question was interrupted: the
+/// app was hidden, the switch changed or the window closed before anyone answered.
 #[derive(Debug, PartialEq)]
 pub struct Permission {
     directory: PathBuf,
@@ -262,6 +263,14 @@ impl Permission {
         Ok(id)
     }
 
+    /// Links from other apps are off, or were just turned off in answer to the question.
+    pub fn refused(mut self) {
+        self.settle(&format!(
+            "{app} is not allowed to be controlled by other apps. Turn that on in {app} Settings → General → Automation.",
+            app = fork_brand::APP_NAME
+        ));
+    }
+
     pub fn failed(mut self, error: &str) {
         self.settle(error);
     }
@@ -291,8 +300,8 @@ impl Drop for Permission {
     fn drop(&mut self) {
         if !self.settled {
             self.settle(&format!(
-                "{app} is not allowed to be controlled by other apps. Turn that on in {app} Settings → General → Automation.",
-                app = fork_brand::APP_NAME
+                "{} closed its question before you answered, so this did not start. Try again.",
+                fork_brand::APP_NAME
             ));
         }
     }
@@ -358,10 +367,17 @@ mod tests {
         let started = read_in(&dir, "abc").expect("the caller can read it throughout");
         assert_eq!(started.step, "Opening a new Chrome window…");
 
-        drop(waiting("refused").unwrap());
-        let refused = read_in(&dir, "refused").unwrap();
-        assert_eq!(refused.state, State::Failed);
-        assert!(refused.error.unwrap().contains("not allowed"));
+        let answer = |id| {
+            let status = read_in(&dir, id).unwrap();
+            assert_eq!(status.state, State::Failed);
+            status.error.unwrap()
+        };
+        waiting("refused").unwrap().refused();
+        assert!(answer("refused").contains("not allowed"));
+        drop(waiting("interrupted").unwrap());
+        let interrupted = answer("interrupted");
+        assert!(interrupted.contains("before you answered"), "{interrupted}");
+        assert!(!interrupted.contains("not allowed"), "{interrupted}");
         std::fs::remove_dir_all(dir).ok();
     }
 

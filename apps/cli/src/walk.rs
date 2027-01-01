@@ -80,9 +80,7 @@ struct WalkStatus {
     format: OutputFormat,
 }
 
-/// How long the app has to write a walk's first status after the deep link is sent. Longer
-/// than any start: a missing file after this means the installed app predates `start_walk`
-/// or is not answering.
+/// How long a walk's status may be missing once the app is known to have it.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(250);
 
@@ -145,7 +143,8 @@ fn unknown(id: &str) -> String {
     format!("No walk with id {id}.")
 }
 
-/// How long the app honours a request (`REQUEST_LIFETIME` in the app's `external.rs`).
+/// How long the app honours a request (`REQUEST_LIFETIME` in the app's `external.rs`), and so the
+/// longest a start waits for its first answer: the app may still be opening.
 const REQUEST_LIFETIME: Duration = Duration::from_secs(90);
 
 /// The proof left for the app that this command, not a web page, asked for the walk. The app
@@ -194,11 +193,16 @@ impl Request {
         std::io::Write::write_all(&mut opened, request.token.as_bytes()).map_err(failed)?;
         Ok(request)
     }
+
+    /// Takes the request back. False when the app has already used it, so the walk is on its way.
+    fn withdraw(&self) -> bool {
+        std::fs::remove_file(&self.file).is_ok()
+    }
 }
 
 impl Drop for Request {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.file);
+        self.withdraw();
     }
 }
 
@@ -272,24 +276,49 @@ async fn start(args: WalkStart) -> Result<Value, String> {
         args.url.as_deref(),
         &request.token,
     ))?;
+    first_answer(&directory, &id, &request, Duration::from_secs(args.timeout)).await
+}
+
+/// Waits for the walk to record, or for its state when `timeout` is up. Giving up on an app that
+/// has not answered takes the request back first, so what this reports stays true: a walk it says
+/// did not start cannot start later without the person being asked.
+async fn first_answer(
+    directory: &Path,
+    id: &str,
+    request: &Request,
+    timeout: Duration,
+) -> Result<Value, String> {
     let begun = Instant::now();
-    let deadline = Duration::from_secs(args.timeout);
+    let answer_by = timeout.clamp(POLL, REQUEST_LIFETIME);
+    let mut taken: Option<Instant> = None;
     loop {
-        match read(&directory, &id) {
-            Some(status) if state(&status) != "starting" || begun.elapsed() >= deadline => {
+        match read(directory, id) {
+            Some(status) if state(&status) != "starting" || begun.elapsed() >= timeout => {
                 return match status["error"].as_str() {
                     Some(error) if state(&status) == "failed" => Err(error.to_string()),
                     _ => Ok(status),
                 };
             }
-            None if begun.elapsed() >= ANSWER_TIMEOUT.min(deadline.max(POLL)) => {
-                return Err(
-                    "The app did not answer. Update it to a build with outside walks, and check that it can open."
-                        .into(),
-                );
-            }
-            _ => tokio::time::sleep(POLL).await,
+            Some(_) => {}
+            None => match taken {
+                Some(since) if since.elapsed() >= ANSWER_TIMEOUT => {
+                    return Err(format!(
+                        "The app took the request but has not said what became of it. Look at the app, or ask again with `walk status {id}`."
+                    ));
+                }
+                None if begun.elapsed() >= answer_by => {
+                    if request.withdraw() {
+                        return Err(
+                            "The app did not answer, so the walk was not started. Update it to a build with outside walks, and check that it can open."
+                                .into(),
+                        );
+                    }
+                    taken = Some(Instant::now());
+                }
+                _ => {}
+            },
         }
+        tokio::time::sleep(POLL).await;
     }
 }
 
@@ -458,6 +487,50 @@ mod tests {
         assert_ne!(again.token, request.token);
         drop((request, other, again));
         assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 0);
+    }
+
+    fn answer(directory: &Path, state: &str) {
+        std::fs::write(
+            directory.join("run-1.json"),
+            json!({ "id": "run-1", "state": state, "step": "", "error": null }).to_string(),
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_app_that_never_answers_cannot_start_the_walk_later() {
+        let scratch = tempfile::tempdir().unwrap();
+        let request = Request::leave(scratch.path(), "run-1").unwrap();
+        let error = first_answer(scratch.path(), "run-1", &request, Duration::ZERO)
+            .await
+            .unwrap_err();
+        assert!(error.contains("did not answer"), "{error}");
+        assert!(!request.file.exists());
+    }
+
+    #[tokio::test]
+    async fn a_walk_the_app_took_is_not_reported_as_unanswered() {
+        let scratch = tempfile::tempdir().unwrap();
+        let request = Request::leave(scratch.path(), "run-1").unwrap();
+        std::fs::remove_file(&request.file).unwrap();
+        let waiting = first_answer(scratch.path(), "run-1", &request, Duration::ZERO);
+        tokio::pin!(waiting);
+        // Long past the timeout, the app has taken the request and is about to say so.
+        assert!(
+            tokio::time::timeout(POLL * 3, &mut waiting).await.is_err(),
+            "still waiting for the app's word"
+        );
+        answer(scratch.path(), "recording");
+        assert_eq!(waiting.await.unwrap()["state"], "recording");
+    }
+
+    #[tokio::test]
+    async fn a_question_still_open_at_the_timeout_returns_the_state_as_it_stands() {
+        let scratch = tempfile::tempdir().unwrap();
+        let request = Request::leave(scratch.path(), "run-1").unwrap();
+        answer(scratch.path(), "starting");
+        let status = first_answer(scratch.path(), "run-1", &request, Duration::ZERO).await;
+        assert_eq!(status.unwrap()["state"], "starting");
     }
 
     #[test]

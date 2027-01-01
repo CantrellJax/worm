@@ -67,6 +67,12 @@ impl Request {
         }
     }
 
+    pub(super) fn refused(self) {
+        if let Ok(permission) = self.permission {
+            permission.refused();
+        }
+    }
+
     pub(super) fn start(self, cx: &mut App) -> Result<(), String> {
         let Self {
             mode,
