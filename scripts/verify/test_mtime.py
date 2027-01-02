@@ -142,6 +142,32 @@ class CacheTest(unittest.TestCase):
         self.commit("vendor: two")
         self.assertIn("Compiling a ", self.ci_build("b").stderr)
 
+    def test_file_removed_from_a_crate_outside_the_workspace_reruns_its_build_script(self):
+        # The ledger only covers workspace members, not vendored crates.
+        for name, build in (
+            ("watched", 'fn main() { println!("cargo:rerun-if-changed=vendor"); }\n'),
+            ("plain", "fn main() {}\n"),
+        ):
+            self.write(f"{name}/Cargo.toml", FILES["a/Cargo.toml"].replace('"a"', f'"{name}"'))
+            self.write(f"{name}/src/lib.rs", "")
+            self.write(f"{name}/build.rs", build)
+            self.write(f"{name}/vendor/one.c", "int one;\n")
+            self.write(f"{name}/vendor/two.c", "int two;\n")
+        self.write("Cargo.toml", FILES["Cargo.toml"].replace("[workspace]", '[workspace]\nexclude = ["watched", "plain"]'))
+        self.write(
+            "b/Cargo.toml",
+            FILES["b/Cargo.toml"] + 'watched = { path = "../watched" }\nplain = { path = "../plain" }\n',
+        )
+        self.commit("vendored crates")
+        self.assertEqual(self.ci_build("b").returncode, 0)
+        self.assertNotIn("Compiling", self.ci_build("b").stderr)
+        for name in ("watched", "plain"):
+            (self.root / name / "vendor/one.c").unlink()
+            self.commit(f"{name}: one removed")
+            result = self.ci_build("b")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"Compiling {name} ", result.stderr)
+
     def test_cache_without_ledger_rebuilds_workspace_crates(self):
         self.assertEqual(self.ci_build("b", "c").returncode, 0)
         (self.root / "target/ci-verify/verify-unit-sources.json").unlink()

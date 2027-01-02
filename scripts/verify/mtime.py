@@ -200,6 +200,13 @@ def parents(paths):
     return found
 
 
+def package_manifest(path):
+    while path := posixpath.dirname(path):
+        if os.path.isfile(manifest := posixpath.join(path, "Cargo.toml")):
+            return manifest
+    return None
+
+
 def set_old(path):
     # Each path gets a time of its own. For a build script without
     # rerun-if-changed, cargo records the name of the newest file in the
@@ -253,8 +260,13 @@ def main():
             continue
         unchanged = blob != "dirty" and (saved is None or saved.get(path) == blob)
         (same if unchanged else changed).add(path)
+    # A removed file leaves nothing newer behind. Its directories and the
+    # manifest of its package stay new instead, so a build script that watches
+    # either of them runs again.
+    removed = set(saved or ()) - current.keys()
+    new = changed | {m for m in map(package_manifest, removed) if m}
     # rerun-if-changed on a directory also reads the directory's own time.
-    for path in same | (parents(same) - parents(changed)):
+    for path in (same - new) | (parents(same) - parents(new | removed)):
         set_old(path)
     print(f"{len(same)} files unchanged since the cached build, {len(changed)} changed or new")
     mark_start(target)
