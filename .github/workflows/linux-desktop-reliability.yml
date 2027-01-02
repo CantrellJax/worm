@@ -1043,25 +1043,31 @@ jobs:
           fi
           ls -la /dev/dri
 
-      # niri-test-binary.yml saves this on main. Without it, or when the folder
+      # niri-test-binary.yml saves this on main. Without it, or when its inputs
       # changed, the next step compiles niri.
       - name: Restore the compiled niri
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/niri
-          key: niri-test-binary-${{ hashFiles('scripts/linux-desktop-harness/niri-image/**') }}-
-          restore-keys: niri-test-binary-${{ hashFiles('scripts/linux-desktop-harness/niri-image/**') }}-
+          key: niri-test-binary-${{ hashFiles('scripts/linux-desktop-harness/niri-image/**', 'scripts/linux-desktop-harness/arch.Dockerfile') }}-
+          restore-keys: niri-test-binary-${{ hashFiles('scripts/linux-desktop-harness/niri-image/**', 'scripts/linux-desktop-harness/arch.Dockerfile') }}-
 
       # The hosted runner can build v4l2loopback; Blacksmith's kernel cannot.
+      # Neither stops the other's tests: the camera step reports its own packages.
       - name: niri image, and the camera test's packages beside it
+        id: setup
         timeout-minutes: 20
         run: |
           APT_ATTEMPT_SECONDS=120 APT_INSTALL_RECOMMENDS=1 bash .github/actions/install-desktop-deps/apt-install.sh \
             "linux-headers-$(uname -r)" v4l2loopback-dkms xvfb xdotool ffmpeg dbus \
             libasound2-plugins libegl1 libpipewire-0.3-0t64 libxkbcommon-x11-0 & packages=$!
-          sudo bash scripts/linux-desktop-harness/pull-arch-base.sh
-          sudo bash scripts/linux-desktop-harness/niri-image/build.sh "$RUNNER_TEMP/niri"
-          wait "$packages"
+          niri=0
+          {
+            sudo bash scripts/linux-desktop-harness/pull-arch-base.sh &&
+              sudo bash scripts/linux-desktop-harness/niri-image/build.sh "$RUNNER_TEMP/niri"
+          } || niri=$?
+          if wait "$packages"; then echo "camera-packages=installed" >>"$GITHUB_OUTPUT"; fi
+          exit "$niri"
 
       # The runner's Hyper-V display (card1, Virtual-1) is a second output; with
       # two, the screen-share dialog waits for a pick the harness never makes.
@@ -1094,7 +1100,11 @@ jobs:
           grep -q "negotiated DMA-BUF frames" "$RUNNER_TEMP/out/niri/cap.log"
 
       - name: X11 recording with a camera
+        if: ${{ !cancelled() }}
+        env:
+          PACKAGES: ${{ steps.setup.outputs.camera-packages }}
         run: |
+          [[ "$PACKAGES" == installed ]] || { echo "::error::the camera test's packages did not install"; exit 1; }
           chmod +x "$RUNNER_TEMP/build/cap-gpui"
           # Each format Cap's Linux camera path converts: packed YUYV, NV12 and
           # MJPEG (decoded before use).

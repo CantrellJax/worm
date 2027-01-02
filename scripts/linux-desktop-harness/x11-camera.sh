@@ -11,6 +11,12 @@ if [[ -z ${X11_CAMERA_BUS:-} ]]; then
   exec env X11_CAMERA_BUS=1 dbus-run-session -- bash "$0" "$@"
 fi
 bin=$1 libs=$2 out=$3
+# Without this, a library the machine lacks shows only as Cap never starting.
+missing=$(LD_LIBRARY_PATH=$libs ldd "$bin" | awk '/not found/ { print $1 }' | sort -u | tr '\n' ' ') || exit 2
+if [[ -n $missing ]]; then
+  echo "x11-camera: no installed package provides: $missing" >&2
+  exit 2
+fi
 # shellcheck source=panics.sh
 source "$(dirname "$0")/panics.sh"
 mkdir -p "$out" && : >"$out/result.txt" || { echo "x11-camera: cannot write to $out" >&2; exit 2; }

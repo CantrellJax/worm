@@ -1,7 +1,7 @@
 name: niri test binary
 
 # Compiles the patched niri that "Linux desktop reliability" records on, every
-# day against Arch's current packages and whenever its folder changes, so pull
+# day against Arch's current packages and whenever its inputs change, so pull
 # requests do not spend five minutes compiling it. They can only read the
 # cache main saves here.
 
@@ -41,4 +41,4 @@ jobs:
       - uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/niri
-          key: niri-test-binary-${{ hashFiles('scripts/linux-desktop-harness/niri-image/**') }}-${{ github.run_id }}
+          key: niri-test-binary-${{ hashFiles('scripts/linux-desktop-harness/niri-image/**', 'scripts/linux-desktop-harness/arch.Dockerfile') }}-${{ github.run_id }}-${{ github.run_attempt }}
