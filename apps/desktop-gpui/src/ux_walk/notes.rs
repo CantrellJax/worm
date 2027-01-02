@@ -105,6 +105,19 @@ pub fn journal_id(directory: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// The journal of a recording that has just begun, and the hold that keeps the recording until
+/// its notes are copied. The recording is marked before the journal exists, so there is no
+/// journal without a mark wherever the app stops.
+pub fn begin(
+    request: Request,
+    project: &Path,
+    started_at_ms: u64,
+) -> (NotesHold, Result<Journal, String>) {
+    let hold = crate::automation::hold_for_recording(project, &journal_id(&request.directory));
+    let journal = Journal::begin(request, project.to_path_buf(), started_at_ms);
+    (hold, journal)
+}
+
 /// A completed notes journal for a recording made earlier, ready to process, with the hold that
 /// keeps the recording until its copy is made. The library links the recording to these notes
 /// from now on.

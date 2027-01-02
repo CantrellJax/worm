@@ -491,6 +491,12 @@ fn notes_copies() -> &'static InstantRuleHolds {
     COPIES.get_or_init(InstantRuleHolds::new)
 }
 
+/// Recordings being recorded with notes on, from before their journal exists until Stop.
+fn notes_recordings() -> &'static InstantRuleHolds {
+    static RECORDINGS: OnceLock<InstantRuleHolds> = OnceLock::new();
+    RECORDINGS.get_or_init(InstantRuleHolds::new)
+}
+
 /// Recordings whose notes are wanted and not copied, with the ids of the journals that want
 /// them. No rule deletes those. The file [`NOTES_MARK`] in the recording says the same after a
 /// restart; this list also covers a recording whose folder could not take the file.
@@ -577,6 +583,7 @@ pub fn notes_copy_failed(project: &Path) -> bool {
 
 /// Dropped without [`NotesHold::copied`], the copy counts as failed.
 pub struct NotesHold {
+    recording: Option<InstantRulesHold>,
     hold: InstantRulesHold,
     project: PathBuf,
     journal: String,
@@ -587,6 +594,13 @@ pub struct NotesHold {
 impl NotesHold {
     pub fn copied(mut self) {
         self.copied = true;
+    }
+
+    /// The recording ended and its copy comes next. Another try at a mark that could not be
+    /// saved while recording.
+    pub fn stopped(&mut self) {
+        self.recording = None;
+        self.mark();
     }
 
     fn mark(&mut self) {
@@ -640,6 +654,7 @@ pub fn hold_for_notes(project_dir: &Path, journal: &str) -> NotesHold {
         .or_default()
         .push(journal.to_string());
     let mut hold = NotesHold {
+        recording: None,
         hold,
         project: project_dir.to_path_buf(),
         journal: journal.to_string(),
@@ -647,6 +662,15 @@ pub fn hold_for_notes(project_dir: &Path, journal: &str) -> NotesHold {
         copied: false,
     };
     hold.mark();
+    hold
+}
+
+/// [`hold_for_notes`] for a recording that has just begun. Until [`NotesHold::stopped`], rules
+/// that delete it are refused instead of waiting for it to end.
+pub fn hold_for_recording(project_dir: &Path, journal: &str) -> NotesHold {
+    let recording = InstantRulesHold::take_from(notes_recordings(), project_dir);
+    let mut hold = hold_for_notes(project_dir, journal);
+    hold.recording = Some(recording);
     hold
 }
 
@@ -660,6 +684,7 @@ pub fn hold_for_missing_copy(project_dir: &Path, journal: &str) -> Option<NotesH
         .or_else(|| notes_not_copied().get(&hold.key).cloned())
         .is_some_and(|journals| journals.iter().any(|waiting| waiting == journal));
     waiting.then(|| NotesHold {
+        recording: None,
         hold,
         project: project_dir.to_path_buf(),
         journal: journal.to_string(),
@@ -1383,6 +1408,9 @@ impl AutomationHost for GpuiAutomationHost {
         if ctx.image_path.is_some() {
             tracing::info!(path = %project.display(), "automation: deleting screenshot");
             return ui(UiRequest::DeleteScreenshot(project)).await;
+        }
+        if notes_recordings().is_held(&hold_key(&project)) {
+            return Err(crate::i18n::tr::dialog::delete_recording::recording_active().into());
         }
         notes_copies().finished(&project).await;
         if notes_copy_missing(&project) {

@@ -843,10 +843,64 @@ async fn delete_waits_for_notes_and_keeps_a_recording_they_could_not_copy() {
     );
 }
 
+#[tokio::test]
+async fn a_recording_that_wants_notes_is_kept_from_its_first_moment() {
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    let other = root.path().join("other.cap");
+    std::fs::create_dir(&other).unwrap();
+    let _other = hold_for_recording(&other, "other");
+    let mut hold = hold_for_recording(&project, "notes-1");
+    assert!(project.join(NOTES_MARK).is_file());
+    let ctx = TriggerContext::new().with_project_path(project.clone());
+    let host = GpuiAutomationHost::default();
+    assert_eq!(
+        host.delete_local_files(&ctx).await,
+        Err(tr::dialog::delete_recording::recording_active().to_string()),
+        "a rule does not wait for the recording to end and then delete it"
+    );
+
+    hold.stopped();
+    let mut deletion = std::pin::pin!(host.delete_local_files(&ctx));
+    assert!(futures_util::poll!(&mut deletion).is_pending());
+    drop(hold);
+    assert_eq!(deletion.await, notes_kept());
+}
+
+#[tokio::test]
+async fn a_crash_while_recording_keeps_the_recording() {
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    std::mem::forget(hold_for_recording(&project, "notes-1"));
+    restart_for_notes(&project);
+    assert_eq!(delete_past_notes(&project).await, notes_kept());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_mark_the_folder_could_not_take_is_saved_at_stop() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    let allow = |mode| {
+        std::fs::set_permissions(&project, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(0o500);
+    let mut hold = hold_for_recording(&project, "notes-1");
+    assert!(!project.join(NOTES_MARK).exists());
+    assert!(notes_copy_missing(&project), "the running app knows");
+    allow(0o700);
+    hold.stopped();
+    std::mem::forget(hold);
+    restart_for_notes(&project);
+    assert!(notes_copy_missing(&project));
+}
+
 /// What the app knows about the recording's notes after it quit and started again.
 pub(crate) fn restart_for_notes(project: &Path) {
     let key = hold_key(project);
     notes_copies().lock().remove(&key);
+    notes_recordings().lock().remove(&key);
     notes_not_copied().remove(&key);
 }
 
