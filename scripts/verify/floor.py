@@ -11,6 +11,8 @@ plan ran, the distinct case ids whose id starts with the suite's `cases.prefix`
 and a suite with an exact `test` name must appear in the run's junit. A suite
 that silently shrinks (a renamed test, a skip glob or catalog edit that drops
 cases, a shard that never ran) fails the gate instead of passing vacuously.
+Sharded jobs must also have split the cases by the same plan (shard-plan.tsv)
+and run none of them twice.
 With --recording, REPORTS_DIR holds the real-capture artifacts
 (verify-recording-<runner>/verify-report): every runner must have recorded at
 least suites.json's `recording.cases` floor of distinct real-capture cases.
@@ -59,6 +61,26 @@ def junit_tests(dirs):
     return names
 
 
+def check_split(dirs):
+    """Problems with how the shards of one platform divided its cases."""
+    out, plans, homes = [], set(), {}
+    for d in dirs:
+        path = os.path.join(d, "shard-plan.tsv")
+        if not os.path.exists(path):
+            out.append(f"{os.path.basename(d)} has no shard plan")
+            continue
+        with open(path, encoding="utf-8") as f:
+            plans.add(f.read())
+        for case in case_ids([d]):
+            homes.setdefault(case, []).append(os.path.basename(d).rsplit("-", 1)[1])
+    if len(plans) > 1:
+        out.append("the shards used different plans")
+    for case, shards in sorted(homes.items()):
+        if len(shards) > 1:
+            out.append(f"{case} ran in shards {', '.join(shards)}")
+    return out
+
+
 def check(config, matrix, tier, reports):
     lines, failed = [], 0
     suites = {s["name"]: s for s in config["suites"]}
@@ -69,6 +91,10 @@ def check(config, matrix, tier, reports):
         if len(dirs) < expected_shards:
             failed += 1
             lines.append(f"FAIL {platform}: {len(dirs)} of {expected_shards} shard reports present")
+        if expected_shards > 1:
+            problems = check_split(dirs)
+            failed += len(problems)
+            lines += [f"FAIL {platform}: {problem}" for problem in problems]
         ids = case_ids(dirs)
         tests = junit_tests(dirs)
         for name in [n for n in entry["suites"].split(",") if n]:
