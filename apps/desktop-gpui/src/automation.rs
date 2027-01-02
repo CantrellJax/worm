@@ -554,10 +554,40 @@ fn save_notes_mark(project: &Path, journal: &str) -> std::io::Result<()> {
         }
         written.and(replaced)?;
     }
-    std::fs::File::open(project.join(NOTES_MARK))?.sync_all()?;
-    #[cfg(unix)]
-    std::fs::File::open(project)?.sync_all()?;
     Ok(())
+}
+
+/// The mark holds against a crash of the app as soon as it is written, and the running app holds
+/// the recording itself. Only a power cut needs the sync, which a busy disk can take long over,
+/// and marks are written on the main thread.
+fn sync_notes_mark(project: PathBuf) {
+    let sync = move || {
+        #[cfg(test)]
+        NOTES_MARK_SYNCS.with(|syncs| syncs.set(syncs.get() + 1));
+        let synced = std::fs::File::open(project.join(NOTES_MARK)).and_then(|mark| {
+            mark.sync_all()?;
+            #[cfg(unix)]
+            std::fs::File::open(&project)?.sync_all()?;
+            Ok(())
+        });
+        // The copy can be done, and the mark gone, by now.
+        if let Err(error) = synced
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(%error, "could not sync the notes mark");
+        }
+    };
+    if let Err(error) = std::thread::Builder::new()
+        .name("notes-mark-sync".into())
+        .spawn(sync)
+    {
+        tracing::warn!(%error, "could not sync the notes mark");
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static NOTES_MARK_SYNCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn clear_notes_mark(project: &Path) -> std::io::Result<()> {
@@ -616,7 +646,10 @@ impl NotesHold {
     fn mark(&mut self) {
         if !self.marked {
             match save_notes_mark(&self.project, &self.journal) {
-                Ok(()) => self.marked = true,
+                Ok(()) => {
+                    self.marked = true;
+                    sync_notes_mark(self.project.clone());
+                }
                 Err(error) => tracing::warn!(%error, "could not save the notes mark"),
             }
         }

@@ -867,6 +867,20 @@ async fn a_recording_that_wants_notes_is_kept_from_its_first_moment() {
     assert_eq!(deletion.await, notes_kept());
 }
 
+#[test]
+fn the_mark_is_there_at_once_and_synced_on_another_thread() {
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    let mut hold = hold_for_recording(&project, "notes-1");
+    assert_eq!(
+        std::fs::read_to_string(project.join(NOTES_MARK)).unwrap(),
+        "notes-1\n"
+    );
+    hold.stopped();
+    drop(hold);
+    assert_eq!(NOTES_MARK_SYNCS.with(std::cell::Cell::get), 0);
+}
+
 #[tokio::test]
 async fn a_crash_while_recording_keeps_the_recording() {
     let root = tempfile::tempdir().unwrap();
