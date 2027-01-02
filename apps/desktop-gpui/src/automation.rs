@@ -576,6 +576,12 @@ pub fn notes_copy_missing(project: &Path) -> bool {
         }
 }
 
+/// Whether the recording with these notes is still running.
+pub fn recording_with_notes(project: &Path) -> bool {
+    notes_recordings().is_held(&hold_key(project))
+        || crate::library::ensure_not_recording_in_progress(project).is_err()
+}
+
 /// No copy is being made that could still clear the mark.
 pub fn notes_copy_failed(project: &Path) -> bool {
     !notes_copies().is_held(&hold_key(project)) && notes_copy_missing(project)

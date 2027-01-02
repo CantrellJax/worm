@@ -905,18 +905,18 @@ pub(crate) fn restart_for_notes(project: &Path) {
 }
 
 /// A rule that gets past the notes check stops at the next one, so nothing is deleted.
-async fn delete_past_notes(project: &Path) -> Result<(), String> {
+pub(crate) async fn delete_past_notes(project: &Path) -> Result<(), String> {
     let _live = crate::library::RecordingInProgress::begin(project);
     GpuiAutomationHost::default()
         .delete_local_files(&TriggerContext::new().with_project_path(project.to_path_buf()))
         .await
 }
 
-fn notes_kept() -> Result<(), String> {
+pub(crate) fn notes_kept() -> Result<(), String> {
     Err(NOTES_NOT_COPIED.to_string())
 }
 
-fn notes_let_go() -> Result<(), String> {
+pub(crate) fn notes_let_go() -> Result<(), String> {
     Err(tr::dialog::delete_recording::recording_active().to_string())
 }
 

@@ -125,16 +125,21 @@ pub fn for_recording(project: &Path) -> Result<(PathBuf, NotesHold), String> {
     let project = project
         .canonicalize()
         .map_err(|_| "This recording could not be found.".to_string())?;
-    let request = request(&recording_name(&project));
-    let journal = match &request {
-        Ok(request) => journal_id(&request.directory),
-        Err(_) => crate::store::new_uuid_v4(),
-    };
-    let hold = crate::automation::hold_for_notes(&project, &journal);
-    Ok((journal_for(&project, request?)?, hold))
+    match request(&recording_name(&project)) {
+        Ok(request) => make(&project, request),
+        Err(error) => {
+            drop(crate::automation::hold_for_notes(
+                &project,
+                &crate::store::new_uuid_v4(),
+            ));
+            Err(error)
+        }
+    }
 }
 
-fn journal_for(project: &Path, request: Request) -> Result<PathBuf, String> {
+pub(crate) fn make(project: &Path, request: Request) -> Result<(PathBuf, NotesHold), String> {
+    crate::library::ensure_not_recording_in_progress(project)?;
+    let hold = crate::automation::hold_for_notes(project, &journal_id(&request.directory));
     let duration = duration_ms(project)?;
     let journal = Journal::finished(
         request,
@@ -146,7 +151,7 @@ fn journal_for(project: &Path, request: Request) -> Result<PathBuf, String> {
     if let Err(error) = crate::ux_walk_library::remember_journal(&journal.file()) {
         tracing::warn!(%error, "could not remember recording notes");
     }
-    Ok(journal.file())
+    Ok((journal.file(), hold))
 }
 
 /// Copies the recording into the notes folder, then transcribes it and writes the brief.
@@ -154,9 +159,17 @@ fn journal_for(project: &Path, request: Request) -> Result<PathBuf, String> {
 /// rule from deleting the recording before the copy is made, and when it cannot be made, also
 /// after a restart; take it before any rule can run.
 pub fn process(file: &Path, hold: NotesHold) -> Result<(), String> {
-    super::run_engine("snapshot", file)?;
+    process_with(file, hold, super::run_engine)
+}
+
+pub(crate) fn process_with(
+    file: &Path,
+    hold: NotesHold,
+    engine: impl Fn(&str, &Path) -> Result<String, String>,
+) -> Result<(), String> {
+    engine("snapshot", file)?;
     hold.copied();
-    super::run_engine("process", file).map(|_| ())
+    engine("process", file).map(|_| ())
 }
 
 /// Runs `command` on a finished walk again. Every command makes the notes' copy if it is still

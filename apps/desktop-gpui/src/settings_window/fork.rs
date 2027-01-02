@@ -160,7 +160,7 @@ pub(super) fn walk_status(item: &RecordingItem) -> Option<&'static str> {
 /// "Make notes & action items" is offered on a finished Studio or Instant recording that has
 /// no notes yet, whose notes were interrupted before they were made, or that no rule may delete
 /// because a copy for its notes is missing: making them again is what lets it go.
-pub(super) fn offers_notes(item: &RecordingItem) -> bool {
+pub(crate) fn offers_notes(item: &RecordingItem) -> bool {
     FORK && cfg!(all(target_os = "macos", feature = "ux-walk"))
         && matches!(item.mode, RecordingMode::Studio | RecordingMode::Instant)
         && !item.status.is_in_progress()

@@ -46,6 +46,8 @@ use crate::{
 };
 
 mod fork;
+#[cfg(all(test, target_os = "macos", feature = "ux-walk"))]
+pub(crate) use fork::offers_notes;
 
 /// `.inner_size(782.0, 775.0)` / `.min_inner_size(780.0, 560.0)` on the
 /// `ShowCapWindow::Settings` builder in `windows.rs`.
