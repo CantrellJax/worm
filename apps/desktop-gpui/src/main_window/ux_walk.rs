@@ -629,10 +629,7 @@ impl MainWindow {
                 this.walk.awaiting_devices = false;
                 cx.notify();
                 let caller = request.external.as_deref();
-                let stopped = caller
-                    .and_then(external::read)
-                    .is_some_and(|status| status.state.is_final());
-                if stopped {
+                if external::ended(caller) {
                     return None;
                 }
                 if !listed {
@@ -691,7 +688,7 @@ impl MainWindow {
         target: Option<(ScreenCaptureTarget, Vec<scap_targets::WindowId>)>,
         cx: &mut Context<Self>,
     ) {
-        if self.diatribe_blocked(cx) {
+        if self.diatribe_blocked(cx) || external::ended(request.external.as_deref()) {
             return;
         }
         let Some((microphone, selected)) = microphone else {
@@ -817,18 +814,7 @@ impl MainWindow {
                     let unused = opened.as_ref().ok().map(|window| window.id.to_string());
                     let listed = Self::devices_listed(&this, cx).await;
                     let started = this.update(cx, |this, cx| {
-                        this.walk.opening = false;
-                        cx.notify();
-                        let window = opened?;
-                        if !listed {
-                            return Err(devices_late());
-                        }
-                        if this.diatribe_blocked(cx) {
-                            return Err("Another recording started before the walk could begin."
-                                .to_string());
-                        }
-                        this.record_external_walk(request, window, cx);
-                        Ok(())
+                        this.external_walk_opened(request, opened, listed, cx)
                     });
                     if let Err(error) =
                         started.unwrap_or_else(|_| Err(format!("{} closed.", fork_brand::APP_NAME)))
@@ -842,6 +828,31 @@ impl MainWindow {
                 .detach();
             }
         }
+        Ok(())
+    }
+
+    /// Records the walk in the Chrome window that was opened for it. On an error nobody uses that
+    /// window.
+    fn external_walk_opened(
+        &mut self,
+        request: Request,
+        opened: Result<crate::devices::WindowOption, String>,
+        listed: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.walk.opening = false;
+        cx.notify();
+        let window = opened?;
+        if external::ended(request.external.as_deref()) {
+            return Err("Stopped before it started.".into());
+        }
+        if !listed {
+            return Err(devices_late());
+        }
+        if self.diatribe_blocked(cx) {
+            return Err("Another recording started before the walk could begin.".into());
+        }
+        self.record_external_walk(request, window, cx);
         Ok(())
     }
 
@@ -1671,6 +1682,107 @@ mod tests {
         assert!(wait(cx, 0).await);
         assert!(wait(cx, 5).await);
         assert!(!wait(cx, usize::MAX).await);
+    }
+
+    /// The recorder window with its devices listed, no microphone wanted, and settings of its own.
+    struct Recorder {
+        window: gpui::WindowHandle<MainWindow>,
+        settings: tempfile::TempDir,
+    }
+
+    impl Recorder {
+        fn open(cx: &mut gpui::TestAppContext) -> Self {
+            let settings = tempfile::tempdir().unwrap();
+            crate::ux_walk_preferences::TEST_CONFIG_DIRECTORY
+                .set(Some(settings.path().join("ux-walk")));
+            crate::store::set_test_tauri_store_path(Some(settings.path().join("store")));
+            crate::store::set_recording_microphone_off(true);
+            let session = cx.update(|cx| {
+                crate::sign_in::SignIn::init(cx);
+                crate::media_access::MediaAccess::init(cx);
+                crate::feeds::Feeds::init(cx);
+                crate::target_overlay::TargetSelect::init(cx);
+                crate::session::RecordingSession::init(cx)
+            });
+            let window = cx.add_window(|window, cx| MainWindow::new(session, window, cx));
+            cx.update(|cx| app_windows::register_windows(window, cx));
+            let recorder = Self { window, settings };
+            recorder.update(cx, |recorder, _| {
+                recorder.enumerating = false;
+                recorder.pending_device_restore = Default::default();
+            });
+            // What starting up still wants to save goes to this recorder's own settings.
+            cx.run_until_parked();
+            recorder
+        }
+
+        fn update<R>(
+            &self,
+            cx: &mut gpui::TestAppContext,
+            change: impl FnOnce(&mut MainWindow, &mut Context<MainWindow>) -> R,
+        ) -> R {
+            self.window
+                .update(cx, |recorder, _, cx| change(recorder, cx))
+                .unwrap()
+        }
+
+        /// A walk another app asked for, whose Chrome window has just opened.
+        fn walk(&self, id: &str) -> (Request, crate::devices::WindowOption) {
+            let status = external::Status::starting(id, external::Mode::Walk, "Pricing");
+            external::write_in(&external::directory(), &status).unwrap();
+            let request = Request {
+                directory: self.settings.path().join("walk"),
+                topic: "Pricing".into(),
+                url: "https://example.com".into(),
+                speakers: Vec::new(),
+                kind: crate::ux_walk_journal::Kind::Walk,
+                project: None,
+                external: Some(id.into()),
+            };
+            let window = crate::devices::WindowOption {
+                id: "41".parse().unwrap(),
+                label: "Pricing".into(),
+                app: "Google Chrome".into(),
+                size: None,
+                position: None,
+                refresh_rate: None,
+            };
+            (request, window)
+        }
+    }
+
+    impl Drop for Recorder {
+        fn drop(&mut self) {
+            crate::ux_walk_preferences::TEST_CONFIG_DIRECTORY.set(None);
+            crate::store::set_test_tauri_store_path(None);
+        }
+    }
+
+    #[gpui::test]
+    fn a_walk_stopped_while_chrome_opens_is_not_recorded(cx: &mut gpui::TestAppContext) {
+        let recorder = Recorder::open(cx);
+        let (request, window) = recorder.walk("stopped");
+        external::fail(Some("stopped"), "Stopped before it started.");
+        recorder.update(cx, |recorder, cx| {
+            recorder.walk.opening = true;
+            let result = recorder.external_walk_opened(request, Ok(window), true, cx);
+            assert!(result.is_err(), "the unused window is closed on an error");
+            assert!(!recorder.is_preparing_recording());
+        });
+    }
+
+    #[gpui::test]
+    fn a_diatribe_stopped_before_its_microphone_is_known_is_not_recorded(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let recorder = Recorder::open(cx);
+        let (request, _) = recorder.walk("stopped");
+        external::fail(Some("stopped"), "Stopped before it started.");
+        recorder.update(cx, |recorder, cx| {
+            let microphone = Some(("Microphone".to_string(), false));
+            recorder.begin_diatribe(DiatribeStart::OneShot, request, microphone, None, cx);
+            assert!(!recorder.is_preparing_recording());
+        });
     }
 
     #[test]

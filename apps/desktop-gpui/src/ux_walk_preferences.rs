@@ -78,7 +78,17 @@ pub const HANDOFFS: &[(&str, &str)] = &[
     ("cmux", "Open Claude in cmux"),
 ];
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_CONFIG_DIRECTORY: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 pub fn config_path() -> PathBuf {
+    #[cfg(test)]
+    if let Some(directory) = TEST_CONFIG_DIRECTORY.with_borrow(Clone::clone) {
+        return directory.join("config.json");
+    }
     std::env::var_os("CAP_UX_WALK_CONFIG_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".config/ux-walk"))

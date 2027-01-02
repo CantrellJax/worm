@@ -87,6 +87,12 @@ pub fn read(id: &str) -> Option<Status> {
     read_in(&directory(), id)
 }
 
+/// Whether this walk is over already, as when it was stopped while it was still starting.
+pub fn ended(id: Option<&str>) -> bool {
+    id.and_then(read)
+        .is_some_and(|status| status.state.is_final())
+}
+
 /// The folder is the person's alone: requests to start walks are left in it.
 fn create_private(directory: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(directory)?;
