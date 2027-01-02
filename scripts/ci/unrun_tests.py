@@ -23,6 +23,7 @@ SUITES = [
     ("apps/media-server/src/*.test.ts", "docker-build-media-server.yml", "python3 scripts/ci/media_server_tests.py"),
     ("apps/render-farm/*", "ci.yml", "bun test apps/render-farm"),
     ("apps/status/tests/*", "status.yml", "bun run --cwd apps/status test"),
+    ("apps/web/__tests__/browser/*.spec.ts", "web-browser-tests.yml", "bun run test:browser"),
     ("apps/web/__tests__/unit/*.test.ts*", "ci.yml", "bun run --cwd apps/web test __tests__/unit"),
     ("apps/web/__tests__/integration/transcribe*.test.ts", "ci.yml", "__tests__/integration/transcribe"),
     ("apps/web/__tests__/integration/*-database.test.ts", "infra-database.yml", "vitest run __tests__/integration/*-database.test.ts"),
