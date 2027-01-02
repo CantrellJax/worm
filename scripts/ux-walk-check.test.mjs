@@ -23,7 +23,7 @@ test("the checks run the safety tests", () => {
 	for (const command of [
 		`cargo +1.95.0 test ${desktop} automation::tests`,
 		`cargo +1.95.0 test ${desktop} deeplink::walk::tests`,
-		`cargo +1.95.0 test ${desktop} main_window::ux_walk::tests`,
+		`cargo +1.95.0 test ${desktop} main_window::ux_walk::`,
 		`cargo +1.95.0 test ${desktop} ux_walk::notes::tests`,
 		"cargo +1.95.0 test --locked -p cap --bin cap automation::tests",
 		"cargo +1.95.0 test --locked -p cap --test fork_commands",
