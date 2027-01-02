@@ -1201,18 +1201,24 @@ fn every_key_is_used_outside_the_catalog() {
         }
     }
     sources.push_str(&std::fs::read_to_string(i18n.join("messages.rs")).unwrap());
+    // One pass over the sources: searching all of them again for each key took
+    // 20 seconds in a debug build.
+    let mut used = std::collections::HashSet::new();
+    for (at, _) in sources.match_indices("tr::") {
+        let path = &sources[at + "tr::".len()..];
+        for (end, next) in path.char_indices() {
+            if next == ':' {
+                used.insert(&path[..end]);
+            } else if !(next.is_ascii_alphanumeric() || next == '_') {
+                used.insert(&path[..end]);
+                break;
+            }
+        }
+    }
     let unused: Vec<&str> = KEYS
         .iter()
         .copied()
-        .filter(|key| {
-            let accessor = format!("tr::{}", key.replace('.', "::"));
-            !sources.match_indices(&accessor).any(|(at, _)| {
-                sources[at + accessor.len()..]
-                    .chars()
-                    .next()
-                    .is_none_or(|next| !(next.is_ascii_alphanumeric() || next == '_'))
-            })
-        })
+        .filter(|key| !used.contains(key.replace('.', "::").as_str()))
         .collect();
     assert!(
         unused.is_empty(),
