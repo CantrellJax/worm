@@ -1,0 +1,155 @@
+name: Web Browser Tests
+
+on:
+  merge_group:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "apps/web/**"
+      - "packages/database/**"
+      - "packages/env/**"
+      - "packages/infra-mcp/**"
+      - "packages/recorder-core/**"
+      - "packages/ui/**"
+      - "packages/utils/**"
+      - "packages/web-*/**"
+      - "bun.lock"
+      - ".github/actions/setup-js/**"
+      - ".github/workflows/web-browser-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/web/**"
+      - "packages/database/**"
+      - "packages/env/**"
+      - "packages/infra-mcp/**"
+      - "packages/recorder-core/**"
+      - "packages/ui/**"
+      - "packages/utils/**"
+      - "packages/web-*/**"
+      - "bun.lock"
+      - ".github/actions/setup-js/**"
+      - ".github/workflows/web-browser-tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-browser-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # GitHub ignores paths filters in the merge queue, so the queue run applies
+  # this workflow's pull_request paths to the queued change itself.
+  scope:
+    name: Scope
+    if: github.event_name == 'merge_group'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.queue.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout: |
+            .github/workflows
+            scripts/ci
+      - name: Merge queue scope
+        id: queue
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.merge_group.head_sha }}
+        run: python3 scripts/ci/merge_queue.py scope --workflow .github/workflows/web-browser-tests.yml --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
+
+  browser-tests:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' }}
+    name: Browser tests
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_ROOT_HOST: "%"
+          MYSQL_DATABASE: cap_browser_tests
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --host=127.0.0.1 --user=root"
+          --health-interval=2s
+          --health-timeout=3s
+          --health-retries=60
+    # Everything here is made up for this job. NEXT_PUBLIC_IS_CAP builds the
+    # app the way cap.so runs it.
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_IS_CAP: "true"
+      NEXT_PUBLIC_WEB_URL: http://localhost:3000
+      WEB_URL: http://localhost:3000
+      NEXTAUTH_URL: http://localhost:3000
+      NEXTAUTH_SECRET: browser-tests
+      DATABASE_URL: mysql://root@127.0.0.1:3306/cap_browser_tests
+      DATABASE_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      CAP_AWS_BUCKET: cap
+      CAP_AWS_REGION: us-east-1
+      CAP_AWS_ACCESS_KEY: cap-ci
+      CAP_AWS_SECRET_KEY: cap-ci-secret
+      S3_PUBLIC_ENDPOINT: http://localhost:9000
+      S3_INTERNAL_ENDPOINT: http://127.0.0.1:9000
+      RESEND_API_KEY: re_browser_tests
+      RESEND_BASE_URL: http://127.0.0.1:4010
+      CAP_TOR_EXIT_GATE: "off"
+      CAP_IP_REPUTATION_LOG: "off"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start MinIO
+        run: |
+          docker run -d --name minio -p 9000:9000 \
+            -e MINIO_ROOT_USER=cap-ci -e MINIO_ROOT_PASSWORD=cap-ci-secret \
+            "pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372" server /data
+      - uses: ./.github/actions/setup-js
+      # Cap passes this script on from its own address, so the browser's proxy
+      # setting does not keep it out.
+      - name: Keep the referral script out
+        run: echo "127.0.0.1 www.dubcdn.com api.dub.co" | sudo tee -a /etc/hosts
+      - name: Create the bucket
+        run: |
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -X PUT \
+            --aws-sigv4 "aws:amz:us-east-1:s3" --user cap-ci:cap-ci-secret \
+            http://127.0.0.1:9000/cap
+      - name: Apply migrations
+        working-directory: packages/database
+        run: bun run drizzle-kit migrate --config=drizzle.config.ts
+      - name: Build
+        working-directory: apps/web
+        run: bun run build
+      - name: Install browsers
+        working-directory: apps/web
+        run: bunx playwright install --with-deps --only-shell chromium webkit
+      - name: Test
+        working-directory: apps/web
+        run: bun run test:browser
+      # A project whose files stop matching would pass without running.
+      - name: Check that both browsers ran
+        working-directory: apps/web
+        run: |
+          jq -e '
+            [.. | objects | select(has("projectName") and has("results"))] as $tests
+            | ($tests | group_by(.projectName) | map({(.[0].projectName): length}) | add) as $ran
+            | $ran, (.stats.skipped == 0 and $ran.chromium > 0 and $ran.webkit > 0)
+          ' test-results/report.json
+      - name: Keep traces and screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-tests
+          path: |
+            apps/web/test-results
+            apps/web/playwright-report
+          retention-days: 7
+          if-no-files-found: ignore
