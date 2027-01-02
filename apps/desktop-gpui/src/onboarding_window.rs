@@ -880,7 +880,7 @@ impl OnboardingWindow {
         };
         self.screenshot_tool_status.resolve(
             || keys.taken(&store::hotkeys_raw(), cx),
-            crate::login_item::offer_box,
+            || crate::login_item::offer_box(cx),
         )
     }
 

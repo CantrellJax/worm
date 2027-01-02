@@ -977,7 +977,6 @@ pub struct SettingsWindow {
     screenshots_anchor: ScrollAnchor,
     screenshots_scroll_request: bool,
     has_cap_pro: bool,
-    pub(crate) open_at_login: bool,
     pub(crate) plan_refresh_pending: bool,
     pub(crate) plan_refresh_failed: bool,
     pub(crate) tool_key_listening: Option<crate::screenshot_tools::KeySlot>,
@@ -1065,13 +1064,7 @@ impl SettingsWindow {
             if !window.is_window_active() {
                 return;
             }
-            if crate::login_item::supported() {
-                let on = crate::login_item::enabled();
-                if on != this.open_at_login {
-                    this.open_at_login = on;
-                    cx.notify();
-                }
-            }
+            crate::login_item::refresh(cx);
             // Other windows write some of these settings too (the editor's
             // Studio Sound default, the picker's countdown), and a toggle flips
             // what this window last read. A slider drag that lost the window
@@ -1168,6 +1161,7 @@ impl SettingsWindow {
         let keyboard_nav = ui::keyboard_nav::install(window, cx, |this: &Self, _| {
             this.menu.is_some() || this.shortcut_listening()
         });
+        crate::login_item::refresh(cx);
 
         Self {
             theme,
@@ -1193,7 +1187,6 @@ impl SettingsWindow {
             page_scroll,
             quality_scroll_request: None,
             has_cap_pro: store::auth_snapshot().is_upgraded(),
-            open_at_login: crate::login_item::supported() && crate::login_item::enabled(),
             plan_refresh_pending: false,
             plan_refresh_failed: false,
             tool_key_listening: None,
@@ -4134,6 +4127,7 @@ impl SettingsWindow {
         if !crate::login_item::supported() {
             return None;
         }
+        let on = crate::login_item::enabled(cx) == Some(true);
         Some(
             self.setting_row(
                 tr::settings::general::app::open_at_login::label(),
@@ -4141,23 +4135,9 @@ impl SettingsWindow {
                 self.toggle(
                     "open-at-login",
                     tr::settings::general::app::open_at_login::label(),
-                    self.open_at_login,
+                    on,
                     cx,
-                    |this, cx| {
-                        let want = !this.open_at_login;
-                        let changed = crate::login_item::set(want).is_ok();
-                        this.open_at_login = crate::login_item::enabled();
-                        cx.notify();
-                        if !changed {
-                            cx.spawn(async move |_, _| {
-                                crate::platform::alert_dialog(
-                                    tr::login_item::failed_title(),
-                                    tr::login_item::failed_message(),
-                                );
-                            })
-                            .detach();
-                        }
-                    },
+                    move |_, cx| crate::login_item::set(!on, cx),
                 )
                 .into_any_element(),
             ),

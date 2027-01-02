@@ -40,7 +40,6 @@ pub(crate) fn settings_fixture(
         screenshots_scroll_request: false,
         quality_scroll_request: None,
         has_cap_pro: false,
-        open_at_login: false,
         plan_refresh_pending: false,
         plan_refresh_failed: false,
         tool_key_listening: None,
