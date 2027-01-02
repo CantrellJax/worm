@@ -2260,9 +2260,23 @@ fn mark_instant_recording_stopped(
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_AVAILABLE_BYTES: std::cell::Cell<Option<u64>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn free_recording_bytes() -> std::io::Result<u64> {
+    #[cfg(test)]
+    if let Some(bytes) = TEST_AVAILABLE_BYTES.get() {
+        return Ok(bytes);
+    }
+    cap_utils::disk_space::free_bytes_for_path(&recordings_dir())
+}
+
 pub fn available_recording_storage() -> std::io::Result<cap_utils::disk_space::RecordingStorage> {
     Ok(cap_utils::disk_space::RecordingStorage {
-        available_bytes: cap_utils::disk_space::free_bytes_for_path(&recordings_dir())?,
+        available_bytes: free_recording_bytes()?,
         recording_bytes: 0,
         finalization_copies: 3,
     })

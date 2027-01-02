@@ -1530,7 +1530,21 @@ pub(super) fn asks(config: &crate::recording::StartConfig, question: Option<&str
     external::update(outside_caller(config), |status| status.asks(question));
 }
 
-/// The person went back instead of answering.
+/// Low storage is a question only while the recording can start. On a full disk nothing the person
+/// answers starts it, so it fails at once and with the reason.
+pub(super) fn asks_about_storage(
+    config: &crate::recording::StartConfig,
+    can_start: bool,
+    detail: &str,
+) {
+    if can_start {
+        asks(config, Some(crate::i18n::tr::main::storage::title()));
+    } else {
+        external::fail(outside_caller(config), detail);
+    }
+}
+
+/// The person went back instead of answering. Does nothing once the start has failed.
 pub(super) fn called_off(config: &crate::recording::StartConfig) {
     external::fail(outside_caller(config), "You chose not to start it.");
 }
@@ -1753,6 +1767,7 @@ mod tests {
 
     impl Drop for Recorder {
         fn drop(&mut self) {
+            crate::recording::TEST_AVAILABLE_BYTES.set(None);
             crate::ux_walk_preferences::TEST_CONFIG_DIRECTORY.set(None);
             crate::store::set_test_tauri_store_path(None);
         }
@@ -1783,6 +1798,47 @@ mod tests {
             recorder.begin_diatribe(DiatribeStart::OneShot, request, microphone, None, cx);
             assert!(!recorder.is_preparing_recording());
         });
+    }
+
+    #[gpui::test]
+    fn a_full_disk_is_told_as_what_it_is(cx: &mut gpui::TestAppContext) {
+        const MIB: u64 = 1024 * 1024;
+        let recorder = Recorder::open(cx);
+        let mut answer = |id: &str, free: u64| {
+            crate::recording::TEST_AVAILABLE_BYTES.set(Some(free));
+            let (request, window) = recorder.walk(id);
+            recorder.update(cx, |recorder, cx| {
+                recorder
+                    .external_walk_opened(request, Ok(window), true, cx)
+                    .unwrap()
+            });
+            cx.run_until_parked();
+            let asked = external::read(id).unwrap();
+            assert!(cx.has_pending_prompt(), "{asked:?}");
+            cx.simulate_prompt_answer(if free < 512 * MIB {
+                crate::i18n::tr::common::ok()
+            } else {
+                crate::i18n::tr::common::go_back()
+            });
+            cx.run_until_parked();
+            (asked, external::read(id).unwrap())
+        };
+
+        let (asked, ended) = answer("full", 100 * MIB);
+        assert_eq!(asked.state, external::State::Failed);
+        assert_eq!(
+            ended.error.as_deref(),
+            Some(crate::i18n::tr::main::storage::blocked("0.10").as_str())
+        );
+
+        let (asked, ended) = answer("low", 700 * MIB);
+        assert_eq!(asked.state, external::State::Starting);
+        assert!(
+            asked.step.contains("Waiting for your answer"),
+            "{}",
+            asked.step
+        );
+        assert_eq!(ended.error.as_deref(), Some("You chose not to start it."));
     }
 
     #[test]

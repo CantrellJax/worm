@@ -4109,7 +4109,7 @@ impl MainWindow {
                         "Recording preparation is no longer current."
                     ));
                 }
-                ux_walk::asks(&config, Some(tr::main::storage::title()));
+                ux_walk::asks_about_storage(&config, can_start, &detail);
                 app_windows::show_main_window(cx);
                 cx.activate(true);
                 main.update(cx, |_, window, cx| {
