@@ -5,9 +5,10 @@ name: Instant reliability (real app)
 # server video's creation through the first seconds of capture, and a crash
 # followed by Recover. Each case checks what reached the mock server and what
 # was left on disk, so a regression that loses a recording, deletes one with
-# media, or leaves an empty video behind fails here. The Linux job runs the
-# same cases on Xvfb, recording another app's window, and a hosted job records
-# Instant with a virtual camera drawn into the video.
+# media, or leaves an empty video behind fails here. The macOS cases are split
+# across machines by measured time (scripts/ci/run_ignored_tests.py). The Linux
+# job runs the same cases on Xvfb, recording another app's window, and a hosted
+# job records Instant with a virtual camera drawn into the video.
 
 on:
   merge_group:
@@ -38,6 +39,7 @@ on:
       - "crates/scap-screencapturekit/**"
       - "crates/enc-ffmpeg/src/mux/segmented_stream.rs"
       - "crates/enc-ffmpeg/src/mux/dash_audio.rs"
+      - "scripts/ci/run_ignored_tests.py"
       - ".github/workflows/instant-reliability.yml"
   schedule:
     - cron: "40 4 * * *"
@@ -53,7 +55,7 @@ concurrency:
 
 jobs:
   # A pull request from a fork that changes only this workflow does not queue
-  # the macOS job; one that also changes Instant code does, and so does any
+  # the macOS jobs; one that also changes anything else does, and so does any
   # change from this repository.
   scope:
     name: Scope
@@ -92,20 +94,27 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' > "$RUNNER_TEMP/changed.txt"
-          instant='^(apps/desktop-gpui/src/(upload\.rs|upload/.*|recording\.rs|session\.rs|library\.rs|main_window\.rs|auth\.rs|store\.rs|feeds\.rs|camera_window\.rs)|crates/recording/src/(upload_resume|upload_verification|instant_recording|recovery)\.rs|crates/recording/src/sources/screen_capture/macos\.rs|crates/recording/src/instant_recording/.*|crates/scap-screencapturekit/.*|crates/camera(-ffmpeg)?/.*|crates/enc-ffmpeg/src/mux/(segmented_stream|dash_audio)\.rs)$'
-          if grep -qE "$instant" "$RUNNER_TEMP/changed.txt"; then
+          if grep -qvxF .github/workflows/instant-reliability.yml "$RUNNER_TEMP/changed.txt"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "A fork pull request that changes no Instant code does not run the real-app suite." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "A fork pull request that changes only this workflow does not run the real-app suite." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
-  real-app:
-    name: Instant crash, cancel and recovery (real app)
+  # The app and its tests resolve different GPUI features, so neither build
+  # reuses much of the other: each gets a machine. The recorder's own tests of a
+  # stream stop that is never acknowledged run the real actor on a real stream,
+  # so they run below too, with its capture permissions. They build in the root
+  # workspace, which pins its own toolchain.
+  build-macos:
+    name: Build for macOS (${{ matrix.part }})
     needs: scope
     if: needs.scope.outputs.run == 'true'
     runs-on: blacksmith-6vcpu-macos-15
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        part: [app, tests, recorder]
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       TARGET: aarch64-apple-darwin
@@ -135,46 +144,80 @@ jobs:
           node scripts/sync-desktop-versions.mjs
           ./scripts/prepare-gpui-dependency.sh
 
-      - name: Build the app and its tests
+      - name: Build the app
+        if: matrix.part == 'app'
         run: |
           set -euo pipefail
-          # The tests load frameworks from debug/Frameworks (beside deps/), the
-          # app binary from the directory above debug/.
-          for frameworks in \
-            "$GITHUB_WORKSPACE/apps/desktop-gpui/target/$TARGET/debug/Frameworks" \
-            "$GITHUB_WORKSPACE/apps/desktop-gpui/target/$TARGET/Frameworks"; do
-            mkdir -p "$frameworks"
-            ln -sfn "$GITHUB_WORKSPACE/target/Frameworks/Spacedrive.framework" "$frameworks/Spacedrive.framework"
-          done
           cargo +1.95.0 build --manifest-path apps/desktop-gpui/Cargo.toml --locked --target "$TARGET" --bin cap-gpui
-          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --target "$TARGET" --bin cap-gpui --no-run --message-format=json \
-            | python3 -c 'import json, sys
-          for line in sys.stdin:
-              m = json.loads(line)
-              if m.get("reason") == "compiler-artifact" and m.get("executable") and m["target"]["name"] == "cap-gpui" and m["profile"]["test"]:
-                  print(m["executable"])' > "$RUNNER_TEMP/test-binary"
-          test -s "$RUNNER_TEMP/test-binary"
-          echo "$GITHUB_WORKSPACE/apps/desktop-gpui/target/$TARGET/debug/cap-gpui" > "$RUNNER_TEMP/app-binary"
-          cat "$RUNNER_TEMP/test-binary" "$RUNNER_TEMP/app-binary"
+          tar -cf "$RUNNER_TEMP/app.tar" "apps/desktop-gpui/target/$TARGET/debug/cap-gpui"
 
-      # The recorder's own tests of a stream stop that is never acknowledged
-      # run the real actor on a real stream, so they need this job's capture
-      # permissions. The root workspace pins its own toolchain, which cargo
-      # picks up from the repository root.
+      - name: Build the app's tests
+        if: matrix.part == 'tests'
+        run: |
+          set -euo pipefail
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --target "$TARGET" --bin cap-gpui --no-run --message-format=json \
+            > "$RUNNER_TEMP/tests.json"
+          deps="apps/desktop-gpui/target/$TARGET/debug/deps"
+          cp "$(jq -rR 'fromjson? | select(.profile.test and .executable) | .executable' "$RUNNER_TEMP/tests.json")" "$deps/real-app-tests"
+          tar -cf "$RUNNER_TEMP/tests.tar" "$deps/real-app-tests"
+
       - name: Build the recorder's real stream tests
+        if: matrix.part == 'recorder'
         run: |
           set -euo pipefail
           rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --target "$TARGET"
-          cargo test --locked -p cap-recording --lib --no-run --message-format=json \
-            | python3 -c 'import json, sys
-          for line in sys.stdin:
-              if not line.startswith("{"):
-                  continue
-              m = json.loads(line)
-              if m.get("reason") == "compiler-artifact" and m.get("executable") and m["target"]["name"].replace("-", "_") == "cap_recording" and "lib" in m["target"]["kind"] and m["profile"]["test"]:
-                  print(m["executable"])' > "$RUNNER_TEMP/recording-test-binary"
-          test -s "$RUNNER_TEMP/recording-test-binary"
-          cat "$RUNNER_TEMP/recording-test-binary"
+          cargo test --locked -p cap-recording --lib --no-run --message-format=json > "$RUNNER_TEMP/recorder.json"
+          cp "$(jq -rR 'fromjson? | select(.profile.test and .executable) | .executable' "$RUNNER_TEMP/recorder.json")" target/debug/deps/recorder-tests
+          tar -cf "$RUNNER_TEMP/recorder.tar" target/debug/deps/recorder-tests
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instant-reliability-macos-${{ matrix.part }}
+          path: ${{ runner.temp }}/${{ matrix.part }}.tar
+          compression-level: 1
+          retention-days: 7
+
+  real-app:
+    name: Instant crash, cancel and recovery (real app, ${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: build-macos
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run setup
+        run: node scripts/setup.js
+        env:
+          RUST_TARGET_TRIPLE: aarch64-apple-darwin
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: instant-reliability-macos-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/build
+
+      # Back at the paths they were built at. The tests load frameworks from
+      # debug/Frameworks (beside deps/), the app binary from the directory
+      # above debug/.
+      - name: Put the build in place
+        run: |
+          set -euo pipefail
+          for part in app tests recorder; do tar -xf "$RUNNER_TEMP/build/$part.tar"; done
+          target="$GITHUB_WORKSPACE/apps/desktop-gpui/target/aarch64-apple-darwin"
+          for frameworks in "$target/debug/Frameworks" "$target/Frameworks" "$GITHUB_WORKSPACE/target/debug/Frameworks"; do
+            mkdir -p "$frameworks"
+            ln -sfn "$GITHUB_WORKSPACE/target/Frameworks/Spacedrive.framework" "$frameworks/Spacedrive.framework"
+          done
+          {
+            echo "APP=$target/debug/cap-gpui"
+            echo "APP_TESTS=$target/debug/deps/real-app-tests"
+            echo "RECORDER_TESTS=$GITHUB_WORKSPACE/target/debug/deps/recorder-tests"
+          } >> "$GITHUB_ENV"
 
       # Blacksmith runs a logged-in GUI session, but ScreenCaptureKit is denied
       # until TCC grants the capturing binaries and the runner ancestry, the
@@ -195,7 +238,7 @@ jobs:
           done
           SwitchAudioSource -s "BlackHole 2ch" -t output
           SwitchAudioSource -s "BlackHole 2ch" -t input
-          cat "$RUNNER_TEMP/test-binary" "$RUNNER_TEMP/app-binary" "$RUNNER_TEMP/recording-test-binary" > "$RUNNER_TEMP/capture-binaries"
+          printf '%s\n' "$APP" "$APP_TESTS" "$RECORDER_TESTS" > "$RUNNER_TEMP/capture-binaries"
           p=$$
           while [ "$p" -gt 1 ]; do
             ps -o comm= -p "$p"
@@ -220,31 +263,49 @@ jobs:
           sudo killall tccd || true
           sleep 2
 
-      - name: Real-app Instant reliability
+      # ScreenCaptureKit sends almost no frames of a still screen, so a recording
+      # takes minutes to fill its segments. This window changes ten times a second,
+      # at the left edge, where Cap's own window in the middle does not cover it.
+      - name: Something that moves on screen
         run: |
-          set -euo pipefail
-          export CAP_GPUI_REAL_APP_BIN="$(cat "$RUNNER_TEMP/app-binary")"
-          export CAP_GPUI_REAL_APP_ARTIFACTS="$RUNNER_TEMP/real-app"
-          export CAP_GPUI_REAL_APP_DISPLAY_SLEEP=1
-          "$(cat "$RUNNER_TEMP/test-binary")" real_app --ignored --test-threads=1 --nocapture
+          cat > "$RUNNER_TEMP/moving.command" << 'END'
+          #!/bin/bash
+          printf '\e[3;0;60t'
+          while :; do echo "$((++n))"; sleep 0.1; done
+          END
+          chmod +x "$RUNNER_TEMP/moving.command"
+          open -a Terminal "$RUNNER_TEMP/moving.command"
+
+      - name: Real-app Instant reliability
+        env:
+          CAP_GPUI_REAL_APP_ARTIFACTS: ${{ runner.temp }}/real-app
+          CAP_GPUI_REAL_APP_DISPLAY_SLEEP: "1"
+        run: |
+          CAP_GPUI_REAL_APP_BIN="$APP" python3 scripts/ci/run_ignored_tests.py "$APP_TESTS" \
+            --filter real_app --shard ${{ strategy.job-index }}/${{ strategy.job-total }}
 
       - name: Stream stop that is never acknowledged (real stream)
-        run: cargo test --locked -p cap-recording --lib -- --ignored --test-threads=1 --nocapture unacknowledged_stream_stop
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        working-directory: crates/recording
+        run: python3 ../../scripts/ci/run_ignored_tests.py "$RECORDER_TESTS" --filter unacknowledged_stream_stop
 
       - name: Upload sandboxes
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: instant-reliability-sandboxes
+          name: instant-reliability-sandboxes-${{ matrix.shard }}
           path: ${{ runner.temp }}/real-app
           retention-days: 7
 
-  real-app-linux:
-    name: Instant upload and recovery on Linux (real app)
+  build-linux:
+    name: Build for Linux (${{ matrix.part }})
     needs: scope
     if: needs.scope.outputs.run == 'true'
     runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        part: [app, tests]
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
@@ -278,31 +339,52 @@ jobs:
 
       # The restored cache holds CI's `--target` build, so without the flag
       # every dependency compiles again.
-      - name: Build the app and its tests
+      - name: Build the app
+        if: matrix.part == 'app'
         run: |
           set -euo pipefail
+          mkdir "$RUNNER_TEMP/build"
           cargo +1.95.0 build --manifest-path apps/desktop-gpui/Cargo.toml --locked --target x86_64-unknown-linux-gnu --bin cap-gpui
-          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --target x86_64-unknown-linux-gnu --bin cap-gpui --no-run --message-format=json \
-            | python3 -c 'import json, sys
-          for line in sys.stdin:
-              m = json.loads(line)
-              if m.get("reason") == "compiler-artifact" and m.get("executable") and m["target"]["name"] == "cap-gpui" and m["profile"]["test"]:
-                  print(m["executable"])' > "$RUNNER_TEMP/test-binary"
-          test -s "$RUNNER_TEMP/test-binary"
+          strip --strip-debug -o "$RUNNER_TEMP/build/cap-gpui" apps/desktop-gpui/target/x86_64-unknown-linux-gnu/debug/cap-gpui
 
-      - name: Package the build for the camera job
+      - name: Build the app's tests
+        if: matrix.part == 'tests'
         run: |
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/build/libs"
-          cp apps/desktop-gpui/target/x86_64-unknown-linux-gnu/debug/cap-gpui "$RUNNER_TEMP/build/cap-gpui"
-          cp "$(cat "$RUNNER_TEMP/test-binary")" "$RUNNER_TEMP/build/real-app-tests"
-          strip --strip-debug "$RUNNER_TEMP/build/cap-gpui" "$RUNNER_TEMP/build/real-app-tests"
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --target x86_64-unknown-linux-gnu --bin cap-gpui --no-run --message-format=json \
+            > "$RUNNER_TEMP/tests.json"
+          strip --strip-debug -o "$RUNNER_TEMP/build/real-app-tests" \
+            "$(jq -rR 'fromjson? | select(.profile.test and .executable) | .executable' "$RUNNER_TEMP/tests.json")"
           cp -a target/native-deps/lib/. "$RUNNER_TEMP/build/libs/"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: instant-reliability-linux-build
+          name: instant-reliability-linux-${{ matrix.part }}
           path: ${{ runner.temp }}/build
-          retention-days: 1
+          compression-level: 1
+          retention-days: 7
+
+  real-app-linux:
+    name: Instant upload and recovery on Linux (real app)
+    needs: build-linux
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Test the test runner
+        run: python3 scripts/ci/run_ignored_tests.py --self-test
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: instant-reliability-linux-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/build
+
+      - name: Install Linux desktop dependencies
+        uses: ./.github/actions/install-desktop-deps
 
       # X11 captures without a portal. Display and area recordings wait for
       # the Stop shortcut to start, so the cases record another app's window.
@@ -310,6 +392,7 @@ jobs:
       - name: Real-app Instant upload and recovery on Xvfb
         run: |
           set -euo pipefail
+          chmod +x "$RUNNER_TEMP/build/cap-gpui" "$RUNNER_TEMP/build/real-app-tests"
           APT_INSTALL_RECOMMENDS=1 bash .github/actions/install-desktop-deps/apt-install.sh xvfb x11-utils dbus pulseaudio pulseaudio-utils libasound2-plugins
           # An output device for the start cue, which the start-cue case waits on.
           pulse_dir=$(mktemp -d)
@@ -323,11 +406,11 @@ jobs:
           sleep 1
           DISPLAY=:78 xmessage -geometry 640x360+200+200 "A window to record" >/dev/null 2>&1 &
           env -u WAYLAND_DISPLAY DISPLAY=:78 XDG_SESSION_TYPE=x11 \
-            LD_LIBRARY_PATH="$GITHUB_WORKSPACE/target/native-deps/lib" \
-            CAP_GPUI_REAL_APP_BIN="$GITHUB_WORKSPACE/apps/desktop-gpui/target/x86_64-unknown-linux-gnu/debug/cap-gpui" \
+            LD_LIBRARY_PATH="$RUNNER_TEMP/build/libs" \
+            CAP_GPUI_REAL_APP_BIN="$RUNNER_TEMP/build/cap-gpui" \
             CAP_GPUI_REAL_APP_ARTIFACTS="$RUNNER_TEMP/real-app" \
             CAP_GPUI_AUTO_OVERLAY=window CAP_GPUI_AUTO_WINDOW=xmessage \
-            dbus-run-session -- "$(cat "$RUNNER_TEMP/test-binary")" --ignored --test-threads=1 --nocapture \
+            dbus-run-session -- python3 scripts/ci/run_ignored_tests.py "$RUNNER_TEMP/build/real-app-tests" --filter real_app --only \
             real_app_instant_recording_uploads_and_verifies real_app_recovered_recording_uploads \
             real_app_start_cue_waits_for_a_slow_server_video real_app_cancelled_start_deletes_its_video \
             real_app_crashes_never_delete_a_recording_with_media \
@@ -343,10 +426,10 @@ jobs:
 
   # Linux draws the camera into the Instant screen video. The virtual camera,
   # v4l2loopback, builds against the hosted runner's kernel; Blacksmith's
-  # kernel cannot load it, so this job runs the build from the job above.
+  # kernel cannot load it, so this job runs on a hosted one.
   real-app-linux-camera:
     name: Instant with a camera on Linux (real app)
-    needs: real-app-linux
+    needs: build-linux
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -355,7 +438,8 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: instant-reliability-linux-build
+          pattern: instant-reliability-linux-*
+          merge-multiple: true
           path: ${{ runner.temp }}/build
 
       - name: Install Linux desktop dependencies
@@ -401,7 +485,7 @@ jobs:
             CAP_GPUI_REAL_APP_BIN="$RUNNER_TEMP/build/cap-gpui" \
             CAP_GPUI_REAL_APP_ARTIFACTS="$RUNNER_TEMP/real-app" CAP_GPUI_REAL_APP_CAMERA=1 \
             CAP_GPUI_AUTO_OVERLAY=window CAP_GPUI_AUTO_WINDOW=xmessage \
-            dbus-run-session -- "$RUNNER_TEMP/build/real-app-tests" --ignored --test-threads=1 --nocapture \
+            dbus-run-session -- python3 scripts/ci/run_ignored_tests.py "$RUNNER_TEMP/build/real-app-tests" --filter real_app --only \
             real_app_instant_recording_with_camera_uploads_and_verifies \
             real_app_camera_only_instant_recording_uploads_once_and_verifies \
             real_app_camera_only_upload_deleted_during_retry_is_not_recreated
