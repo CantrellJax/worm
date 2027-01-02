@@ -1,0 +1,44 @@
+name: niri test binary
+
+# Compiles the patched niri that "Linux desktop reliability" records on, every
+# day against Arch's current packages and whenever its inputs change, so pull
+# requests do not spend five minutes compiling it. They can only read the
+# cache main saves here.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/linux-desktop-harness/niri-image/**"
+      - "scripts/linux-desktop-harness/arch.Dockerfile"
+      - ".github/workflows/niri-test-binary.yml"
+  schedule:
+    - cron: "20 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  niri:
+    name: Compile niri
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compile niri
+        run: |
+          sudo bash scripts/linux-desktop-harness/pull-arch-base.sh
+          sudo bash scripts/linux-desktop-harness/niri-image/build.sh "$RUNNER_TEMP/niri"
+
+      # linux-desktop-reliability.yml restores the newest key with this prefix.
+      - uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/niri
+          key: niri-test-binary-${{ hashFiles('scripts/linux-desktop-harness/niri-image/**', 'scripts/linux-desktop-harness/arch.Dockerfile') }}-${{ github.run_id }}-${{ github.run_attempt }}

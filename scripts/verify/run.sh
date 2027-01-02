@@ -13,7 +13,8 @@
 #   --no-run               build only
 #   --archive FILE         build a nextest archive (CI build job)
 #   --from-archive FILE    run from a nextest archive (CI shard job)
-#   --partition hash:M/N   run one shard
+#   --partition hash:M/N   run one shard of the tests (CI splits the cases
+#                          instead: CAP_VERIFY_SHARD and CAP_VERIFY_LANE)
 #
 # Uses cargo-nextest when installed (one process per test, parallel), else
 # runs `cargo test` per suite. Results: one JSON line per case in
@@ -22,7 +23,9 @@
 #
 # Environment: CAP_VERIFY_CARGO_PROFILE (default dev; CI uses ci-verify),
 # CAP_VERIFY_NEXTEST_PROFILE (default default; CI uses ci),
-# CAP_VERIFY_FIXTURE_DIR (generated fixtures cache).
+# CAP_VERIFY_FIXTURE_DIR (generated fixtures cache), CAP_VERIFY_SHARD=i/N (only
+# this share of the cases), CAP_VERIFY_LANE (the scripts/verify/suites.json
+# runner whose measured times balance the shares; without it they go by hash).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -48,7 +51,7 @@ while [[ $# -gt 0 ]]; do
     --from-archive) mode=from-archive; archive="$2"; shift ;;
     --partition) partition="$2"; shift ;;
     --) shift; extra=("$@"); break ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -155,6 +158,12 @@ if [[ -z "${CI:-}" ]]; then
   rm -rf "$CAP_VERIFY_REPORT_DIR"
 fi
 mkdir -p "$CAP_VERIFY_REPORT_DIR"
+
+if [[ "${CAP_VERIFY_SHARD:-}" == */* && -n "${CAP_VERIFY_LANE:-}" ]]; then
+  export CAP_VERIFY_SHARD_PLAN="$CAP_VERIFY_REPORT_DIR/shard-plan.tsv"
+  "$py" scripts/verify/shards.py plan --platform "$CAP_VERIFY_LANE" --tier "$tier" \
+    --suites "$(tr ' ' ',' <<<"${suite_names%$'\r'}")" --shards "${CAP_VERIFY_SHARD#*/}" >"$CAP_VERIFY_SHARD_PLAN"
+fi
 
 status=0
 started=$SECONDS
