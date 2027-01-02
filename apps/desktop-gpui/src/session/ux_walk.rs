@@ -489,6 +489,7 @@ impl RecordingSession {
         let project = self.active.as_ref().unwrap().project_dir.clone();
         let request = crate::ux_walk::notes::named(request, &project);
         let topic = request.topic.clone();
+        let id = crate::ux_walk::notes::journal_id(&request.directory);
         match Journal::begin(request, project.clone(), now_millis()) {
             Ok(journal) => {
                 if let Err(error) = crate::ux_walk_library::remember_journal(&journal.file()) {
@@ -499,7 +500,7 @@ impl RecordingSession {
             Err(error) => {
                 tracing::warn!(%error, "could not start recording notes");
                 // No copy will be made, so no rule may delete the recording.
-                drop(crate::automation::hold_for_notes(&project));
+                drop(crate::automation::hold_for_notes(&project, &id));
                 self.walk.notes_status = Some(NotesStatus {
                     file: Default::default(),
                     topic,
@@ -515,7 +516,10 @@ impl RecordingSession {
         };
         let file = notes.file();
         let topic = notes.request.topic.clone();
-        let hold = crate::automation::hold_for_notes(&notes.source_project);
+        let hold = crate::automation::hold_for_notes(
+            &notes.source_project,
+            &crate::ux_walk::notes::journal_id(&notes.request.directory),
+        );
         if let Err(error) = notes.complete(elapsed) {
             let _ = notes.abort();
             self.walk.notes_status = Some(NotesStatus {

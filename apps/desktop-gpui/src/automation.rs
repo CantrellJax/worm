@@ -491,11 +491,11 @@ fn notes_copies() -> &'static InstantRuleHolds {
     COPIES.get_or_init(InstantRuleHolds::new)
 }
 
-/// Recordings whose notes were wanted and could not be copied. No rule deletes those. The file
-/// [`NOTES_MARK`] in the recording says the same after a restart; this list also covers a
-/// recording whose folder could not take the file.
-fn notes_not_copied() -> std::sync::MutexGuard<'static, HashSet<String>> {
-    static NOT_COPIED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+/// Recordings whose notes are wanted and not copied, with the ids of the journals that want
+/// them. No rule deletes those. The file [`NOTES_MARK`] in the recording says the same after a
+/// restart; this list also covers a recording whose folder could not take the file.
+fn notes_not_copied() -> std::sync::MutexGuard<'static, HashMap<String, Vec<String>>> {
+    static NOT_COPIED: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
     NOT_COPIED
         .get_or_init(Default::default)
         .lock()
@@ -504,15 +504,51 @@ fn notes_not_copied() -> std::sync::MutexGuard<'static, HashSet<String>> {
 
 const NOTES_NOT_COPIED: &str = "Notes could not be copied, so the recording was kept.";
 
-/// The notes engine leaves this file out of its copy (`ux-walk/native-walk.mjs`).
+/// One journal id per line: the journals whose copy lets the recording go. Empty in marks
+/// written before ids existed. The notes engine leaves this file out of its copy
+/// (`ux-walk/native-walk.mjs`).
 const NOTES_MARK: &str = ".notes-not-copied";
+const NEW_NOTES_MARK: &str = ".notes-not-copied.new";
 
-fn save_notes_mark(project: &Path) -> std::io::Result<()> {
-    match std::fs::File::create_new(project.join(NOTES_MARK)) {
-        Ok(file) => file.sync_all()?,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error),
+/// `None` without a mark. A mark that cannot be read names nobody, so no copy clears it.
+fn notes_mark_journals(project: &Path) -> Option<Vec<String>> {
+    let mark = project.join(NOTES_MARK);
+    match mark.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Ok(metadata) if metadata.is_file() => Some(
+            std::fs::read_to_string(mark)
+                .unwrap_or_default()
+                .lines()
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect(),
+        ),
+        _ => Some(Vec::new()),
     }
+}
+
+/// Adds `journal` to the mark. The old mark stays in place until the new one replaces it.
+fn save_notes_mark(project: &Path, journal: &str) -> std::io::Result<()> {
+    let saved = notes_mark_journals(project);
+    let first = saved.is_none();
+    let mut journals = saved.unwrap_or_default();
+    if !journals.iter().any(|saved| saved == journal) {
+        journals.push(journal.to_string());
+        let new = project.join(NEW_NOTES_MARK);
+        let written = std::fs::write(&new, journals.join("\n") + "\n");
+        let mark = project.join(NOTES_MARK);
+        let replaced = match &written {
+            Ok(()) => std::fs::rename(&new, mark),
+            // A full disk can still take an empty file, which keeps the recording too.
+            Err(_) if first => std::fs::File::create_new(mark).map(drop),
+            Err(_) => Ok(()),
+        };
+        if written.is_err() || replaced.is_err() {
+            let _ = std::fs::remove_file(&new);
+        }
+        written.and(replaced)?;
+    }
+    std::fs::File::open(project.join(NOTES_MARK))?.sync_all()?;
     #[cfg(unix)]
     std::fs::File::open(project)?.sync_all()?;
     Ok(())
@@ -527,17 +563,24 @@ fn clear_notes_mark(project: &Path) -> std::io::Result<()> {
 
 /// A mark that cannot be checked counts as there: the recording is kept.
 pub fn notes_copy_missing(project: &Path) -> bool {
-    notes_not_copied().contains(&hold_key(project))
+    notes_not_copied().contains_key(&hold_key(project))
         || match project.join(NOTES_MARK).symlink_metadata() {
             Ok(_) => true,
             Err(error) => error.kind() != std::io::ErrorKind::NotFound,
         }
 }
 
+/// No copy is being made that could still clear the mark.
+pub fn notes_copy_failed(project: &Path) -> bool {
+    !notes_copies().is_held(&hold_key(project)) && notes_copy_missing(project)
+}
+
 /// Dropped without [`NotesHold::copied`], the copy counts as failed.
 pub struct NotesHold {
     hold: InstantRulesHold,
     project: PathBuf,
+    journal: String,
+    marked: bool,
     copied: bool,
 }
 
@@ -545,36 +588,84 @@ impl NotesHold {
     pub fn copied(mut self) {
         self.copied = true;
     }
+
+    fn mark(&mut self) {
+        if !self.marked {
+            match save_notes_mark(&self.project, &self.journal) {
+                Ok(()) => self.marked = true,
+                Err(error) => tracing::warn!(%error, "could not save the notes mark"),
+            }
+        }
+    }
 }
 
 impl Drop for NotesHold {
     /// Runs before `hold` is released, so a waiting rule finds the outcome.
     fn drop(&mut self) {
-        let mut failed = notes_not_copied();
-        let saved = if self.copied {
-            failed.remove(&self.hold.key);
-            clear_notes_mark(&self.project)
-        } else {
-            failed.insert(self.hold.key.clone());
-            save_notes_mark(&self.project)
-        };
-        if let Err(error) = saved {
-            tracing::warn!(%error, copied = self.copied, "could not update the notes mark");
+        let mut missing = notes_not_copied();
+        self.mark();
+        let key = &self.hold.key;
+        if !self.copied {
+            // The mark left with a recording that was deleted or moved, so the next one of this
+            // name starts clean.
+            if self.marked && matches!(self.project.try_exists(), Ok(false)) {
+                missing.remove(key);
+            }
+            return;
+        }
+        // The path can belong to a newer recording by now, so the mark has the say.
+        let ours = notes_mark_journals(&self.project)
+            .or_else(|| missing.get(key).cloned())
+            .is_some_and(|journals| journals.contains(&self.journal));
+        if !ours {
+            tracing::warn!("the notes copy is not this recording's; the recording stays marked");
+            return;
+        }
+        match clear_notes_mark(&self.project) {
+            Ok(()) => {
+                missing.remove(key);
+            }
+            Err(error) => tracing::warn!(%error, "could not clear the notes mark"),
         }
     }
 }
 
-/// Marks the recording before the copy starts, so quitting halfway leaves it marked.
-pub fn hold_for_notes(project_dir: &Path) -> NotesHold {
+/// For notes that are about to be made from the recording at `project_dir` by the journal with
+/// the id `journal`. Marks the recording first, so quitting halfway leaves it marked.
+pub fn hold_for_notes(project_dir: &Path, journal: &str) -> NotesHold {
     let hold = InstantRulesHold::take_from(notes_copies(), project_dir);
-    if let Err(error) = save_notes_mark(project_dir) {
-        tracing::warn!(%error, "could not save the notes mark");
-    }
-    NotesHold {
+    let mut missing = notes_not_copied();
+    missing
+        .entry(hold.key.clone())
+        .or_default()
+        .push(journal.to_string());
+    let mut hold = NotesHold {
         hold,
         project: project_dir.to_path_buf(),
+        journal: journal.to_string(),
+        marked: false,
         copied: false,
-    }
+    };
+    hold.mark();
+    hold
+}
+
+/// For notes made earlier whose copy is still missing. `None` when the recording waits for no
+/// copy, or for that of other notes: a later recording can have the path these were made from.
+pub fn hold_for_missing_copy(project_dir: &Path, journal: &str) -> Option<NotesHold> {
+    let hold = InstantRulesHold::take_from(notes_copies(), project_dir);
+    let marked = notes_mark_journals(project_dir);
+    let on_disk = marked.is_some();
+    let waiting = marked
+        .or_else(|| notes_not_copied().get(&hold.key).cloned())
+        .is_some_and(|journals| journals.iter().any(|waiting| waiting == journal));
+    waiting.then(|| NotesHold {
+        hold,
+        project: project_dir.to_path_buf(),
+        journal: journal.to_string(),
+        marked: on_disk,
+        copied: false,
+    })
 }
 
 pub struct InstantRulesHold {

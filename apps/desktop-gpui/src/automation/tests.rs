@@ -818,7 +818,7 @@ async fn delete_waits_for_notes_and_keeps_a_recording_they_could_not_copy() {
     let project = recording_project(root.path());
     let host = GpuiAutomationHost::default();
     let ctx = TriggerContext::new().with_project_path(project.clone());
-    let hold = hold_for_notes(&project);
+    let hold = hold_for_notes(&project, "notes-1");
     let mut deletion = std::pin::pin!(host.delete_local_files(&ctx));
     assert!(futures_util::poll!(&mut deletion).is_pending());
 
@@ -827,14 +827,14 @@ async fn delete_waits_for_notes_and_keeps_a_recording_they_could_not_copy() {
     assert_eq!(deletion.await, Err(NOTES_NOT_COPIED.to_string()));
     assert!(project.join("recording-meta.json").is_file());
 
-    drop(hold_for_notes(&project));
+    drop(hold_for_notes(&project, "notes-1"));
     assert_eq!(
         host.delete_local_files(&ctx).await,
         Err(NOTES_NOT_COPIED.to_string()),
         "a copy nobody reported was not made"
     );
 
-    hold_for_notes(&project).copied();
+    hold_for_notes(&project, "notes-1").copied();
     let _live = crate::library::RecordingInProgress::begin(&project);
     assert_eq!(
         host.delete_local_files(&ctx).await,
@@ -872,11 +872,11 @@ async fn a_recording_without_its_notes_copy_is_kept_after_a_restart() {
     let project = recording_project(root.path());
     assert_eq!(delete_past_notes(&project).await, notes_let_go());
 
-    drop(hold_for_notes(&project));
+    drop(hold_for_notes(&project, "notes-1"));
     restart_for_notes(&project);
     assert_eq!(delete_past_notes(&project).await, notes_kept());
 
-    hold_for_notes(&project).copied();
+    hold_for_notes(&project, "notes-1").copied();
     assert!(!project.join(NOTES_MARK).exists());
     assert_eq!(delete_past_notes(&project).await, notes_let_go());
     restart_for_notes(&project);
@@ -887,7 +887,7 @@ async fn a_recording_without_its_notes_copy_is_kept_after_a_restart() {
 async fn quitting_while_notes_are_copied_keeps_the_recording_after_a_restart() {
     let root = tempfile::tempdir().unwrap();
     let project = recording_project(root.path());
-    std::mem::forget(hold_for_notes(&project));
+    std::mem::forget(hold_for_notes(&project, "notes-1"));
     restart_for_notes(&project);
     assert_eq!(delete_past_notes(&project).await, notes_kept());
 }
@@ -896,7 +896,7 @@ async fn quitting_while_notes_are_copied_keeps_the_recording_after_a_restart() {
 async fn a_missing_or_odd_notes_mark_never_lets_a_delete_through() {
     let root = tempfile::tempdir().unwrap();
     let project = recording_project(root.path());
-    drop(hold_for_notes(&project));
+    drop(hold_for_notes(&project, "notes-1"));
     std::fs::remove_file(project.join(NOTES_MARK)).unwrap();
     assert_eq!(
         delete_past_notes(&project).await,
@@ -907,7 +907,7 @@ async fn a_missing_or_odd_notes_mark_never_lets_a_delete_through() {
     restart_for_notes(&project);
     std::fs::create_dir(project.join(NOTES_MARK)).unwrap();
     assert_eq!(delete_past_notes(&project).await, notes_kept());
-    hold_for_notes(&project).copied();
+    hold_for_notes(&project, "notes-1").copied();
     assert_eq!(
         delete_past_notes(&project).await,
         notes_kept(),
@@ -934,12 +934,94 @@ async fn a_notes_mark_that_cannot_be_checked_keeps_the_recording() {
     }
 
     allow(0o500);
-    drop(hold_for_notes(&project));
+    drop(hold_for_notes(&project, "notes-1"));
     assert!(
         notes_copy_missing(&project),
         "the running app remembers what it could not save"
     );
     allow(0o700);
+}
+
+#[tokio::test]
+async fn only_a_copy_of_this_recording_clears_its_mark() {
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    drop(hold_for_notes(&project, "older"));
+    std::fs::remove_dir_all(&project).unwrap();
+    let project = recording_project(root.path());
+    drop(hold_for_notes(&project, "newer"));
+
+    assert!(hold_for_missing_copy(&project, "older").is_none());
+    restart_for_notes(&project);
+    assert!(hold_for_missing_copy(&project, "older").is_none());
+    assert_eq!(delete_past_notes(&project).await, notes_kept());
+
+    hold_for_missing_copy(&project, "newer").unwrap().copied();
+    assert_eq!(delete_past_notes(&project).await, notes_let_go());
+}
+
+#[tokio::test]
+async fn a_copy_that_ends_after_the_path_was_reused_leaves_the_new_mark() {
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    let older = hold_for_notes(&project, "older");
+    std::fs::rename(&project, root.path().join("renamed.cap")).unwrap();
+    let project = recording_project(root.path());
+    let newer = hold_for_notes(&project, "newer");
+    older.copied();
+    assert!(notes_copy_missing(&project));
+    assert!(
+        notes_copy_missing(&root.path().join("renamed.cap")),
+        "the mark goes along with a renamed recording"
+    );
+    newer.copied();
+    assert_eq!(delete_past_notes(&project).await, notes_let_go());
+}
+
+#[tokio::test]
+async fn a_mark_without_an_id_is_kept_until_notes_are_made_again() {
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    std::fs::write(project.join(NOTES_MARK), "").unwrap();
+    assert_eq!(delete_past_notes(&project).await, notes_kept());
+    assert!(hold_for_missing_copy(&project, "notes-1").is_none());
+    assert_eq!(delete_past_notes(&project).await, notes_kept());
+
+    hold_for_notes(&project, "made-again").copied();
+    assert!(!project.join(NOTES_MARK).exists());
+    assert_eq!(delete_past_notes(&project).await, notes_let_go());
+}
+
+#[test]
+fn a_mark_whose_text_cannot_be_saved_still_keeps_the_recording() {
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    std::fs::create_dir(project.join(NEW_NOTES_MARK)).unwrap();
+    let hold = hold_for_notes(&project, "notes-1");
+    restart_for_notes(&project);
+    assert!(notes_copy_missing(&project));
+    std::fs::remove_dir(project.join(NEW_NOTES_MARK)).unwrap();
+    hold.copied();
+    assert!(!notes_copy_missing(&project));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_mark_that_cannot_be_read_keeps_the_recording_until_notes_are_made_again() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    drop(hold_for_notes(&project, "notes-1"));
+    restart_for_notes(&project);
+    std::fs::set_permissions(
+        project.join(NOTES_MARK),
+        std::fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+    assert!(hold_for_missing_copy(&project, "notes-1").is_none());
+    assert_eq!(delete_past_notes(&project).await, notes_kept());
+    hold_for_notes(&project, "made-again").copied();
+    assert_eq!(delete_past_notes(&project).await, notes_let_go());
 }
 
 #[tokio::test]

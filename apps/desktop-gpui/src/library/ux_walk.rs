@@ -19,9 +19,16 @@ pub(super) fn attach_walks(
             .canonicalize()
             .ok()
             .and_then(|path| walks.get(&path))
-            .cloned();
+            .cloned()
+            .map(|walk| notes_state(walk, &item.path));
         item
     })
+}
+
+/// What an ordinary recording's notes journal cannot say itself.
+fn notes_state(mut walk: WalkSummary, project: &Path) -> WalkSummary {
+    walk.copy_missing = walk.notes && crate::automation::notes_copy_failed(project);
+    walk
 }
 
 pub fn play_instant_recording(path: &Path, cx: &App) {
