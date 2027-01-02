@@ -5741,7 +5741,11 @@ impl MainWindow {
             )
             .when(
                 self.session.read(cx).editor_recording_target().is_none(),
-                |this| this.child(self.render_plan_badge()),
+                |this| {
+                    this.children(crate::fork_policy::upstream_only(|| {
+                        self.render_plan_badge()
+                    }))
+                },
             )
             // Keep drag handlers off the header root: starting native dragging
             // on a button's mouse-down consumes its later click.
