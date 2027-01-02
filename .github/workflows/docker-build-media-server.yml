@@ -149,8 +149,6 @@ jobs:
           cache-from: type=gha,scope=media-server-${{ matrix.platform }}
           cache-to: type=gha,mode=max,scope=media-server-${{ matrix.platform }}
 
-      # Every src/**/*.test.ts, found by the script, so a new file runs without a
-      # change here. A second container uses cores one file leaves idle.
       - name: Run the media server tests in the production image
         env:
           MEDIA_IMAGE: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'cap-media-server:verification' || format('ghcr.io/{0}/cap-media-server@{1}', env.REPOSITORY_OWNER, steps.build.outputs.digest) }}
