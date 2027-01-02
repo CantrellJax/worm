@@ -1622,7 +1622,7 @@ dependencies = [
 
 [[package]]
 name = "cap-desktop-gpui"
-version = "0.6.4"
+version = "0.6.5"
 dependencies = [
  "accesskit",
  "accesskit_unix",
