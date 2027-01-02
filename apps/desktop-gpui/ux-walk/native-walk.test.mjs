@@ -100,6 +100,24 @@ test("the copy for notes leaves the app's not-copied mark behind", (t) => {
 	assert.equal(fs.existsSync(mark), true);
 });
 
+test("a copy that fails is removed, and nothing else is", (t) => {
+	const f = fixture(t);
+	const media = path.join(f.directory, "media");
+	const other = path.join(media, ".snapshot-other.cap");
+	fs.mkdirSync(other, { recursive: true });
+	const unreadable = path.join(f.source, "zz-unreadable.mp4");
+	fs.writeFileSync(unreadable, "media");
+	fs.chmodSync(unreadable, 0o000);
+	assert.throws(() => snapshotNativeWalk(f.file));
+	assert.deepEqual(fs.readdirSync(media), [".snapshot-other.cap"]);
+	assert.equal(
+		fs.readFileSync(path.join(f.source, "source.mp4"), "utf8"),
+		"original media",
+	);
+	fs.chmodSync(unreadable, 0o600);
+	assert.equal(snapshotNativeWalk(f.file), path.join(media, "source.cap"));
+});
+
 test("snapshots once and preserves original project plus journal on export failure", async (t) => {
 	const f = fixture(t);
 	const snapshot = snapshotNativeWalk(f.file);

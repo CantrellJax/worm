@@ -158,14 +158,17 @@ pub(super) fn walk_status(item: &RecordingItem) -> Option<&'static str> {
 }
 
 /// "Make notes & action items" is offered on a finished Studio or Instant recording that has
-/// no notes yet, or whose notes were interrupted before they were made.
-pub(super) fn offers_notes(item: &RecordingItem) -> bool {
+/// no notes yet, whose notes were interrupted before they were made, or that no rule may delete
+/// because a copy for its notes is missing: making them again is what lets it go.
+pub(crate) fn offers_notes(item: &RecordingItem) -> bool {
     FORK && cfg!(all(target_os = "macos", feature = "ux-walk"))
         && matches!(item.mode, RecordingMode::Studio | RecordingMode::Instant)
         && !item.status.is_in_progress()
         && item.status.error().is_none()
         && item.walk.as_ref().is_none_or(|walk| {
-            walk.notes && walk.status == crate::ux_walk_library::WalkStatus::Interrupted
+            walk.notes
+                && (walk.status == crate::ux_walk_library::WalkStatus::Interrupted
+                    || walk.copy_missing && !walk.is_active())
         })
 }
 
@@ -394,20 +397,19 @@ impl SettingsWindow {
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let project = path.clone();
-            let hold = crate::automation::hold_for_notes(&project);
             let journal = cx
                 .background_executor()
                 .spawn(async move { crate::ux_walk::notes::for_recording(&project) })
                 .await;
-            let file = match journal {
-                Ok(file) => {
+            let (file, hold) = match journal {
+                Ok((file, hold)) => {
                     // The row links to its notes as soon as the journal exists.
                     this.update_in(cx, |this, window, cx| {
                         this.refresh_recordings(window, cx);
                         cx.notify();
                     })
                     .ok();
-                    file
+                    (file, hold)
                 }
                 Err(error) => {
                     this.update_in(cx, |this, window, cx| {
@@ -571,6 +573,7 @@ mod tests {
             status: crate::ux_walk_library::WalkStatus::Saved,
             diatribe: false,
             notes: false,
+            copy_missing: false,
             project: None,
         });
         assert!(matches_recording_filters(
@@ -610,6 +613,7 @@ mod tests {
             status: crate::ux_walk_library::WalkStatus::Ready,
             diatribe: true,
             notes: false,
+            copy_missing: false,
             project: None,
         });
         assert!(matches_recording_filters(&talk, RecordingsTab::UxWalk, ""));
@@ -700,6 +704,7 @@ mod tests {
             status,
             diatribe: false,
             notes: true,
+            copy_missing: false,
             project: None,
         });
         item
@@ -753,6 +758,17 @@ mod tests {
             studio.clone(),
             WalkStatus::Interrupted
         )));
+        for (status, offered) in [
+            (WalkStatus::Saved, true),
+            (WalkStatus::Ready, true),
+            (WalkStatus::Failed("No key".into()), true),
+            (WalkStatus::Recording, false),
+            (WalkStatus::Processing, false),
+        ] {
+            let mut waiting = with_notes(studio.clone(), status);
+            waiting.walk.as_mut().unwrap().copy_missing = true;
+            assert_eq!(offers_notes(&waiting), offered);
+        }
         let mut walk = with_notes(studio.clone(), WalkStatus::Interrupted);
         walk.walk.as_mut().unwrap().notes = false;
         assert!(!offers_notes(&walk));

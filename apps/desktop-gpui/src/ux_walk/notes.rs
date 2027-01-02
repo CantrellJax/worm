@@ -97,16 +97,53 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-/// A completed notes journal for a recording made earlier, ready to process. The library
-/// links the recording to these notes from now on.
-pub fn for_recording(project: &Path) -> Result<PathBuf, String> {
+/// What a recording's mark calls these notes: the name of their folder, which ends in a UUID.
+pub fn journal_id(directory: &Path) -> String {
+    directory
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The journal of a recording that has just begun, and the hold that keeps the recording until
+/// its notes are copied. The recording is marked before the journal exists, so there is no
+/// journal without a mark wherever the app stops.
+pub fn begin(
+    request: Request,
+    project: &Path,
+    started_at_ms: u64,
+) -> (NotesHold, Result<Journal, String>) {
+    let hold = crate::automation::hold_for_recording(project, &journal_id(&request.directory));
+    let journal = Journal::begin(request, project.to_path_buf(), started_at_ms);
+    (hold, journal)
+}
+
+/// A completed notes journal for a recording made earlier, ready to process, with the hold that
+/// keeps the recording until its copy is made. The library links the recording to these notes
+/// from now on.
+pub fn for_recording(project: &Path) -> Result<(PathBuf, NotesHold), String> {
     let project = project
         .canonicalize()
         .map_err(|_| "This recording could not be found.".to_string())?;
-    let duration = duration_ms(&project)?;
+    match request(&recording_name(&project)) {
+        Ok(request) => make(&project, request),
+        Err(error) => {
+            drop(crate::automation::hold_for_notes(
+                &project,
+                &crate::store::new_uuid_v4(),
+            ));
+            Err(error)
+        }
+    }
+}
+
+pub(crate) fn make(project: &Path, request: Request) -> Result<(PathBuf, NotesHold), String> {
+    crate::library::ensure_not_recording_in_progress(project)?;
+    let hold = crate::automation::hold_for_notes(project, &journal_id(&request.directory));
+    let duration = duration_ms(project)?;
     let journal = Journal::finished(
-        request(&recording_name(&project))?,
-        project.clone(),
+        request,
+        project.to_path_buf(),
         // The newest journal for a recording is the one its library row links to.
         now_ms(),
         duration,
@@ -114,7 +151,7 @@ pub fn for_recording(project: &Path) -> Result<PathBuf, String> {
     if let Err(error) = crate::ux_walk_library::remember_journal(&journal.file()) {
         tracing::warn!(%error, "could not remember recording notes");
     }
-    Ok(journal.file())
+    Ok((journal.file(), hold))
 }
 
 /// Copies the recording into the notes folder, then transcribes it and writes the brief.
@@ -122,13 +159,31 @@ pub fn for_recording(project: &Path) -> Result<PathBuf, String> {
 /// rule from deleting the recording before the copy is made, and when it cannot be made, also
 /// after a restart; take it before any rule can run.
 pub fn process(file: &Path, hold: NotesHold) -> Result<(), String> {
-    super::run_engine("snapshot", file)?;
-    hold.copied();
-    super::run_engine("process", file).map(|_| ())
+    process_with(file, hold, super::run_engine)
 }
 
-/// Runs `command` on a finished walk again. Every command makes the notes' copy if it is still
-/// missing, so once it is there a rule may delete the recording. Blocking.
+pub(crate) fn process_with(
+    file: &Path,
+    hold: NotesHold,
+    engine: impl Fn(&str, &Path) -> Result<String, String>,
+) -> Result<(), String> {
+    copy_then(file, "process", hold, engine)
+}
+
+/// Lets the recording go as soon as its copy is there; the notes themselves can take long.
+fn copy_then(
+    file: &Path,
+    command: &str,
+    hold: NotesHold,
+    engine: impl Fn(&str, &Path) -> Result<String, String>,
+) -> Result<(), String> {
+    engine("snapshot", file)?;
+    hold.copied();
+    engine(command, file).map(|_| ())
+}
+
+/// Runs `command` on a finished walk again, after the copy for its notes if that is still
+/// missing. Blocking.
 pub fn reprocess(file: &Path, command: &str) -> Result<(), String> {
     reprocess_with(file, command, super::run_engine)
 }
@@ -140,17 +195,20 @@ fn reprocess_with(
 ) -> Result<(), String> {
     crate::ux_walk_library::reprocess_allowed(file)?;
     let (_, journal) = crate::ux_walk_library::read_walk(file)?;
-    let recording = &journal.source_project;
-    let hold = (journal.request.is_notes() && crate::automation::notes_copy_missing(recording))
-        .then(|| crate::automation::hold_for_notes(recording));
-    let result = engine(command, file).map(|_| ());
-    // Notes can fail after the copy was made; "snapshot" finds that copy and makes no other.
-    if let Some(hold) = hold
-        && (result.is_ok() || engine("snapshot", file).is_ok())
-    {
-        hold.copied();
+    let hold = journal
+        .request
+        .is_notes()
+        .then(|| {
+            crate::automation::hold_for_missing_copy(
+                &journal.source_project,
+                &journal_id(&journal.request.directory),
+            )
+        })
+        .flatten();
+    match hold {
+        Some(hold) => copy_then(file, command, hold, engine),
+        None => engine(command, file).map(|_| ()),
     }
-    result
 }
 
 #[cfg(test)]
@@ -218,7 +276,7 @@ mod tests {
             external: None,
         };
         let journal = Journal::finished(request, project.clone(), 1, 1_000).unwrap();
-        drop(crate::automation::hold_for_notes(&project));
+        drop(crate::automation::hold_for_notes(&project, "notes"));
         (project, journal.file())
     }
 
@@ -250,18 +308,18 @@ mod tests {
 
             let (result, ran) = run_reprocess(&file, command, &[]);
             assert_eq!(result, Err("no space left".into()));
-            assert_eq!(ran, [command, "snapshot"]);
+            assert_eq!(ran, ["snapshot"], "one try at the copy");
             assert!(notes_copy_missing(&project), "the copy failed again");
 
             let (result, _) = run_reprocess(&file, command, &["snapshot"]);
             assert!(result.is_err(), "the notes failed after the copy");
             assert!(!notes_copy_missing(&project));
 
-            drop(crate::automation::hold_for_notes(&project));
+            drop(crate::automation::hold_for_notes(&project, "notes"));
             restart_for_notes(&project);
-            let (result, ran) = run_reprocess(&file, command, &[command]);
+            let (result, ran) = run_reprocess(&file, command, &["snapshot", command]);
             assert_eq!(result, Ok(()));
-            assert_eq!(ran, [command]);
+            assert_eq!(ran, ["snapshot", command]);
             assert!(!notes_copy_missing(&project));
             restart_for_notes(&project);
             assert!(!notes_copy_missing(&project), "also after a restart");
@@ -269,11 +327,50 @@ mod tests {
     }
 
     #[test]
+    fn reprocessing_lets_a_waiting_rule_go_on_right_after_the_copy() {
+        use crate::automation::{notes_copy_missing, notes_copy_running};
+        let root = tempfile::tempdir().unwrap();
+        let (project, file) = notes_without_copy(root.path(), Kind::Notes);
+        let seen = std::cell::RefCell::new(Vec::new());
+        reprocess_with(&file, "process", |command, _| {
+            seen.borrow_mut().push((
+                command.to_string(),
+                notes_copy_running(&project),
+                notes_copy_missing(&project),
+            ));
+            Ok(String::new())
+        })
+        .unwrap();
+        assert_eq!(
+            seen.into_inner(),
+            [
+                ("snapshot".to_string(), true, true),
+                ("process".to_string(), false, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn reprocessing_older_notes_leaves_a_later_recording_of_the_same_name_marked() {
+        use crate::automation::{hold_for_notes, notes_copy_missing, tests::restart_for_notes};
+        let root = tempfile::tempdir().unwrap();
+        let (project, file) = notes_without_copy(root.path(), Kind::Notes);
+        std::fs::remove_dir_all(&project).unwrap();
+        std::fs::create_dir(&project).unwrap();
+        drop(hold_for_notes(&project, "later"));
+        restart_for_notes(&project);
+        let (result, ran) = run_reprocess(&file, "process", &["snapshot", "process"]);
+        assert_eq!(result, Ok(()));
+        assert_eq!(ran, ["process"]);
+        assert!(notes_copy_missing(&project));
+    }
+
+    #[test]
     fn reprocessing_marks_nothing_when_no_copy_is_missing() {
         use crate::automation::notes_copy_missing;
         let root = tempfile::tempdir().unwrap();
         let (project, file) = notes_without_copy(root.path(), Kind::Notes);
-        crate::automation::hold_for_notes(&project).copied();
+        crate::automation::hold_for_notes(&project, "notes").copied();
         let (result, ran) = run_reprocess(&file, "process", &[]);
         assert!(result.is_err());
         assert_eq!(ran, ["process"]);

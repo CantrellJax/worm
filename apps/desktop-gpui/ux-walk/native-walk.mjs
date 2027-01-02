@@ -182,11 +182,18 @@ export function snapshotNativeWalk(file) {
 		throw new Error("Walk output must be outside its source project");
 	fs.mkdirSync(media, { recursive: true });
 	const temporary = path.join(media, `.snapshot-${randomUUID()}.cap`);
-	copyCapProject(journal.sourceProject, temporary);
-	// The app's mark for "notes not copied yet" (automation.rs); this is that copy.
-	fs.rmSync(path.join(temporary, ".notes-not-copied"), { force: true });
-	checkCapProject(temporary);
-	fs.renameSync(temporary, source);
+	try {
+		copyCapProject(journal.sourceProject, temporary);
+		// The app's mark for "notes not copied yet" (automation.rs); this is that copy.
+		fs.rmSync(path.join(temporary, ".notes-not-copied"), { force: true });
+		checkCapProject(temporary);
+		fs.renameSync(temporary, source);
+	} catch (error) {
+		try {
+			fs.rmSync(temporary, { recursive: true, force: true });
+		} catch {}
+		throw error;
+	}
 	return source;
 }
 

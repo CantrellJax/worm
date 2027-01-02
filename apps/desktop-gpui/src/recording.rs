@@ -4255,7 +4255,7 @@ fn replace_datetime_template_token(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::store::BlurMode;
     use chrono::TimeZone as _;
@@ -4331,13 +4331,10 @@ mod tests {
         );
     }
 
-    fn recover_crash_fixture(recording: bool, loss: Option<(&str, &str)>) {
+    /// Leaves the picture of an Instant recording the way a crash while recording does.
+    pub(crate) fn save_crashed_display(project: &std::path::Path) {
         use cap_enc_ffmpeg::segmented_stream::{
-            SegmentMediaType, SegmentedVideoEncoder, SegmentedVideoEncoderConfig,
-        };
-        use cap_project::{
-            InstantRecordingMeta, RecordingMeta, RecordingMetaInner, S3UploadMeta, UploadMeta,
-            VideoUploadInfo,
+            SegmentedVideoEncoder, SegmentedVideoEncoderConfig,
         };
         ffmpeg::init().unwrap();
         let live = tempfile::tempdir().unwrap();
@@ -4370,10 +4367,19 @@ mod tests {
                 )
                 .unwrap();
         }
-        let root = tempfile::tempdir().unwrap();
-        let project = root.path().join("crashed.cap");
         copy_tree(&display, &project.join("content/display"));
         encoder.finish().unwrap();
+    }
+
+    fn recover_crash_fixture(recording: bool, loss: Option<(&str, &str)>) {
+        use cap_enc_ffmpeg::segmented_stream::SegmentMediaType;
+        use cap_project::{
+            InstantRecordingMeta, RecordingMeta, RecordingMetaInner, S3UploadMeta, UploadMeta,
+            VideoUploadInfo,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("crashed.cap");
+        save_crashed_display(&project);
 
         let manifest_path = project.join("content/display/manifest.json");
         let mut manifest: Value =

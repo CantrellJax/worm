@@ -75,6 +75,8 @@ pub struct WalkSummary {
     pub diatribe: bool,
     /// Notes & action items for an ordinary recording, which stays a Studio or Instant row.
     pub notes: bool,
+    /// The recording still waits for a copy for its notes, and none is being made.
+    pub copy_missing: bool,
     /// The name of the recording's project, for its library badge.
     pub project: Option<String>,
 }
@@ -187,6 +189,7 @@ pub fn read_walk(file: &Path) -> Result<(WalkSummary, crate::ux_walk_journal::Jo
         status,
         diatribe: journal.request.is_diatribe(),
         notes: journal.request.is_notes(),
+        copy_missing: false,
         project,
     };
     Ok((summary, journal))

@@ -12,6 +12,8 @@ pub struct WalkState {
     /// "Notes & action items" for the ordinary recording in progress. Kept apart from
     /// `journal` so the recording keeps its normal controls, editor and share flow.
     pub notes: Option<Journal>,
+    /// Keeps the recording of `notes` from every rule that would delete it.
+    notes_hold: Option<crate::automation::NotesHold>,
     /// The latest notes job: its journal and where it stands, shown in the recorder.
     pub notes_status: Option<NotesStatus>,
     pub processing: bool,
@@ -36,6 +38,7 @@ impl WalkState {
         Self {
             journal,
             notes: None,
+            notes_hold: None,
             notes_status: None,
             processing: false,
             notice: "Saved walk. Open its report, or reprocess it if preparation was interrupted."
@@ -52,6 +55,17 @@ impl WalkState {
     /// recording keeps its normal controls and Studio still opens its editor.
     pub(super) fn active(&self) -> bool {
         self.journal.is_some()
+    }
+
+    /// Notes that will not be made from the recording as it ended. It stays marked.
+    fn abort_notes(&mut self) {
+        if let Some(notes) = self.notes.as_mut()
+            && notes.state == "recording"
+            && let Err(error) = notes.abort()
+        {
+            tracing::error!(%error, "saving interrupted recording notes journal");
+        }
+        self.notes_hold = None;
     }
 
     /// Whether stopping hands the finish to the walk (snapshot, processing, walk window)
@@ -361,12 +375,7 @@ impl RecordingSession {
     }
 
     pub(super) fn walk_abort(&mut self) {
-        if let Some(notes) = self.walk.notes.as_mut()
-            && notes.state == "recording"
-            && let Err(error) = notes.abort()
-        {
-            tracing::error!(%error, "saving interrupted recording notes journal");
-        }
+        self.walk.abort_notes();
         if let Some(walk) = self.walk.journal.as_mut()
             && walk.state == "recording"
         {
@@ -489,17 +498,19 @@ impl RecordingSession {
         let project = self.active.as_ref().unwrap().project_dir.clone();
         let request = crate::ux_walk::notes::named(request, &project);
         let topic = request.topic.clone();
-        match Journal::begin(request, project.clone(), now_millis()) {
+        let (hold, journal) = crate::ux_walk::notes::begin(request, &project, now_millis());
+        match journal {
             Ok(journal) => {
                 if let Err(error) = crate::ux_walk_library::remember_journal(&journal.file()) {
                     tracing::warn!(%error, "could not remember recording notes");
                 }
                 self.walk.notes = Some(journal);
+                self.walk.notes_hold = Some(hold);
             }
             Err(error) => {
                 tracing::warn!(%error, "could not start recording notes");
                 // No copy will be made, so no rule may delete the recording.
-                drop(crate::automation::hold_for_notes(&project));
+                drop(hold);
                 self.walk.notes_status = Some(NotesStatus {
                     file: Default::default(),
                     topic,
@@ -515,7 +526,13 @@ impl RecordingSession {
         };
         let file = notes.file();
         let topic = notes.request.topic.clone();
-        let hold = crate::automation::hold_for_notes(&notes.source_project);
+        let mut hold = self.walk.notes_hold.take().unwrap_or_else(|| {
+            crate::automation::hold_for_notes(
+                &notes.source_project,
+                &crate::ux_walk::notes::journal_id(&notes.request.directory),
+            )
+        });
+        hold.stopped();
         if let Err(error) = notes.complete(elapsed) {
             let _ = notes.abort();
             self.walk.notes_status = Some(NotesStatus {
@@ -692,6 +709,18 @@ mod tests {
     use super::*;
     use crate::ux_walk_journal::{Kind, Request};
 
+    fn journal_request(kind: Kind, directory: std::path::PathBuf) -> Request {
+        Request {
+            directory,
+            topic: "Diatribe".into(),
+            url: String::new(),
+            speakers: Vec::new(),
+            kind,
+            project: None,
+            external: None,
+        }
+    }
+
     fn journal(kind: Kind) -> Journal {
         let directory = std::env::temp_dir().join(format!(
             "ux-walk-session-{kind:?}-{}-{}",
@@ -699,15 +728,7 @@ mod tests {
             crate::store::new_uuid_v4()
         ));
         Journal::begin(
-            Request {
-                directory: directory.clone(),
-                topic: "Diatribe".into(),
-                url: String::new(),
-                speakers: Vec::new(),
-                kind,
-                project: None,
-                external: None,
-            },
+            journal_request(kind, directory.clone()),
             directory.with_extension("cap"),
             100_000,
         )
@@ -718,6 +739,7 @@ mod tests {
         WalkState {
             journal: None,
             notes: None,
+            notes_hold: None,
             notes_status: None,
             processing: false,
             notice: String::new(),
@@ -748,6 +770,26 @@ mod tests {
             assert!(walk.active() && walk.owns_finish());
             std::fs::remove_dir_all(directory).unwrap();
         }
+    }
+
+    #[test]
+    fn a_failed_stop_leaves_a_recording_that_wants_notes_marked() {
+        use crate::automation::{notes_copy_missing, tests::restart_for_notes};
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("Standup.cap");
+        std::fs::create_dir(&project).unwrap();
+        let mut walk = state();
+        walk.abort_notes();
+        assert!(!notes_copy_missing(&project), "nobody asked for notes");
+
+        let request = journal_request(Kind::Notes, root.path().join("notes"));
+        let (hold, notes) = crate::ux_walk::notes::begin(request, &project, 1);
+        walk.notes = Some(notes.unwrap());
+        walk.notes_hold = Some(hold);
+        walk.abort_notes();
+        assert_eq!(walk.notes.as_ref().unwrap().state, "aborted");
+        restart_for_notes(&project);
+        assert!(notes_copy_missing(&project));
     }
 
     #[test]
