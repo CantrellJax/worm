@@ -1,4 +1,5 @@
-# windows.ps1 -Bin <cap-gpui.exe> -Work <dir>: scripted meetings through the real app on Windows.
+# windows.ps1 -Bin <cap-gpui.exe> -Work <dir> [-Part <part/parts>]: scripted meetings through the
+# real app on Windows.
 #
 # Needs a signed-in desktop session (the hosted runner has one) and the VB-Audio virtual cable
 # (setup_audio.ps1): its "Speakers" are the default output, which the app records as computer audio
@@ -10,8 +11,16 @@
 # and names for the call's voices read from the call page through UI Automation); a Cloud meeting;
 # the live indicator's banner at the right edge of the screen; the notes window opened again through
 # its shortcut and a meeting start stays one window, in front. Exit code 1 if any check fails.
-param([string]$Bin, [string]$Work)
+# Given a part, counted from 0, it runs that line of $Parts only.
+param([string]$Bin, [string]$Work, [string]$Part)
 $ErrorActionPreference = 'Continue'
+$Parts = @('local', 'indicator'), @('cloud', 'notes-window')
+$Cases = $Parts | ForEach-Object { $_ }
+if ($Part) {
+  $index, $total = $Part.Split('/')
+  if ([int]$total -ne $Parts.Count -or [int]$index -ge $Parts.Count) { "asked for part $Part of $($Parts.Count)"; exit 1 }
+  $Cases = $Parts[[int]$index]
+}
 $Here = $PSScriptRoot
 . "$Here\..\..\lib\CapProfile.ps1"
 $Root = (Resolve-Path "$Here\..\..\..").Path
@@ -231,12 +240,17 @@ function NotesWindow {
 }
 
 WarmCallPage
-Meeting 'local' 'local' 'What did Ana say about the plan?'
-Meeting 'cloud' 'cloud' $null
-Indicator
-NotesWindow
+foreach ($c in $Cases) {
+  switch ($c) {
+    'local' { Meeting 'local' 'local' 'What did Ana say about the plan?' }
+    'cloud' { Meeting 'cloud' 'cloud' $null }
+    'indicator' { Indicator }
+    'notes-window' { NotesWindow }
+    default { "unknown case $c"; exit 1 }
+  }
+}
 $failed = 0
-foreach ($c in 'local', 'cloud', 'indicator', 'notes-window') {
+foreach ($c in $Cases) {
   if (-not (Select-String -Quiet -Path "$Work\$c\check.txt" -Pattern 'ALL_PASS' -ErrorAction SilentlyContinue)) { "case $c failed"; $failed = 1 }
 }
 & $py "$Here\panics.py" --self-test; if ($LASTEXITCODE -ne 0) { $failed = 1 }

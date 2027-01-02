@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# linux.sh <cap-gpui binary> <work dir>: scripted meetings through the real app on Linux (X11).
+# linux.sh <cap-gpui binary> <work dir> [part/parts]: scripted meetings through the real app on
+# Linux (X11).
 #
 # The fixture meeting's microphone side plays into a PulseAudio null sink whose monitor is the
 # default source, so the app records it through its normal microphone path. The other side comes
@@ -11,9 +12,16 @@
 # Cases: a Local meeting with the notes window open and a question asked through the Ask bar with
 # real X input; a Cloud meeting; the live indicator's banner at the right edge of the screen; the
 # notes window opened again through its shortcut and a meeting start stays one window, in front.
-# Each case writes <work>/<case>/check.txt; the script fails if any check fails.
+# Each case writes <work>/<case>/check.txt; the script fails if any check fails. Given a part, counted
+# from 0, it runs that line of PARTS only.
 set -uo pipefail
-BIN=$1; WORK=$2
+BIN=$1; WORK=$2; PART=${3:-}
+PARTS=("local indicator" "cloud notes-window")
+CASES=${PARTS[*]}
+if [ -n "$PART" ]; then
+  [ "${PART#*/}" = "${#PARTS[@]}" ] || { echo "asked for part $PART of ${#PARTS[@]}"; exit 1; }
+  CASES=${PARTS[${PART%/*}]:?no such part}
+fi
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../../lib/cap-profile.sh"
 ROOT=$(cd "$HERE/../../.." && pwd)
@@ -198,12 +206,17 @@ notes_window() { # opening the notes window again (its shortcut, then a meeting 
     "$R/states.txt" | tee "$R/check.txt"
 }
 
-meeting local "local" "What did Ana say about the plan?"
-meeting cloud "cloud"
-indicator
-notes_window
+for c in $CASES; do
+  case $c in
+    local) meeting local "local" "What did Ana say about the plan?" ;;
+    cloud) meeting cloud "cloud" ;;
+    indicator) indicator ;;
+    notes-window) notes_window ;;
+    *) echo "unknown case $c"; exit 1 ;;
+  esac
+done
 failed=0
-for c in local cloud indicator notes-window; do
+for c in $CASES; do
   grep -q ALL_PASS "$WORK/$c/check.txt" 2> /dev/null || { echo "case $c failed"; failed=1; }
 done
 python3 "$HERE/panics.py" --self-test || failed=1

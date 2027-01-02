@@ -261,7 +261,7 @@ jobs:
           cut -f1 "$RUNNER_TEMP/sources.tsv" > "$RUNNER_TEMP/run-ids"
           while read -r id; do
             for platform in linux windows; do
-              gh run download "$id" -R "$GITHUB_REPOSITORY" -n "meetings-reliability-$platform" -D "$runs/$id/$platform" 2> /dev/null || true
+              gh run download "$id" -R "$GITHUB_REPOSITORY" -p "meetings-reliability-$platform*" -D "$runs/$id/$platform" 2> /dev/null || true
             done
           done < "$RUNNER_TEMP/run-ids"
           find "$runs" -name check.txt
