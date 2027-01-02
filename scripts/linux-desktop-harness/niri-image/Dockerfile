@@ -12,7 +12,7 @@ RUN git fetch --depth 2 origin 0cc53dd792dc308101308f9a6f37c3e2e3b3b953 \
 RUN grep -n 'software EGL renderers are skipped' src/backend/tty.rs \
     && sed -i 's/!egl_device.is_software(),/true,/' src/backend/tty.rs \
     && grep -n 'software EGL renderers are skipped' -B2 src/backend/tty.rs
-COPY niri-vkms-sync.patch /tmp/niri-vkms-sync.patch
-RUN git apply /tmp/niri-vkms-sync.patch && cargo build --release --locked
-FROM cap-harness-arch
-COPY --from=build /niri/target/release/niri /usr/bin/niri
+COPY vkms-sync.patch /tmp/vkms-sync.patch
+RUN git apply /tmp/vkms-sync.patch && cargo build --release --locked
+FROM scratch
+COPY --from=build /niri/target/release/niri /niri

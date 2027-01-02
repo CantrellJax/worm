@@ -215,7 +215,7 @@ for attempt in $(seq 8); do
   [[ $kde == no ]] && gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
     --method org.gnome.Shell.Eval 'Main.overview.hide()' >/dev/null 2>&1
   timeout 30 python3 "$here/portal-shot.py" "$out/settle.png" 2>>"$out/actions.log" || continue
-  current=$(sha256sum <"$out/settle.png")
+  current=$(python3 "$here/png-digest.py" "$out/settle.png")
   [[ $current == "$previous" ]] && break
   previous=$current
 done

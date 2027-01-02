@@ -167,6 +167,9 @@ fn wrong_frames(device: &wgpu::Device, output: &wgpu::Buffer, lumas: &[u8]) -> V
 
 #[test]
 fn conversions_keep_recycled_pixel_buffers_until_submission() {
+    if !cap_verify_expect::case_selected(CASE) {
+        return;
+    }
     let (device, queue) = gpu();
     let mut converter = YuvToRgbaConverter::new(&device);
     let pool = pool();

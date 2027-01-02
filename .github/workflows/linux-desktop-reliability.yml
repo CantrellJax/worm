@@ -93,7 +93,7 @@ jobs:
     name: Build cap-gpui (Linux)
     needs: scope
     if: needs.scope.outputs.run == 'true'
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: blacksmith-16vcpu-ubuntu-2404
     timeout-minutes: 60
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -154,14 +154,14 @@ jobs:
           path: ${{ runner.temp }}/build
           retention-days: 7
 
-  # These images take minutes to build, so they build while the app compiles.
-  # Every run makes them from scratch, so they carry the distributions'
-  # current packages. Separate jobs: one that fails stops only its desktop.
+  # This image takes minutes to build and serves every GNOME job, so it builds
+  # while the app compiles. Every run makes it from scratch, so it carries the
+  # distribution's current packages.
   gnome-image:
     name: Desktop image (GNOME)
     needs: scope
     if: needs.scope.outputs.run == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 45
     steps:
       - name: Checkout repository
@@ -181,38 +181,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-image-gnome
-          path: ${{ runner.temp }}/image
-          compression-level: 0
-          retention-days: 7
-
-  niri-image:
-    name: Desktop image (niri)
-    needs: scope
-    if: needs.scope.outputs.run == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Arch Linux base image
-        run: sudo bash scripts/linux-desktop-harness/pull-arch-base.sh
-
-      - name: Build niri
-        run: |
-          cd scripts/linux-desktop-harness
-          sudo docker build -q -f arch.Dockerfile -t cap-harness-arch . >/dev/null
-          sudo docker build -q -f niri-software.Dockerfile -t cap-harness-arch-niri . >/dev/null
-
-      - name: Save the image
-        run: |
-          set -o pipefail
-          mkdir -p "$RUNNER_TEMP/image"
-          sudo docker save cap-harness-arch-niri | zstd -T0 -3 -o "$RUNNER_TEMP/image/image.tar.zst"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: desktop-image-niri
           path: ${{ runner.temp }}/image
           compression-level: 0
           retention-days: 7
@@ -404,10 +372,14 @@ jobs:
           if-no-files-found: ignore
 
   gnome-apps:
-    name: Record on GNOME (editor, screenshots, relaunch)
+    name: Record on GNOME (${{ matrix.part }})
     needs: [build, gnome-image]
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [editor, windows]
     env:
       HARNESS_IMAGE: cap-harness-gnome
     steps:
@@ -438,6 +410,7 @@ jobs:
           echo "$CAP_DEB_SHA256  $RUNNER_TEMP/cap.deb" | sha256sum --check
 
       - name: GNOME 50 settings window closes from its own button
+        if: matrix.part == 'windows'
         env:
           DEV_BIN: ${{ runner.temp }}/build/cap-gpui
           DEV_LIBS: ${{ runner.temp }}/build/libs
@@ -451,6 +424,7 @@ jobs:
 
       # Cap's tray: the menu AppIndicator draws, clicked with the pointer.
       - name: GNOME 50 tray menu (AppIndicator)
+        if: matrix.part == 'windows'
         env:
           DEV_BIN: ${{ runner.temp }}/build/cap-gpui
           DEV_LIBS: ${{ runner.temp }}/build/libs
@@ -467,6 +441,7 @@ jobs:
           done
 
       - name: GNOME 50 relaunch from the app grid reaches the running Cap
+        if: matrix.part == 'windows'
         env:
           DEV_BIN: ${{ runner.temp }}/build/cap-gpui
           DEV_LIBS: ${{ runner.temp }}/build/libs
@@ -479,6 +454,7 @@ jobs:
           grep -qx panics=0 "$RUNNER_TEMP/out/gnome-reopen/result.txt"
 
       - name: GNOME 50 relaunch brings Cap to the front over its settings
+        if: matrix.part == 'windows'
         env:
           DEV_BIN: ${{ runner.temp }}/build/cap-gpui
           DEV_LIBS: ${{ runner.temp }}/build/libs
@@ -493,6 +469,7 @@ jobs:
           done
 
       - name: GNOME 50 editor background image from the portal file chooser
+        if: matrix.part == 'editor'
         env:
           DEV_BIN: ${{ runner.temp }}/build/cap-gpui
           DEV_LIBS: ${{ runner.temp }}/build/libs
@@ -507,6 +484,7 @@ jobs:
 
       # GNOME's default wallpaper is JPEG XL.
       - name: GNOME 50 editor background from the desktop wallpaper
+        if: matrix.part == 'editor'
         env:
           DEV_BIN: ${{ runner.temp }}/build/cap-gpui
           DEV_LIBS: ${{ runner.temp }}/build/libs
@@ -523,6 +501,7 @@ jobs:
       # GNOME asks once whether Cap may take screenshots, and only while Cap
       # has focus.
       - name: GNOME 50 screenshot, allowed when the portal asks
+        if: matrix.part == 'windows'
         env:
           DEV_BIN: ${{ runner.temp }}/build/cap-gpui
           DEV_LIBS: ${{ runner.temp }}/build/libs
@@ -536,6 +515,7 @@ jobs:
           done
 
       - name: GNOME 50 screenshot from a terminal launch (Cap names itself so.cap.Cap)
+        if: matrix.part == 'windows'
         env:
           DEV_BIN: ${{ runner.temp }}/build/cap-gpui
           DEV_LIBS: ${{ runner.temp }}/build/libs
@@ -549,6 +529,7 @@ jobs:
           done
 
       - name: GNOME 50 area recording (portal stream cropped to the area)
+        if: matrix.part == 'editor'
         env:
           DEV_BIN: ${{ runner.temp }}/build/cap-gpui
           DEV_LIBS: ${{ runner.temp }}/build/libs
@@ -561,6 +542,7 @@ jobs:
           done
 
       - name: GNOME 50 editor export to MP4 and GIF
+        if: matrix.part == 'editor'
         env:
           DEV_BIN: ${{ runner.temp }}/build/cap-gpui
           DEV_LIBS: ${{ runner.temp }}/build/libs
@@ -578,9 +560,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: linux-desktop-reliability-gnome-apps
+          name: linux-desktop-reliability-gnome-${{ matrix.part }}
           path: ${{ runner.temp }}/out
-          if-no-files-found: ignore
+          if-no-files-found: error
 
   gnome-wayland-shots:
     name: Screenshots on GNOME (${{ matrix.part }})
@@ -726,15 +708,21 @@ jobs:
         with:
           name: linux-desktop-reliability-gnome-wayland-shots-${{ matrix.part }}
           path: ${{ runner.temp }}/out
-          if-no-files-found: ignore
+          if-no-files-found: error
 
   kde-wayland-shots:
-    name: Screenshots on KDE with kernel input
+    name: Screenshots on KDE with kernel input (${{ matrix.part }})
     needs: build
     # KWin reads kernel input (uinput) only on its DRM backend, here on vkms,
     # which is in the hosted runner's extra kernel modules.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [picker, pins]
+    env:
+      HARNESS_IMAGE: cap-harness-kde
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -744,7 +732,7 @@ jobs:
           name: cap-gpui-linux
           path: ${{ runner.temp }}/build
 
-      - name: Display device and kernel input
+      - name: Display device
         run: |
           chmod +x "$RUNNER_TEMP/build/cap-gpui"
           if ! sudo modprobe vkms 2>/dev/null; then
@@ -752,7 +740,17 @@ jobs:
             sudo modprobe vkms
           fi
           sudo modprobe uinput
-          APT_INSTALL_RECOMMENDS=1 bash .github/actions/install-desktop-deps/apt-install.sh python3-evdev
+
+      - name: Desktop image, and python3-evdev beside it
+        run: |
+          APT_INSTALL_RECOMMENDS=1 bash .github/actions/install-desktop-deps/apt-install.sh python3-evdev & packages=$!
+          sudo bash scripts/linux-desktop-harness/pull-arch-base.sh
+          cd scripts/linux-desktop-harness
+          sudo docker build -q -f kde.Dockerfile -t cap-harness-kde .
+          wait "$packages"
+
+      - name: Kernel input
+        run: |
           mkdir -p "$RUNNER_TEMP/uinput"
           {
             sudo nohup python3 scripts/linux-desktop-harness/uinput-pointer.py "$RUNNER_TEMP/uinput" 1920 1080
@@ -760,27 +758,40 @@ jobs:
           sleep 3
           cat "$RUNNER_TEMP/uinput.log"
 
-      - name: Arch Linux base image
-        run: sudo bash scripts/linux-desktop-harness/pull-arch-base.sh
-
-      - name: Plasma 6 picker features (freeze, magnifier, text, self-timer, pins, copy)
+      - name: Plasma 6 picker features (freeze, magnifier, self-timer, copy)
+        if: matrix.part == 'picker'
         env:
           SCENARIO: wayland-shots
         run: |
-          result="$RUNNER_TEMP/out/kde-wayland-shots/result.txt"
+          result="$RUNNER_TEMP/out/kde-wayland-picker/result.txt"
           sudo -E timeout 30m env DEV_BIN="$RUNNER_TEMP/build/cap-gpui" DEV_LIBS="$RUNNER_TEMP/build/libs" \
             DOCKER_EXTRA="-v /run/udev:/run/udev:ro -v $RUNNER_TEMP/uinput:/uinput" \
             bash scripts/linux-desktop-harness/run-desktop.sh kde "$RUNNER_TEMP/build/cap-gpui" \
-            "$RUNNER_TEMP/out/kde-wayland-shots" KDE_BACKEND=drm "STEPS=inputcheck freeze magnifier text timer pin copy" \
+            "$RUNNER_TEMP/out/kde-wayland-picker" KDE_BACKEND=drm "STEPS=inputcheck freeze magnifier timer copy" \
             VK_LOADER_LAYERS_DISABLE=VK_LAYER_MESA_device_select
           cat "$result"
           for line in input_click=1 freeze0=pixels-match-frozen timer_fired=yes timer_click_reached_window=yes \
-            timer_ring_cancel=yes timer_cancel_took_nothing=yes pin_hidden=yes pin_locked_click_through=1 \
-            pin_hidden_unlocked_click_through=2 copy_clipboard=image text_cer=0.0000 qr=link-read \
-            capture_failed=0 panics=0; do
+            timer_ring_cancel=yes timer_cancel_took_nothing=yes copy_clipboard=image capture_failed=0 panics=0; do
             grep -qx "$line" "$result"
           done
           grep -Eq '^magnifier=loupe=[1-9]' "$result"
+
+      - name: Plasma 6 picker features (text, pins)
+        if: matrix.part == 'pins'
+        env:
+          SCENARIO: wayland-shots
+        run: |
+          result="$RUNNER_TEMP/out/kde-wayland-pins/result.txt"
+          sudo -E timeout 30m env DEV_BIN="$RUNNER_TEMP/build/cap-gpui" DEV_LIBS="$RUNNER_TEMP/build/libs" \
+            DOCKER_EXTRA="-v /run/udev:/run/udev:ro -v $RUNNER_TEMP/uinput:/uinput" \
+            bash scripts/linux-desktop-harness/run-desktop.sh kde "$RUNNER_TEMP/build/cap-gpui" \
+            "$RUNNER_TEMP/out/kde-wayland-pins" KDE_BACKEND=drm "STEPS=inputcheck text pin" \
+            VK_LOADER_LAYERS_DISABLE=VK_LAYER_MESA_device_select
+          cat "$result"
+          for line in input_click=1 pin_hidden=yes pin_locked_click_through=1 pin_hidden_unlocked_click_through=2 \
+            text_cer=0.0000 qr=link-read capture_failed=0 panics=0; do
+            grep -qx "$line" "$result"
+          done
           grep -q '^text_clipboard=copied' "$result"
           grep -q '^pin_shown_again=at=[0-9]' "$result"
 
@@ -788,9 +799,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: linux-desktop-reliability-kde-wayland-shots
+          name: linux-desktop-reliability-kde-wayland-shots-${{ matrix.part }}
           path: ${{ runner.temp }}/out
-          if-no-files-found: ignore
+          if-no-files-found: error
 
   hyprland:
     name: Record on Hyprland
@@ -896,30 +907,6 @@ jobs:
             grep -qx "$line" "$RUNNER_TEMP/out/hyprland-area-screenshot/result.txt"
           done
 
-      # The hosted runner can build v4l2loopback; Blacksmith's kernel cannot.
-      - name: Install Linux desktop dependencies
-        uses: ./.github/actions/install-desktop-deps
-
-      - name: Install camera test dependencies
-        timeout-minutes: 10
-        env:
-          APT_ATTEMPT_SECONDS: "120"
-          APT_INSTALL_RECOMMENDS: "1"
-        run: |
-          bash .github/actions/install-desktop-deps/apt-install.sh "linux-headers-$(uname -r)" v4l2loopback-dkms xvfb xdotool ffmpeg dbus
-
-      - name: X11 recording with a camera
-        run: |
-          chmod +x "$RUNNER_TEMP/build/cap-gpui"
-          # Each format Cap's Linux camera path converts: packed YUYV, NV12 and
-          # MJPEG (decoded before use).
-          for format in yuyv422 nv12 mjpeg; do
-            dir="$RUNNER_TEMP/out/x11-camera-$format"
-            sudo install -d -o "$(id -u)" -g "$(id -g)" "$dir"
-            CAMERA_FORMAT=$format bash scripts/linux-desktop-harness/x11-camera.sh \
-              "$RUNNER_TEMP/build/cap-gpui" "$RUNNER_TEMP/build/libs" "$dir"
-          done
-
       - name: Hyprland area recording
         run: |
           sudo -E env DEV_BIN="$RUNNER_TEMP/build/cap-gpui" DEV_LIBS="$RUNNER_TEMP/build/libs" \
@@ -977,7 +964,7 @@ jobs:
     # than the one 0.6.1 bundled ahead of the host's (GitHub #2941). This
     # connects a capture stream through the real launchers, with the AppDir as
     # 0.6.1 shipped it and as scripts/finalize-linux-appimage.mjs lays it out.
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 40
     steps:
       - name: Checkout repository
@@ -1030,8 +1017,8 @@ jobs:
           if-no-files-found: ignore
 
   niri:
-    name: Record on niri
-    needs: [build, niri-image]
+    name: Record on niri, and on X11 with a camera
+    needs: build
     # niri 26.04 shares screencasts only as DMA-BUFs with a mandatory
     # modifier (GitHub #2941). The vkms fixture enables software rendering
     # and waits for frames when software EGL cannot export a fence.
@@ -1056,15 +1043,31 @@ jobs:
           fi
           ls -la /dev/dri
 
-      - uses: actions/download-artifact@v4
+      # niri-test-binary.yml saves this on main. Without it, or when its inputs
+      # changed, the next step compiles niri.
+      - name: Restore the compiled niri
+        uses: actions/cache/restore@v4
         with:
-          name: desktop-image-niri
-          path: ${{ runner.temp }}/image
+          path: ${{ runner.temp }}/niri
+          key: niri-test-binary-${{ hashFiles('scripts/linux-desktop-harness/niri-image/**', 'scripts/linux-desktop-harness/arch.Dockerfile') }}-
+          restore-keys: niri-test-binary-${{ hashFiles('scripts/linux-desktop-harness/niri-image/**', 'scripts/linux-desktop-harness/arch.Dockerfile') }}-
 
-      - name: Load the desktop image
+      # The hosted runner can build v4l2loopback; Blacksmith's kernel cannot.
+      # Neither stops the other's tests: the camera step reports its own packages.
+      - name: niri image, and the camera test's packages beside it
+        id: setup
+        timeout-minutes: 20
         run: |
-          set -o pipefail
-          zstd -dc "$RUNNER_TEMP/image/image.tar.zst" | sudo docker load
+          APT_ATTEMPT_SECONDS=120 APT_INSTALL_RECOMMENDS=1 bash .github/actions/install-desktop-deps/apt-install.sh \
+            "linux-headers-$(uname -r)" v4l2loopback-dkms xvfb xdotool ffmpeg dbus \
+            libasound2-plugins libegl1 libpipewire-0.3-0t64 libxkbcommon-x11-0 & packages=$!
+          niri=0
+          {
+            sudo bash scripts/linux-desktop-harness/pull-arch-base.sh &&
+              sudo bash scripts/linux-desktop-harness/niri-image/build.sh "$RUNNER_TEMP/niri"
+          } || niri=$?
+          if wait "$packages"; then echo "camera-packages=installed" >>"$GITHUB_OUTPUT"; fi
+          exit "$niri"
 
       # The runner's Hyper-V display (card1, Virtual-1) is a second output; with
       # two, the screen-share dialog waits for a pick the harness never makes.
@@ -1095,6 +1098,22 @@ jobs:
         run: |
           bash scripts/linux-desktop-harness/check-results.sh "$RUNNER_TEMP/out/niri"
           grep -q "negotiated DMA-BUF frames" "$RUNNER_TEMP/out/niri/cap.log"
+
+      - name: X11 recording with a camera
+        if: ${{ !cancelled() }}
+        env:
+          PACKAGES: ${{ steps.setup.outputs.camera-packages }}
+        run: |
+          [[ "$PACKAGES" == installed ]] || { echo "::error::the camera test's packages did not install"; exit 1; }
+          chmod +x "$RUNNER_TEMP/build/cap-gpui"
+          # Each format Cap's Linux camera path converts: packed YUYV, NV12 and
+          # MJPEG (decoded before use).
+          for format in yuyv422 nv12 mjpeg; do
+            dir="$RUNNER_TEMP/out/x11-camera-$format"
+            sudo install -d -o "$(id -u)" -g "$(id -g)" "$dir"
+            CAMERA_FORMAT=$format bash scripts/linux-desktop-harness/x11-camera.sh \
+              "$RUNNER_TEMP/build/cap-gpui" "$RUNNER_TEMP/build/libs" "$dir"
+          done
 
       - name: Upload logs
         if: always()

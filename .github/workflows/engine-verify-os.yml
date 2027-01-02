@@ -1,7 +1,7 @@
 name: Engine verify (one platform)
 
 # Called by engine-verify.yml once per platform. Cases are split across
-# `shards` jobs by a stable hash of the case id (CAP_VERIFY_SHARD), so a suite
+# `shards` jobs by their measured time (scripts/verify/shards.py), so a suite
 # whose test functions loop over many cases still spreads evenly.
 #
 # By default every shard builds for itself: with the Rust cache and
@@ -132,6 +132,7 @@ jobs:
         shard: ${{ fromJSON(inputs.shard-list) }}
     env:
       CAP_VERIFY_SHARD: ${{ inputs.shards > 1 && format('{0}/{1}', matrix.shard, inputs.shards) || '' }}
+      CAP_VERIFY_LANE: ${{ inputs.platform }}
     steps:
       - uses: actions/checkout@v4
         with:

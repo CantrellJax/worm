@@ -201,11 +201,12 @@ blessed failure is a bug that the suite keeps checking.
   The app's own tests run in `CI / Build GPUI Desktop`.
 - **Tiers.** FAST runs on every PR push. FULL runs when the PR has the
   `verify-full` label, in the merge queue, and nightly.
-- **Jobs.** One job per platform builds the selected tests with the
-  `ci-verify` profile and runs them with nextest. Dependencies are optimised
-  and cached; workspace crates are not optimised. A platform with
-  `shards > 1` in `suites.json` uploads a nextest archive, and shard jobs run
-  partitions of it.
+- **Jobs.** Each job builds the selected tests with the `ci-verify` profile
+  and runs them with nextest. Dependencies are optimised and cached; workspace
+  crates are not optimised. `scripts/verify/shards.py` splits a platform's
+  cases over its jobs by the times in `scripts/verify/shard-weights.tsv`, and
+  uses fewer jobs when few suites are planned. A new case needs no entry. When
+  the jobs drift apart, measure again with `shards.py weights`.
 - **No retries, except for a proven machine stall.** Every test process
   runs a starvation sentinel (`crates/verify/src/sentinel.rs`): a
   high-priority thread that sleeps 2 ms and records how late it wakes, plus

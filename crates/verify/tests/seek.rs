@@ -126,33 +126,25 @@ fn run(
     edit: fn(&mut ProjectConfiguration),
     make: &dyn Fn(u32, &common::Project) -> Vec<Request>,
 ) -> Vec<String> {
-    run_project(common::project(&spec), name, fps, edit, make)
-}
-
-fn run_project(
-    project: common::Project,
-    name: &str,
-    fps: u32,
-    edit: fn(&mut ProjectConfiguration),
-    make: &dyn Fn(u32, &common::Project) -> Vec<Request>,
-) -> Vec<String> {
+    let project = std::cell::LazyCell::new(|| common::project(&spec));
     let rt = common::runtime();
     let mut failures = Vec::new();
     for decoder in Decoder::all() {
-        let id = format!("seek/{}/{name}{fps}/{}", project.name, decoder.label());
+        let id = format!("seek/{}/{name}{fps}/{}", spec.name, decoder.label());
         if !report::selected(&id) {
             continue;
         }
+        let project = &*project;
         let mut config = project.config();
         edit(&mut config);
         let model = project.model(&config);
-        let requests = make(model.output_frames(fps), &project);
-        let Some(mut case) = common::begin(&id, &project, decoder) else {
+        let requests = make(model.output_frames(fps), project);
+        let Some(mut case) = common::begin(&id, project, decoder) else {
             continue;
         };
         case.note(format!("{} requests", requests.len()));
         let result = rt.block_on(async {
-            let mut player = Player::open(&project, config, decoder, RES).await?;
+            let mut player = Player::open(project, config, decoder, RES).await?;
             let mut readouts = Vec::new();
             for &(frame, seek) in &requests {
                 readouts.push(

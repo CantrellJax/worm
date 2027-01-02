@@ -57,10 +57,11 @@ settle() {
     sleep 2
     no_overview
     timeout 30 python3 "$here/portal-shot.py" "$out/settle.png" 2>>"$out/actions.log" || continue
-    current=$(sha256sum <"$out/settle.png")
-    [[ $current == "$previous" ]] && return
+    current=$(python3 "$here/png-digest.py" "$out/settle.png")
+    [[ $current == "$previous" ]] && break
     previous=$current
   done
+  note "desktop settled after $attempt screenshots"
 }
 capture_settings() { # capture_settings <screenshotCapture json>
   python3 - "$profile/store" "$1" <<'PY'
