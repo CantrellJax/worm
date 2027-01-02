@@ -4,6 +4,7 @@
 set -euo pipefail
 
 log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
 cargo test "$@" 2>&1 | tee "$log"
 if ! grep -qE '^test result: ok\. [1-9][0-9]* passed' "$log"; then
 	echo "::error::no test ran: cargo test $*"

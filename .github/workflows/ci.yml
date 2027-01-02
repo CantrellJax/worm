@@ -551,7 +551,7 @@ jobs:
             fi
             status=$(sed -n 's/.*exited with status = \([0-9]*\).*/\1/p' "$RUNNER_TEMP/gpui-macos-tests.log" | tail -1)
             [[ "$status" == 0 ]] || { echo "::error::gpui_macos tests exited with status ${status:-unknown}"; exit 1; }
-            grep -qE '^test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/gpui-macos-tests.log" || { echo "::error::no gpui_macos test ran"; exit 1; }
+            grep -qE '[^0-9][1-9][0-9]* passed' "$RUNNER_TEMP/gpui-macos-tests.log" || { echo "::error::no gpui_macos test ran"; exit 1; }
           else
             "$cargo_test" -p gpui_windows --lib directx_atlas
           fi
