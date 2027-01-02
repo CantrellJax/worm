@@ -2,7 +2,8 @@
 """Fail when a test file is run by no workflow.
 
 A test file counts as run when a workflow names it outside a paths filter, or
-when a row of SUITES covers it and that workflow still holds the row's command.
+when a row of SUITES covers it: the files a command finds by itself, the
+workflow, and the command, which that workflow must still hold.
 What runs nowhere is listed in NOT_RUN with the reason.
 """
 
@@ -15,19 +16,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
-# fnmatch pattern, workflow, command that runs the files it matches
 SUITES = [
     ("apps/chrome-extension/src/*", "ci.yml", "bun run --cwd apps/chrome-extension test"),
     ("apps/chrome-extension/e2e/*", "chrome-extension-e2e.yml", "playwright test"),
     ("apps/discord-bot/*", "ci.yml", "bun run --cwd apps/discord-bot test"),
-    ("apps/media-server/*", "docker-build-media-server.yml", "scripts/ci/media_server_tests.py"),
+    ("apps/media-server/src/*.test.ts", "docker-build-media-server.yml", "scripts/ci/media_server_tests.py"),
     ("apps/render-farm/*", "ci.yml", "bun test apps/render-farm"),
     ("apps/status/tests/*", "status.yml", "bun run --cwd apps/status test"),
-    ("apps/web/__tests__/unit/*", "ci.yml", "bun run --cwd apps/web test __tests__/unit"),
-    ("apps/web/__tests__/integration/transcribe*", "ci.yml", "__tests__/integration/transcribe"),
+    ("apps/web/__tests__/unit/*.test.ts*", "ci.yml", "bun run --cwd apps/web test __tests__/unit"),
+    ("apps/web/__tests__/integration/transcribe*.test.ts", "ci.yml", "__tests__/integration/transcribe"),
     ("apps/web/__tests__/integration/*-database.test.ts", "infra-database.yml", "vitest run __tests__/integration/*-database.test.ts"),
-    ("packages/infra-mcp/*", "ci.yml", "bun run --cwd packages/infra-mcp test"),
-    ("packages/recorder-core/*", "ci.yml", "bun run --cwd packages/recorder-core test"),
+    ("packages/infra-mcp/__tests__/*.test.ts", "ci.yml", "bun run --cwd packages/infra-mcp test"),
+    ("packages/recorder-core/__tests__/*.test.ts", "ci.yml", "bun run --cwd packages/recorder-core test"),
     ("packages/sdk-embed/*", "ci.yml", "bun run --cwd packages/sdk-embed test"),
     ("packages/sdk-recorder/*", "ci.yml", "bun --no-install test packages/sdk-recorder"),
     ("scripts/proof/test_*.py", "proof-baseline.yml", "discover -s tools/scripts/proof -p 'test_*.py'"),
@@ -47,11 +47,12 @@ def git(*args):
 
 
 def main():
-    workflows = {p.name: p.read_text() for p in WORKFLOWS.glob("*.yml")}
     # Entries of a paths filter start a job; they do not run a file.
-    commands = "\n".join(
-        line for text in workflows.values() for line in text.splitlines() if not re.match(r"""\s*(- ["']|#)""", line)
-    )
+    workflows = {
+        path.name: "\n".join(line for line in path.read_text().splitlines() if not re.match(r"""\s*(- ["']|#)""", line))
+        for path in WORKFLOWS.glob("*.yml")
+    }
+    commands = "\n".join(workflows.values())
     problems = [
         f"scripts/ci/unrun_tests.py: {name} no longer runs `{command}`"
         for _, name, command in SUITES

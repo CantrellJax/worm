@@ -19,7 +19,6 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / "apps" / "media-server"
 
-# Files that run in another step. Nothing else may be left out.
 ELSEWHERE = {
     "src/__tests__/lib/media-transfer.integration.test.ts": "multi-GiB transfers, in the long recording performance step",
 }

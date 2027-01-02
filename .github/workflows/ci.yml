@@ -108,7 +108,7 @@ jobs:
       - name: Test workspace tooling
         run: |
           node --test scripts/bun-scripts.test.mjs scripts/build-desktop-binaries-cache.test.mjs scripts/verify-desktop-recording.test.mjs
-          # Its clone test needs a copy-on-write filesystem.
+          # The skipped case needs a copy-on-write filesystem.
           node --test --test-skip-pattern='copy-on-write clones' .agents/skills/building/scripts/core.test.mjs .agents/skills/building/scripts/lifecycle.test.mjs
           python3 -B scripts/test-instant-mode-performance.py
           bash scripts/lib/cap-profile-test.sh

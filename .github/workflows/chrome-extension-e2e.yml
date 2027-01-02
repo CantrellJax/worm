@@ -11,6 +11,7 @@ on:
       - "apps/chrome-extension/**"
       - "packages/recorder-core/**"
       - "packages/web-domain/**"
+      - "packages/ui/style/**"
       - "packages/ui/tailwind.config.js"
       - "bun.lock"
       - ".github/actions/setup-js/**"
