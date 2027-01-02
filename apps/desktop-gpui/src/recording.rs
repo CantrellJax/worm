@@ -637,6 +637,7 @@ async fn finalize_studio(
     );
     let claim_progress = progress.clone();
     let completed = tokio::task::spawn_blocking(move || {
+        let _busy = crate::power::Busy::begin("Cap is saving a recording");
         if needs_remux {
             ensure_finalization_storage(
                 &project_path,

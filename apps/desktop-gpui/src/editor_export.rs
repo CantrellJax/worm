@@ -1755,6 +1755,7 @@ impl EditorWindow {
                 resources
                     .supervise(
                         async move {
+                            let _busy = crate::power::Busy::begin("Cap is exporting");
                             tracks::export_tracks(
                                 project_path,
                                 Some(project),
@@ -1942,6 +1943,7 @@ impl EditorWindow {
                 resources
                     .supervise(
                         async move {
+                            let _busy = crate::power::Busy::begin("Cap is exporting");
                             cap_export::audio::export_audio(
                                 project_path,
                                 Some(project),
@@ -5022,6 +5024,7 @@ pub(crate) async fn run_export(
     if cancel.load(Ordering::Relaxed) {
         return Err("Export cancelled".into());
     }
+    let _busy = crate::power::Busy::begin("Cap is exporting");
     let mut builder = ExporterBase::builder(project_path).with_force_ffmpeg_decoder(force);
     if cursor_only {
         builder = builder.with_config(make_cursor_only_project(project));

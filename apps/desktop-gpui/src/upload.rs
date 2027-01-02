@@ -154,6 +154,7 @@ async fn with_upload_context<F: Future>(
     reads: Arc<UploadReads>,
     future: F,
 ) -> F::Output {
+    let _busy = crate::power::Busy::begin_letting_sleep("Cap is uploading");
     UPLOAD_READS
         .scope(reads, async move {
             match context {

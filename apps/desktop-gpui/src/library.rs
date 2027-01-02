@@ -647,6 +647,7 @@ fn recover_incomplete_recording_in(
         tr::main::recovery::error::storage(format!("{error:#}"), canonical_path.display())
             .to_string()
     })?;
+    let _busy = crate::power::Busy::begin("Cap is repairing a recording");
     let recovered = RecoveryManager::salvage(&incomplete)
         .map_err(|error| recovery_failure_message(&error, &canonical_path))?;
     let display = match &recovered.meta {

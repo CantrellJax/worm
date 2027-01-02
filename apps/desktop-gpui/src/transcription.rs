@@ -1342,10 +1342,18 @@ fn remove_word_aligner_if_unused() {
 /// process-wide.
 static TRANSCRIPTION_LOCK: Mutex<()> = Mutex::new(());
 
-fn lock_transcription_worker_slot() -> std::sync::MutexGuard<'static, ()> {
-    TRANSCRIPTION_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+struct TranscriptionSlot {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    _busy: crate::power::Busy,
+}
+
+fn lock_transcription_worker_slot() -> TranscriptionSlot {
+    TranscriptionSlot {
+        _lock: TRANSCRIPTION_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner),
+        _busy: crate::power::Busy::begin("Cap is transcribing"),
+    }
 }
 
 struct CachedWhisperContext {
