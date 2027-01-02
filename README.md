@@ -30,7 +30,11 @@ Worm combines [Cap](https://github.com/CapSoftware/Cap)'s screen recorder and ed
 
 ## Try it
 
-Worm is currently a macOS 15+ developer preview. A signed public installer is not available yet. The native CI workflow can build an isolated **Worm Preview.app** with its own profile, the pinned UX Walk engine, a Node runtime and the native walk adapter.
+Worm needs macOS 15 or newer on Apple silicon. Download **Worm.dmg** from [Releases](https://github.com/CantrellJax/worm/releases/latest) and drag Worm to Applications.
+
+Worm is signed but not notarized by Apple, so macOS blocks a downloaded copy the first time ("Worm" Not Opened). Press **Done**, then open **System Settings > Privacy & Security**, scroll to **Security**, press **Open Anyway** twice and enter your Mac's password. Later versions install from **Check for updates** in Worm's Settings, which avoids this.
+
+For development, the native CI workflow can build an isolated **Worm Preview.app** with its own profile, the pinned UX Walk engine, a Node runtime and the native walk adapter.
 
 Fresh walk windows use Google Chrome. The walkthrough processor currently needs FFmpeg on your Mac. Optional chapter briefs need your configured Claude CLI; agent handoffs to cmux need cmux. Cloud transcription needs your own provider key. Worm Mode does not automatically publish recordings.
 
