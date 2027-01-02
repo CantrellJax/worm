@@ -678,6 +678,11 @@ impl MainWindow {
         .await
     }
 
+    /// The title of the question before a recording without a microphone.
+    pub(crate) fn microphone_question(&self, selected: Option<&str>) -> &'static str {
+        microphone_question(selected, &self.devices.microphones)
+    }
+
     fn begin_diatribe(
         &mut self,
         start: DiatribeStart,
@@ -1509,6 +1514,32 @@ impl MainWindow {
     }
 }
 
+/// Tells the app that asked for this walk what the recorder wants to know before it starts.
+pub(super) fn asks(config: &crate::recording::StartConfig, question: Option<&str>) {
+    external::update(outside_caller(config), |status| status.asks(question));
+}
+
+/// The person went back instead of answering.
+pub(super) fn called_off(config: &crate::recording::StartConfig) {
+    external::fail(outside_caller(config), "You chose not to start it.");
+}
+
+fn outside_caller(config: &crate::recording::StartConfig) -> Option<&str> {
+    config.ux_walk.as_ref()?.external.as_deref()
+}
+
+/// Why a recording would go without a microphone. Upstream says "detected" in every case.
+fn microphone_question(
+    selected: Option<&str>,
+    microphones: &[crate::devices::MicrophoneOption],
+) -> &'static str {
+    match selected {
+        _ if microphones.is_empty() => crate::i18n::tr::main::mic_warning::title(),
+        None => "No microphone selected",
+        Some(_) => "Your microphone is not connected",
+    }
+}
+
 fn devices_late() -> String {
     format!(
         "{app} is still looking for your microphones and cameras, so it did not start. Wait a moment, then try again.",
@@ -1602,6 +1633,22 @@ mod tests {
     fn only_a_diatribe_from_the_choice_closes_the_walk_window() {
         assert!(DiatribeStart::Chosen.closes_walk_window());
         assert!(!DiatribeStart::OneShot.closes_walk_window());
+    }
+
+    #[test]
+    fn the_microphone_question_says_what_is_missing() {
+        let detected = crate::i18n::tr::main::mic_warning::title();
+        let connected = [microphone("USB Mic")];
+        assert_eq!(microphone_question(None, &[]), detected);
+        assert_eq!(microphone_question(Some("AirPods"), &[]), detected);
+        assert_eq!(
+            microphone_question(None, &connected),
+            "No microphone selected"
+        );
+        assert_eq!(
+            microphone_question(Some("AirPods"), &connected),
+            "Your microphone is not connected"
+        );
     }
 
     #[gpui::test]
