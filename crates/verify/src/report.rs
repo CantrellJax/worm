@@ -302,7 +302,7 @@ impl Case {
     }
 }
 
-pub use cap_verify_expect::{Xfail, glob_match};
+pub use cap_verify_expect::{Xfail, glob_match, shard_runs_group};
 
 /// Expectations file, relative to the repository root.
 const EXPECTATIONS: &str = "crates/verify/expectations.toml";
