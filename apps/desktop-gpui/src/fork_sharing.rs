@@ -1,6 +1,6 @@
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::AtomicBool,
+    sync::{Mutex, PoisonError, atomic::AtomicBool},
 };
 
 use cap_cloud_sharing::SharingClient;
@@ -26,56 +26,70 @@ pub async fn share_exported_video(
         .map(UploadResult::Success)
 }
 
-/// The links a recording had before its video changed, oldest first. People still have them, so
-/// they work until they are revoked. A file of its own: saving `recording-meta.json` drops what
-/// upstream's types do not know.
-const EARLIER_LINKS: &str = ".earlier-links.json";
+/// Every link of this recording, oldest first. People have them, so they work until they are
+/// revoked. `recording-meta.json` holds the newest only, and the editor can save a copy of it that
+/// it read before a share.
+const LINKS: &str = ".sharing-links.json";
 
-/// Every link of this recording once, the current one last.
-fn links(project_path: &Path, current: Option<SharingMeta>) -> Result<Vec<SharingMeta>, String> {
-    let unreadable = "Could not read the earlier links of this recording.";
-    let mut links: Vec<SharingMeta> = match std::fs::read(project_path.join(EARLIER_LINKS)) {
+/// Held while links are read, changed and saved, never while a server is asked.
+static CHANGING_LINKS: Mutex<()> = Mutex::new(());
+
+fn read_links(project_path: &Path) -> Result<(RecordingMeta, Vec<SharingMeta>), String> {
+    let meta = RecordingMeta::load_for_project(project_path)
+        .map_err(|_| "Could not read this recording.")?;
+    let unreadable = "Could not read the sharing links of this recording.";
+    let mut links: Vec<SharingMeta> = match std::fs::read(project_path.join(LINKS)) {
         Ok(saved) => serde_json::from_slice(&saved).map_err(|_| unreadable)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(_) => return Err(unreadable.into()),
     };
-    if let Some(current) = current.filter(|current| cap_cloud_sharing::is_owned_link(&current.link))
+    // Recordings shared by an older version have no list.
+    if let Some(current) = &meta.sharing
+        && cap_cloud_sharing::is_owned_link(&current.link)
+        && links.iter().all(|link| link.id != current.id)
     {
-        links.retain(|link| link.id != current.id);
-        links.push(current);
+        links.push(current.clone());
     }
-    Ok(links)
+    Ok((meta, links))
 }
 
-fn save_earlier_links(project_path: &Path, links: &[SharingMeta]) -> std::io::Result<()> {
-    let file = project_path.join(EARLIER_LINKS);
-    if links.is_empty() {
-        return match std::fs::remove_file(file) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        };
-    }
-    let new = project_path.join(".earlier-links.json.new");
+fn save_links(project_path: &Path, links: &[SharingMeta]) -> std::io::Result<()> {
+    let new = project_path.join(".sharing-links.json.new");
     std::fs::write(&new, serde_json::to_vec(links)?)?;
-    std::fs::rename(new, file)
+    std::fs::rename(new, project_path.join(LINKS))
+}
+
+/// Changes the recording as it is now, not as it was before a server was asked, and says how many
+/// links it has left.
+fn change_links(
+    project_path: &Path,
+    change: impl FnOnce(&mut RecordingMeta, &mut Vec<SharingMeta>),
+) -> Result<usize, String> {
+    let _changing = CHANGING_LINKS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let (mut meta, mut links) = read_links(project_path)?;
+    change(&mut meta, &mut links);
+    let unsaved = "Could not save the sharing links of this recording.";
+    save_links(project_path, &links).map_err(|_| unsaved)?;
+    meta.sharing = links.last().cloned();
+    meta.save_for_project().map_err(|_| unsaved)?;
+    Ok(links.len())
 }
 
 pub async fn revoke_recording(project_path: PathBuf) -> Result<(), String> {
     revoke_links(&SharingClient::configured()?, &project_path).await
 }
 
-/// Ends every link of this recording. Those that still work stay with it, the newest as its
-/// current link, so that revoking again goes on from there.
+/// Ends every link of this recording. Those that still work stay with it for the next try.
 async fn revoke_links(client: &SharingClient, project_path: &Path) -> Result<(), String> {
-    let mut meta = RecordingMeta::load_for_project(project_path)
-        .map_err(|_| "Could not read this recording.")?;
-    let links = links(project_path, meta.sharing.take())?;
+    let (_, links) = read_links(project_path)?;
     if links.is_empty() {
         return Err("This recording has no sharing link.".into());
     }
-    let mut live = Vec::new();
-    let mut reason = String::new();
-    for link in links {
+    let mut ended = Vec::new();
+    let mut failed = None;
+    for link in &links {
         let revoked = if client.owns(&link.link) {
             client.revoke(&link.id).await
         } else {
@@ -84,18 +98,23 @@ async fn revoke_links(client: &SharingClient, project_path: &Path) -> Result<(),
                     .into(),
             )
         };
-        if let Err(error) = revoked {
-            reason = error;
-            live.push(link);
+        match revoked {
+            Ok(()) => ended.push(&link.id),
+            Err(error) => failed = Some(error),
         }
     }
-    let left = live.len();
-    meta.sharing = live.pop();
-    // In this order a crash in between forgets no link.
-    let saved = meta.save_for_project().is_ok() && save_earlier_links(project_path, &live).is_ok();
+    let left = match change_links(project_path, |_, links| {
+        links.retain(|link| !ended.contains(&&link.id));
+    }) {
+        Ok(left) => left,
+        Err(_) if failed.is_none() => {
+            return Err("Link revoked, but its local metadata could not be updated.".into());
+        }
+        Err(_) => links.len() - ended.len(),
+    };
+    let reason = failed.unwrap_or("This recording was shared again meanwhile.".into());
     match left {
-        0 if saved => Ok(()),
-        0 => Err("Link revoked, but its local metadata could not be updated.".into()),
+        0 => Ok(()),
         1 => Err(format!(
             "{reason} 1 link of this recording still works. Revoke again to end it."
         )),
@@ -105,40 +124,32 @@ async fn revoke_links(client: &SharingClient, project_path: &Path) -> Result<(),
     }
 }
 
-/// The same video gets the link it already has. A changed one gets a new link, and the earlier
-/// ones go on working for the people who have them.
 async fn share_video(
     client: &SharingClient,
     project_path: &Path,
     progress: impl Fn(f64),
     cancel: &AtomicBool,
 ) -> Result<String, String> {
-    let mut meta = RecordingMeta::load_for_project(project_path)
-        .map_err(|_| "Could not read this recording.")?;
-    let video = meta.output_path();
-    let content_hash = content_hash(video.clone()).await;
-    let current = meta.sharing.take();
-    // Links made before the hash was saved have only the size to go by.
-    if let Some(current) = &current
-        && client.owns(&current.link)
-        && (current.content_hash.is_none() || current.content_hash == content_hash)
-        && let Ok(file) = std::fs::metadata(&video)
-        && client.is_live(&current.link, file.len()).await?
-    {
-        progress(1.0);
-        return Ok(current.link.clone());
-    }
-    let earlier = links(project_path, current)?;
+    let (meta, _) = read_links(project_path)?;
     let item = client
-        .upload_file(&video, &meta.pretty_name, "video/mp4", progress, cancel)
+        .upload_file(
+            &meta.output_path(),
+            &meta.pretty_name,
+            "video/mp4",
+            progress,
+            cancel,
+        )
         .await?;
-    meta.sharing = Some(SharingMeta {
+    let shared = SharingMeta {
         id: item.id.clone(),
         link: item.link.clone(),
-        content_hash,
+        content_hash: None,
+    };
+    let saved = change_links(project_path, |meta, links| {
+        meta.upload = None;
+        links.push(shared);
     });
-    meta.upload = None;
-    if save_earlier_links(project_path, &earlier).is_err() || meta.save_for_project().is_err() {
+    if saved.is_err() {
         return Err(match client.revoke(&item.id).await {
             Ok(()) => "The link could not be saved locally, so the new share was revoked. Your source recording is safe.".into(),
             Err(_) => format!("The link could not be saved locally. Revoke share {} on your configured server; your source recording is safe.", item.id),
@@ -146,17 +157,6 @@ async fn share_video(
     }
     crate::automation::upload_completed(project_path, None, None);
     Ok(item.link)
-}
-
-async fn content_hash(video: PathBuf) -> Option<String> {
-    tokio::task::spawn_blocking(move || {
-        use sha2::Digest as _;
-        let mut hash = sha2::Sha256::new();
-        std::io::copy(&mut std::fs::File::open(video).ok()?, &mut hash).ok()?;
-        Some(format!("video-sha256:{:x}", hash.finalize()))
-    })
-    .await
-    .ok()?
 }
 
 pub async fn share_rendered_screenshot(
@@ -222,8 +222,8 @@ mod tests {
     use std::{
         collections::{BTreeMap, BTreeSet},
         io::{BufRead as _, BufReader, Read as _, Write as _},
-        net::{Ipv4Addr, TcpListener},
-        sync::{Arc, Mutex},
+        net::{Ipv4Addr, TcpListener, TcpStream},
+        sync::Arc,
     };
 
     use super::*;
@@ -234,6 +234,9 @@ mod tests {
         live: BTreeMap<String, usize>,
         /// Ids the server fails to revoke.
         stuck: BTreeSet<String>,
+        made: usize,
+        /// Runs once, while a revoke waits for its answer.
+        during_revoke: Option<Box<dyn FnOnce() + Send>>,
     }
 
     impl Shares {
@@ -242,77 +245,84 @@ mod tests {
         }
     }
 
-    fn server() -> (SharingClient, Arc<Mutex<Shares>>) {
+    fn server() -> (Arc<SharingClient>, Arc<Mutex<Shares>>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let shares = Arc::<Mutex<Shares>>::default();
         let server = shares.clone();
         std::thread::spawn(move || {
-            let mut made = 0;
             for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut first = String::new();
-                reader.read_line(&mut first).unwrap();
-                let mut length = 0;
-                loop {
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    if line.trim().is_empty() {
-                        break;
-                    }
-                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        length = value.trim().parse().unwrap();
-                    }
-                }
-                let mut body = vec![0; length];
-                reader.read_exact(&mut body).unwrap();
-                let mut words = first.split_whitespace();
-                let (method, path) = (words.next().unwrap(), words.next().unwrap());
-                let id = path.split('/').nth(4).unwrap_or_default().to_string();
-                let (status, body, length) = match (method, path.rsplit('/').next().unwrap()) {
-                    ("POST", "shares") => {
-                        made += 1;
-                        let id = format!("{port:08x}-0000-0000-0000-{made:012}");
-                        let key = "a".repeat(64);
-                        let body = format!(
-                            r#"{{"id":"{id}","partSize":8388608,"sharePath":"/s/{id}#{key}"}}"#
-                        );
-                        (200, body, None)
-                    }
-                    ("PUT", _) => {
-                        server.lock().unwrap().live.insert(id, body.len());
-                        (200, r#"{"partNumber":1,"etag":"part"}"#.into(), None)
-                    }
-                    ("POST", "complete") => (200, format!(r#"{{"id":"{id}","ready":true}}"#), None),
-                    ("HEAD", "media") => match server.lock().unwrap().live.get(&id) {
-                        Some(size) => (200, String::new(), Some(*size)),
-                        None => (404, String::new(), None),
-                    },
-                    ("DELETE", _) if server.lock().unwrap().stuck.contains(&id) => {
-                        (500, String::new(), None)
-                    }
-                    ("DELETE", _) => match server.lock().unwrap().live.remove(&id) {
-                        Some(_) => (204, String::new(), None),
-                        None => (404, String::new(), None),
-                    },
-                    _ => (400, String::new(), None),
-                };
-                let length = length.unwrap_or(body.len());
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {status} Answer\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
-                );
+                let (stream, server) = (stream.unwrap(), server.clone());
+                std::thread::spawn(move || answer(stream, port, &server));
             }
         });
         let settings = cap_cloud_sharing::Settings {
             enabled: true,
-            endpoint,
+            endpoint: format!("http://127.0.0.1:{port}"),
             ..Default::default()
         };
         let client = SharingClient::with_credentials(settings, "synthetic".into()).unwrap();
-        (client, shares)
+        (Arc::new(client), shares)
+    }
+
+    fn answer(mut stream: TcpStream, port: u16, server: &Mutex<Shares>) {
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut first = String::new();
+        reader.read_line(&mut first).unwrap();
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        let mut words = first.split_whitespace();
+        let (method, path) = (words.next().unwrap(), words.next().unwrap());
+        let id = path.split('/').nth(4).unwrap_or_default().to_string();
+        if method == "DELETE" {
+            let meanwhile = server.lock().unwrap().during_revoke.take();
+            if let Some(meanwhile) = meanwhile {
+                meanwhile();
+            }
+        }
+        let mut shares = server.lock().unwrap();
+        let (status, body, length) = match (method, path.rsplit('/').next().unwrap()) {
+            ("POST", "shares") => {
+                shares.made += 1;
+                let id = format!("{port:08x}-0000-0000-0000-{:012}", shares.made);
+                let key = "a".repeat(64);
+                let body =
+                    format!(r#"{{"id":"{id}","partSize":8388608,"sharePath":"/s/{id}#{key}"}}"#);
+                (200, body, None)
+            }
+            ("PUT", _) => {
+                shares.live.insert(id, body.len());
+                (200, r#"{"partNumber":1,"etag":"part"}"#.into(), None)
+            }
+            ("POST", "complete") => (200, format!(r#"{{"id":"{id}","ready":true}}"#), None),
+            ("HEAD", "media") => match shares.live.get(&id) {
+                Some(size) => (200, String::new(), Some(*size)),
+                None => (404, String::new(), None),
+            },
+            ("DELETE", _) if shares.stuck.contains(&id) => (500, String::new(), None),
+            ("DELETE", _) => match shares.live.remove(&id) {
+                Some(_) => (204, String::new(), None),
+                None => (404, String::new(), None),
+            },
+            _ => (400, String::new(), None),
+        };
+        drop(shares);
+        let length = length.unwrap_or(body.len());
+        let _ = write!(
+            stream,
+            "HTTP/1.1 {status} Answer\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+        );
     }
 
     fn recording(video: &[u8]) -> tempfile::TempDir {
@@ -335,49 +345,19 @@ mod tests {
         RecordingMeta::load_for_project(project).unwrap().sharing
     }
 
-    fn edit(project: &Path, video: &[u8]) {
-        std::fs::write(project.join("content/output.mp4"), video).unwrap();
-    }
-
     /// The ids of every link the recording knows, the current one last.
     fn known(project: &Path) -> Vec<String> {
-        let links = links(project, saved(project)).unwrap();
+        let (_, links) = read_links(project).unwrap();
         links.into_iter().map(|link| link.id).collect()
     }
 
     #[tokio::test]
-    async fn sharing_the_same_video_again_gives_the_link_it_has() {
+    async fn every_share_gets_a_link_of_its_own_and_revoking_ends_all() {
         let (client, shares) = server();
         let project = recording(b"video");
         let first = share(&client, project.path()).await.unwrap();
-        assert_eq!(share(&client, project.path()).await.unwrap(), first);
-        assert_eq!(saved(project.path()).unwrap().link, first);
-        assert_eq!(shares.lock().unwrap().live.len(), 1);
-        assert_eq!(known(project.path()).len(), 1);
-
-        // A link made before the hash was saved.
-        let mut meta = RecordingMeta::load_for_project(project.path()).unwrap();
-        meta.sharing.as_mut().unwrap().content_hash = None;
-        meta.save_for_project().unwrap();
-        assert_eq!(share(&client, project.path()).await.unwrap(), first);
-
-        // Revoked elsewhere or expired.
-        shares.lock().unwrap().live.clear();
         let second = share(&client, project.path()).await.unwrap();
-        assert_ne!(second, first);
-        assert_eq!(saved(project.path()).unwrap().link, second);
-        assert_eq!(shares.lock().unwrap().live.len(), 1);
-    }
-
-    #[tokio::test]
-    async fn an_edited_video_gets_a_new_link_and_revoking_ends_both() {
-        let (client, shares) = server();
-        let project = recording(b"video");
-        let first = share(&client, project.path()).await.unwrap();
-        // As long as the first, so its size says nothing.
-        edit(project.path(), b"other");
-        let second = share(&client, project.path()).await.unwrap();
-        assert_ne!(second, first);
+        assert_ne!(second, first, "the same video too");
         assert_eq!(saved(project.path()).unwrap().link, second);
         let both = shares.lock().unwrap().ids();
         assert_eq!(both.len(), 2, "people still have the first link");
@@ -386,15 +366,114 @@ mod tests {
         revoke_links(&client, project.path()).await.unwrap();
         assert!(shares.lock().unwrap().live.is_empty());
         assert!(known(project.path()).is_empty());
-        assert!(!project.path().join(EARLIER_LINKS).exists());
+        assert!(saved(project.path()).is_none());
+    }
+
+    #[tokio::test]
+    async fn two_shares_at_once_are_both_known() {
+        let (client, shares) = server();
+        let project = recording(b"video");
+        let (one, other) = tokio::join!(
+            share(&client, project.path()),
+            share(&client, project.path())
+        );
+        assert_ne!(one.unwrap(), other.unwrap());
+        let mut both = known(project.path());
+        both.sort();
+        assert_eq!(both.len(), 2);
+        assert_eq!(both, shares.lock().unwrap().ids());
+
+        revoke_links(&client, project.path()).await.unwrap();
+        assert!(shares.lock().unwrap().live.is_empty());
+    }
+
+    #[test]
+    fn links_saved_at_the_same_moment_are_all_known() {
+        let project = recording(b"video");
+        std::thread::scope(|scope| {
+            for thread in 0..8 {
+                let project = project.path();
+                scope.spawn(move || {
+                    for n in 0..4 {
+                        let link = SharingMeta {
+                            id: format!("{thread}-{n}"),
+                            link: String::new(),
+                            content_hash: None,
+                        };
+                        change_links(project, |_, links| links.push(link)).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(known(project.path()).len(), 32);
+    }
+
+    #[tokio::test]
+    async fn a_share_that_finishes_during_a_revoke_is_kept() {
+        let (client, shares) = server();
+        let project = recording(b"video");
+        let first = share(&client, project.path()).await.unwrap();
+        let (sharing, path) = (client.clone(), project.path().to_path_buf());
+        shares.lock().unwrap().during_revoke = Some(Box::new(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(share(&sharing, &path))
+                .unwrap();
+        }));
+        assert_eq!(
+            revoke_links(&client, project.path()).await.unwrap_err(),
+            "This recording was shared again meanwhile. 1 link of this recording still works. Revoke again to end it."
+        );
+        let left = shares.lock().unwrap().ids();
+        assert_eq!(left.len(), 1);
+        assert_eq!(known(project.path()), left);
+        let current = saved(project.path()).expect("Revoke stays on offer");
+        assert_eq!(current.id, left[0]);
+        assert_ne!(current.link, first);
+
+        revoke_links(&client, project.path()).await.unwrap();
+        assert!(shares.lock().unwrap().live.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_rename_during_an_upload_is_kept() {
+        let (client, _) = server();
+        let project = recording(b"video");
+        let rename = |_: f64| {
+            let mut meta = RecordingMeta::load_for_project(project.path()).unwrap();
+            meta.pretty_name = "Planning".into();
+            meta.save_for_project().unwrap();
+        };
+        share_video(&client, project.path(), rename, &AtomicBool::new(false))
+            .await
+            .unwrap();
+        let meta = RecordingMeta::load_for_project(project.path()).unwrap();
+        assert_eq!(meta.pretty_name, "Planning");
+        assert!(meta.sharing.is_some());
+    }
+
+    /// Adding a recording to this one in the editor reads the meta, copies for a while and saves it.
+    #[tokio::test]
+    async fn a_link_outlives_an_older_meta_saved_over_it() {
+        let (client, shares) = server();
+        let project = recording(b"video");
+        share(&client, project.path()).await.unwrap();
+        let older = RecordingMeta::load_for_project(project.path()).unwrap();
+        share(&client, project.path()).await.unwrap();
+        older.save_for_project().unwrap();
+        assert_eq!(known(project.path()), shares.lock().unwrap().ids());
+
+        revoke_links(&client, project.path()).await.unwrap();
+        assert!(shares.lock().unwrap().live.is_empty());
     }
 
     #[tokio::test]
     async fn a_link_that_cannot_be_revoked_waits_for_the_next_try() {
         let (client, shares) = server();
-        let project = recording(b"one");
-        for video in [b"one", b"two", b"six"] {
-            edit(project.path(), video);
+        let project = recording(b"video");
+        for _ in 0..3 {
             share(&client, project.path()).await.unwrap();
         }
         let ids = shares.lock().unwrap().ids();
@@ -407,11 +486,8 @@ mod tests {
         );
         assert_eq!(shares.lock().unwrap().ids(), ids[..2]);
         assert_eq!(known(project.path()), ids[..2]);
-        assert_eq!(
-            saved(project.path()).unwrap().id,
-            ids[1],
-            "Revoke stays on offer"
-        );
+        let current = saved(project.path()).expect("Revoke stays on offer");
+        assert_eq!(current.id, ids[1]);
 
         shares.lock().unwrap().stuck.remove(&ids[1]);
         assert_eq!(
@@ -427,48 +503,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_recording_from_before_earlier_links_were_kept_is_revoked_as_ever() {
+    async fn a_recording_shared_by_an_older_version_keeps_its_link() {
         let (client, shares) = server();
         let project = recording(b"video");
         share(&client, project.path()).await.unwrap();
-        assert!(!project.path().join(EARLIER_LINKS).exists());
+        std::fs::remove_file(project.path().join(LINKS)).unwrap();
+        assert_eq!(known(project.path()), shares.lock().unwrap().ids());
+        share(&client, project.path()).await.unwrap();
+        assert_eq!(known(project.path()), shares.lock().unwrap().ids());
+
+        // The server has forgotten the first, as after its last day.
+        let first = known(project.path()).remove(0);
+        shares.lock().unwrap().live.remove(&first);
         revoke_links(&client, project.path()).await.unwrap();
         assert!(shares.lock().unwrap().live.is_empty());
         assert_eq!(
             revoke_links(&client, project.path()).await.unwrap_err(),
             "This recording has no sharing link."
         );
-
-        // The server has forgotten it, as after its last day.
-        share(&client, project.path()).await.unwrap();
-        shares.lock().unwrap().live.clear();
-        revoke_links(&client, project.path()).await.unwrap();
-        assert!(known(project.path()).is_empty());
     }
 
     #[tokio::test]
-    async fn a_link_is_known_once_and_none_is_forgotten() {
+    async fn a_list_that_cannot_be_read_is_not_written_over() {
         let (client, shares) = server();
         let project = recording(b"video");
         share(&client, project.path()).await.unwrap();
-        // The app stopped after the earlier links were saved and before the new one was.
-        let current = saved(project.path()).unwrap();
-        save_earlier_links(project.path(), std::slice::from_ref(&current)).unwrap();
-        assert_eq!(known(project.path()), [current.id]);
-        edit(project.path(), b"other");
-        share(&client, project.path()).await.unwrap();
-        assert_eq!(known(project.path()), shares.lock().unwrap().ids());
-
-        std::fs::write(project.path().join(EARLIER_LINKS), "not a list").unwrap();
-        edit(project.path(), b"third");
-        let unreadable = "Could not read the earlier links of this recording.";
+        std::fs::write(project.path().join(LINKS), "not a list").unwrap();
         for result in [
             share(&client, project.path()).await.map(drop),
             revoke_links(&client, project.path()).await,
         ] {
-            assert_eq!(result.unwrap_err(), unreadable);
+            assert_eq!(
+                result.unwrap_err(),
+                "Could not read the sharing links of this recording."
+            );
         }
-        assert_eq!(shares.lock().unwrap().live.len(), 2);
+        assert_eq!(shares.lock().unwrap().made, 1, "nothing was uploaded");
+        assert_eq!(shares.lock().unwrap().live.len(), 1);
     }
 
     #[tokio::test]
@@ -477,8 +548,7 @@ mod tests {
         let (client, ours) = server();
         let project = recording(b"video");
         let first = share(&elsewhere, project.path()).await.unwrap();
-        let second = share(&client, project.path()).await.unwrap();
-        assert_ne!(second, first);
+        share(&client, project.path()).await.unwrap();
 
         assert_eq!(
             revoke_links(&client, project.path()).await.unwrap_err(),

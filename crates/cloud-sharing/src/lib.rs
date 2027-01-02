@@ -330,10 +330,20 @@ impl SharingClient {
             }
             cancelled(cancel)?;
             let verified = self
-                .media(&prepared.id, capability)
+                .http
+                .head(self.url(&format!("api/v1/shares/{}/media", prepared.id)))
+                .bearer_auth(capability)
+                .send()
                 .await
                 .map_err(|_| "Could not verify the shared recording.")?;
-            if !shows(&verified, size) {
+            if !verified.status().is_success()
+                || verified
+                    .headers()
+                    .get(reqwest::header::CONTENT_LENGTH)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.parse::<u64>().ok())
+                    != Some(size)
+            {
                 return Err(
                     "The shared recording could not be verified. Your local file is safe.".into(),
                 );
@@ -356,36 +366,9 @@ impl SharingClient {
         result
     }
 
-    async fn media(&self, id: &str, capability: &str) -> reqwest::Result<Response> {
-        self.http
-            .head(self.url(&format!("api/v1/shares/{id}/media")))
-            .bearer_auth(capability)
-            .send()
-            .await
-    }
-
     /// Whether this link came from the server this client talks to.
     pub fn owns(&self, link: &str) -> bool {
         is_owned_link(link) && Url::parse(link).is_ok_and(|url| url.origin() == self.base.origin())
-    }
-
-    /// Whether whoever has the link still gets a file of this size. A server that cannot say is an
-    /// error, not a no.
-    pub async fn is_live(&self, link: &str, size: u64) -> Result<bool, String> {
-        let Ok(url) = Url::parse(link) else {
-            return Ok(false);
-        };
-        let (Some(id), Some(capability)) = (url.path().strip_prefix("/s/"), url.fragment()) else {
-            return Ok(false);
-        };
-        let response = self
-            .media(id, capability)
-            .await
-            .map_err(|_| "Could not reach your sharing server.")?;
-        if response.status().is_server_error() {
-            return Err("Your sharing server could not check the link this recording has.".into());
-        }
-        Ok(shows(&response, size))
     }
 
     pub async fn revoke(&self, id: &str) -> Result<(), String> {
@@ -406,16 +389,6 @@ impl SharingClient {
             Err("The server could not revoke this link.".into())
         }
     }
-}
-
-fn shows(media: &Response, size: u64) -> bool {
-    media.status().is_success()
-        && media
-            .headers()
-            .get(reqwest::header::CONTENT_LENGTH)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse::<u64>().ok())
-            == Some(size)
 }
 
 fn cancelled(cancel: &AtomicBool) -> Result<(), String> {
