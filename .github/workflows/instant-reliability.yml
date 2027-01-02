@@ -175,7 +175,7 @@ jobs:
           name: instant-reliability-macos-${{ matrix.part }}
           path: ${{ runner.temp }}/${{ matrix.part }}.tar
           compression-level: 1
-          retention-days: 1
+          retention-days: 7
 
   real-app:
     name: Instant crash, cancel and recovery (real app, ${{ matrix.shard }}/${{ strategy.job-total }})
@@ -363,7 +363,7 @@ jobs:
           name: instant-reliability-linux-${{ matrix.part }}
           path: ${{ runner.temp }}/build
           compression-level: 1
-          retention-days: 1
+          retention-days: 7
 
   real-app-linux:
     name: Instant upload and recovery on Linux (real app)

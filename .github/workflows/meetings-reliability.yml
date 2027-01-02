@@ -67,7 +67,7 @@ jobs:
   # The debug build: its dependencies are optimised and come from CI's cache, and
   # the scripted-meeting hooks need its debug assertions. The app's own crates
   # that work on the meeting's audio are optimised here too: left alone, the
-  # pass over the saved audio after Stop takes 4 s or more, not 0.3.
+  # pass over the saved audio after Stop takes ten times as long.
   build-linux:
     name: Build for Linux meetings
     needs: scope
@@ -115,7 +115,7 @@ jobs:
           name: meetings-linux-app
           path: apps/desktop-gpui/target/x86_64-unknown-linux-gnu/debug/cap-gpui
           compression-level: 1
-          retention-days: 1
+          retention-days: 7
 
   linux:
     name: Meetings on Linux (real app, ${{ matrix.part }}/${{ strategy.job-total }})
@@ -257,7 +257,7 @@ jobs:
           name: meetings-windows-app
           path: ${{ runner.temp }}/stage
           compression-level: 1
-          retention-days: 1
+          retention-days: 7
 
   windows:
     name: Meetings on Windows (real app, ${{ matrix.part }}/${{ strategy.job-total }})
@@ -277,6 +277,10 @@ jobs:
         with:
           name: meetings-windows-app
           path: ${{ runner.temp }}/app
+
+      - name: Machine
+        shell: pwsh
+        run: (Get-CimInstance Win32_Processor).Name
 
       - name: Put the build's source files back at its paths
         shell: pwsh
