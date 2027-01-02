@@ -378,7 +378,7 @@
 			"runner": "macos-15",
 			"target": "aarch64-apple-darwin",
 			"shards": {
-				"fast": 2,
+				"fast": 1,
 				"full": 2
 			},
 			"suites": ["export", "audio"],
