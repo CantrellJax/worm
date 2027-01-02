@@ -435,13 +435,15 @@ jobs:
           suite=(cargo +1.95.0 test "${workspace[@]}" --tests)
           "${suite[@]}" --no-run
           cargo +1.95.0 build "${workspace[@]}" "${examples[@]}"
+          beside=("${suite[@]}")
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             suite=(xvfb-run -a --server-args="-screen 0 1920x1080x24 -noreset" "${suite[@]}")
+            beside=(xvfb-run -a -n 150 --server-args="-screen 0 1920x1080x24 -noreset" "${beside[@]}")
           fi
           # These tests share one lock and wait on real sockets, up to two
           # minutes one after another, so they run beside all the others.
           slow=upload::queue::verify_resume_tests
-          "${suite[@]}" -- "$slow" > "$RUNNER_TEMP/slow-tests.log" 2>&1 & pid=$!
+          "${beside[@]}" -- "$slow" > "$RUNNER_TEMP/slow-tests.log" 2>&1 & pid=$!
           status=0
           "${suite[@]}" -- --skip "$slow" || status=$?
           wait "$pid" || status=$?
