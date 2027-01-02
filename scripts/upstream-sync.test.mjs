@@ -51,7 +51,7 @@ switch (noun + " " + verb) {
 	case "issue edit": Object.assign(issue(), { title: options.title, body: options.body }); break;
 	case "issue comment": issue().comments.push(options.body); break;
 	case "issue close": issue().open = false; issue().comments.push(options.comment); break;
-	case "pr list": first(state.prs); break;
+	case "pr list": first(options.jq.includes("select(.isCrossRepository | not)") ? state.prs.filter((each) => !each.fork) : state.prs); break;
 	case "pr create": state.prs.push({ number: 100 + state.prs.length, open: true, createdAt: Date.now(), ...options }); break;
 	case "pr view": {
 		if (options.json !== "createdAt" || !options.jq.includes("/ 86400 | floor")) process.exit(1);
@@ -273,7 +273,18 @@ function fixture(t) {
 		// Lets the open pull request have waited this many days.
 		waited(days) {
 			const now = state();
-			now.prs[0].createdAt = Date.now() - days * 86400e3 - 1000;
+			now.prs.find((each) => !each.fork).createdAt =
+				Date.now() - days * 86400e3 - 1000;
+			writeFileSync(stateFile, JSON.stringify(now));
+		},
+		strangersPullRequest() {
+			const now = state();
+			now.prs.unshift({
+				number: 999,
+				open: true,
+				fork: true,
+				createdAt: Date.now(),
+			});
 			writeFileSync(stateFile, JSON.stringify(now));
 		},
 		// What the last publish told the workflow.
@@ -454,9 +465,23 @@ test("a clean merge nobody reviews needs a person after a week, and is still kep
 	assert.equal(f.outputs(), "pushed=true\n");
 	assert.notEqual(f.branch(), before);
 	f.waited(7);
+	f.strangersPullRequest();
 	assert.match(f.run(), /#100 has waited 7 days/);
 	assert.equal(f.outputs(), "needs_person=true\npushed=true\n");
 	assert.deepEqual(f.state().issues, []);
+});
+
+test("a conflicted file's name cannot give the runner a command", (t) => {
+	const f = fixture(t);
+	const name = "::add-mask::true";
+	f.commit(f.fork, { [name]: "fork\n" }, "fork adds it");
+	f.git(f.fork, "push", "-q", "origin", "main");
+	f.advance({ [name]: "upstream\n" });
+	const commits = f.commits();
+	const logs = f.merge(commits) + f.publish(commits).stdout;
+	assert.doesNotMatch(logs, /^\s*::add-mask/m);
+	assert.ok(f.state().issues[0].body.includes(`- \`${name}\``));
+	assert.equal(f.outputs(), "needs_person=true\n");
 });
 
 test("a failing branding guard is reported and nothing is pushed", (t) => {

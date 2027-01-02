@@ -184,8 +184,9 @@ person_conflicts=""
 person_conflicts="${person_conflicts%$'\n'}"
 if [ -n "$person_conflicts" ]; then
 	count="$(printf '%s\n' "$person_conflicts" | wc -l | tr -d ' ')"
+	# Their names go to the issue, never to the log on a line of their own: upstream chose them, and the
+	# runner obeys a line like ::add-mask::, which could hide the needs_person output.
 	echo "::warning::Merging upstream $short conflicts in $count file(s)."
-	printf '%s\n' "$person_conflicts"
 	report "Upstream merge needs a person: $count conflicted file(s)" \
 		"$(printf 'Merging upstream %s into `%s` (%s commits behind) conflicts in:\n\n%s\n\nMerge by hand as UPSTREAM-DEVELOPMENT.md describes. This issue is updated by each run and closes itself once the merge is clean or lands.' \
 			"$short" "$BASE" "$behind" "$(printf '%s\n' "$person_conflicts" | listed)")" \
@@ -248,7 +249,9 @@ case "$branch_status" in
 	exit 1
 	;;
 esac
-open_pr="$(gh pr list --head "$SYNC_BRANCH" --base "$BASE" --state open --json number --jq '.[0].number // empty')"
+# Anyone's fork can hold a branch of this name.
+open_pr="$(gh pr list --head "$SYNC_BRANCH" --base "$BASE" --state open --json number,isCrossRepository \
+	--jq 'map(select(.isCrossRepository | not))[0].number // empty')"
 if [ -n "$open_pr" ]; then
 	waited="$(gh pr view "$open_pr" --json createdAt --jq '(now - (.createdAt | fromdateiso8601)) / 86400 | floor')"
 	if [ "$waited" -ge "$REVIEW_DAYS" ]; then
