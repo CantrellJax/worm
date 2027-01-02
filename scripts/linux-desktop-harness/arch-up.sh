@@ -64,7 +64,7 @@ CONF
   niri)
     # vkms has no render node of its own; niri needs one named. On a host
     # with no GPU, NIRI_RENDER_DEVICE=vkms renders on the vkms card itself,
-    # for a niri built to accept software rendering (niri-software.Dockerfile).
+    # for a niri built to accept software rendering (niri-image/).
     render=${NIRI_RENDER_DEVICE:-$(ls /dev/dri/renderD* 2>/dev/null | head -1)}
     [[ $render == vkms ]] && render=$kms
     cat >"$HOME/.config/niri/config.kdl" <<KDL
