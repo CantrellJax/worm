@@ -76,7 +76,7 @@ permissions:
 jobs:
   scope:
     name: Scope
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     outputs:
       run: ${{ steps.scope.outputs.run }}
@@ -543,7 +543,7 @@ jobs:
     name: Verify recording
     needs: [scope, real-capture, real-capture-windows]
     if: always()
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
