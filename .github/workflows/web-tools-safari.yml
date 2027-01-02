@@ -1,0 +1,132 @@
+name: Web Tools Safari
+
+on:
+  merge_group:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "apps/web/app/(site)/tools/**"
+      - "apps/web/components/tools/**"
+      - "apps/web/lib/avc-*.ts"
+      - "apps/web/lib/encode-gif.ts"
+      - "apps/web/lib/fragmented-mp4-duration.ts"
+      - "apps/web/lib/last-picture.ts"
+      - "apps/web/lib/media-*.ts"
+      - "apps/web/lib/mp4-*.ts"
+      - "apps/web/lib/playback-color.ts"
+      - "apps/web/lib/record-trim.ts"
+      - "apps/web/lib/run-media-conversion.ts"
+      - "apps/web/lib/tool-*.ts"
+      - "apps/web/lib/trim-*.ts"
+      - "apps/web/lib/unreadable-file.ts"
+      - "apps/web/lib/wait-for-video-event.ts"
+      - "apps/web/lib/webm-*.ts"
+      - "apps/web/__tests__/browser/**"
+      - "apps/web/playwright.config.ts"
+      - "apps/web/package.json"
+      - ".github/actions/setup-js/**"
+      - ".github/workflows/web-tools-safari.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/web/app/(site)/tools/**"
+      - "apps/web/components/tools/**"
+      - "apps/web/lib/avc-*.ts"
+      - "apps/web/lib/encode-gif.ts"
+      - "apps/web/lib/fragmented-mp4-duration.ts"
+      - "apps/web/lib/last-picture.ts"
+      - "apps/web/lib/media-*.ts"
+      - "apps/web/lib/mp4-*.ts"
+      - "apps/web/lib/playback-color.ts"
+      - "apps/web/lib/record-trim.ts"
+      - "apps/web/lib/run-media-conversion.ts"
+      - "apps/web/lib/tool-*.ts"
+      - "apps/web/lib/trim-*.ts"
+      - "apps/web/lib/unreadable-file.ts"
+      - "apps/web/lib/wait-for-video-event.ts"
+      - "apps/web/lib/webm-*.ts"
+      - "apps/web/__tests__/browser/**"
+      - "apps/web/playwright.config.ts"
+      - "apps/web/package.json"
+      - ".github/actions/setup-js/**"
+      - ".github/workflows/web-tools-safari.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-tools-safari-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # GitHub ignores paths filters in the merge queue, so the queue run applies
+  # this workflow's pull_request paths to the queued change itself.
+  scope:
+    name: Scope
+    if: github.event_name == 'merge_group'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.queue.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout: |
+            .github/workflows
+            scripts/ci
+      - name: Merge queue scope
+        id: queue
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.merge_group.head_sha }}
+        run: python3 scripts/ci/merge_queue.py scope --workflow .github/workflows/web-tools-safari.yml --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
+
+  safari:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' }}
+    name: Tools in WebKit
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 15
+    # The tools never reach a database or storage, so nothing listens on these.
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_IS_CAP: "true"
+      NEXT_PUBLIC_WEB_URL: http://localhost:3000
+      WEB_URL: http://localhost:3000
+      NEXTAUTH_URL: http://localhost:3000
+      NEXTAUTH_SECRET: browser-tests
+      DATABASE_URL: mysql://root@127.0.0.1:3306/cap_browser_tests
+      CAP_AWS_BUCKET: cap
+      CAP_AWS_REGION: us-east-1
+      S3_PUBLIC_ENDPOINT: http://localhost:9000
+      S3_INTERNAL_ENDPOINT: http://127.0.0.1:9000
+      RESEND_BASE_URL: http://127.0.0.1:4010
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-js
+      # Cap passes this script on from its own address, so the browser's proxy
+      # setting does not keep it out.
+      - name: Keep the referral script out
+        run: echo "127.0.0.1 www.dubcdn.com api.dub.co" | sudo tee -a /etc/hosts
+      - name: Build
+        working-directory: apps/web
+        run: bun run build
+      - name: Install WebKit
+        working-directory: apps/web
+        run: bunx playwright install webkit
+      - name: Test
+        working-directory: apps/web
+        run: bun run test:browser tools --project=webkit
+      - name: Keep traces and screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tools-in-webkit
+          path: |
+            apps/web/test-results
+            apps/web/playwright-report
+          retention-days: 7
+          if-no-files-found: ignore
