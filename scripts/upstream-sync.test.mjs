@@ -52,7 +52,13 @@ switch (noun + " " + verb) {
 	case "issue comment": issue().comments.push(options.body); break;
 	case "issue close": issue().open = false; issue().comments.push(options.comment); break;
 	case "pr list": first(state.prs); break;
-	case "pr create": state.prs.push({ number: 100 + state.prs.length, open: true, ...options }); break;
+	case "pr create": state.prs.push({ number: 100 + state.prs.length, open: true, createdAt: Date.now(), ...options }); break;
+	case "pr view": {
+		if (options.json !== "createdAt" || !options.jq.includes("/ 86400 | floor")) process.exit(1);
+		const pr = state.prs.find((each) => each.number === Number(positional[0]));
+		console.log(Math.floor((Date.now() - pr.createdAt) / 86400e3));
+		break;
+	}
 	default: console.error("unexpected gh " + noun + " " + verb); process.exit(1);
 }
 fs.writeFileSync(file, JSON.stringify(state));
@@ -264,6 +270,12 @@ function fixture(t) {
 			return passed(this.publish(commits));
 		},
 		branch: () => git(fork, "ls-remote", "origin", SYNC_REF),
+		// Lets the open pull request have waited this many days.
+		waited(days) {
+			const now = state();
+			now.prs[0].createdAt = Date.now() - days * 86400e3 - 1000;
+			writeFileSync(stateFile, JSON.stringify(now));
+		},
 		// What the last publish told the workflow.
 		outputs: () =>
 			existsSync(env.GITHUB_OUTPUT)
@@ -407,6 +419,44 @@ test("commits a person added to an open pull request are left alone", (t) => {
 	f.advance({ "newer.txt": "upstream\n" });
 	assert.match(f.run(), /leaving upkeep\/cap-upstream alone/);
 	assert.equal(f.branch(), held);
+	assert.equal(f.outputs(), "");
+	f.waited(7);
+	f.run();
+	assert.equal(f.outputs(), "needs_person=true\n");
+});
+
+test("a run needs a person while a reported failure is open, whoever is on the branch", (t) => {
+	const f = fixture(t);
+	f.advance({ "new.txt": "upstream\n" });
+	f.run();
+	f.advance({
+		"scripts/fork-branding.test.mjs": "throw new Error('a name escaped');\n",
+	});
+	f.run();
+	assert.equal(f.state().issues[0].open, true);
+	f.git(f.fork, "fetch", "-q", "origin", SYNC_REF);
+	f.git(f.fork, "checkout", "-q", "-B", "fix", "FETCH_HEAD");
+	f.commit(f.fork, { "fix.txt": "half a fix\n" }, "a fix", "A Person");
+	f.git(f.fork, "push", "-q", "origin", "HEAD:upkeep/cap-upstream");
+	assert.match(f.run(), /leaving upkeep\/cap-upstream alone/);
+	assert.equal(f.state().issues[0].open, true);
+	assert.equal(f.outputs(), "needs_person=true\n");
+});
+
+test("a clean merge nobody reviews needs a person after a week, and is still kept current", (t) => {
+	const f = fixture(t);
+	f.advance({ "new.txt": "upstream\n" });
+	f.run();
+	const before = f.branch();
+	f.advance({ "newer.txt": "upstream\n" });
+	f.waited(6);
+	f.run();
+	assert.equal(f.outputs(), "pushed=true\n");
+	assert.notEqual(f.branch(), before);
+	f.waited(7);
+	assert.match(f.run(), /#100 has waited 7 days/);
+	assert.equal(f.outputs(), "needs_person=true\npushed=true\n");
+	assert.deepEqual(f.state().issues, []);
 });
 
 test("a failing branding guard is reported and nothing is pushed", (t) => {
@@ -700,12 +750,27 @@ test("the workflow lets upstream's code write nothing and hand over two files on
 		"uses: actions/checkout@v4",
 	]);
 	assert.doesNotMatch(job("publish"), /rustup|cargo|node /);
+	assert.deepEqual(permissions("dispatch"), ["actions: write"]);
+
 	assert.match(
 		job("publish"),
-		/if: steps\.proposal\.outputs\.needs_person == 'true'\n {8}run: \|\n.*\n {10}exit 1\n/,
-		"a run nobody has to look at is the only one that passes",
+		/ {8}id: proposal\n(?: {8}.*\n)* {8}run: scripts\/upstream-sync\.sh publish /,
 	);
-	assert.deepEqual(permissions("dispatch"), ["actions: write"]);
+	for (const output of ["pushed", "needs_person"]) {
+		assert.ok(
+			job("publish").includes(
+				`\n      ${output}: \${{ steps.proposal.outputs.${output} }}\n`,
+			),
+			output,
+		);
+	}
+	assert.match(
+		job("verdict"),
+		/^verdict:\n {4}needs: publish\n {4}if: needs\.publish\.outputs\.needs_person == 'true'\n/,
+	);
+	assert.match(job("verdict"), /^ {4}permissions: \{\}\n/m);
+	assert.match(job("verdict"), /\n {10}exit 1\n$/);
+	assert.doesNotMatch(workflow, /continue-on-error/);
 	assert.doesNotMatch(
 		workflow,
 		/download-artifact|needs\.merge|artifact-id|actions\/cache/,
