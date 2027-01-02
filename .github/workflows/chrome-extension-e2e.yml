@@ -1,0 +1,77 @@
+name: Chrome Extension E2E
+
+on:
+  merge_group:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "apps/chrome-extension/**"
+      - "packages/recorder-core/**"
+      - "packages/web-domain/**"
+      - "packages/ui/style/**"
+      - "packages/ui/tailwind.config.js"
+      - "bun.lock"
+      - ".github/actions/setup-js/**"
+      - ".github/workflows/chrome-extension-e2e.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chrome-extension-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # GitHub ignores paths filters in the merge queue, so the queue run applies
+  # this workflow's pull_request paths to the queued change itself.
+  scope:
+    name: Scope
+    if: github.event_name == 'merge_group'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.queue.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout: |
+            .github/workflows
+            scripts/ci
+      - name: Merge queue scope
+        id: queue
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.merge_group.head_sha }}
+        run: python3 scripts/ci/merge_queue.py scope --workflow .github/workflows/chrome-extension-e2e.yml --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
+
+  e2e:
+    name: Chrome extension E2E
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-js
+
+      - name: Install Chromium and FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg xvfb
+          cd apps/chrome-extension
+          bunx playwright install --with-deps chromium
+
+      - name: Build
+        run: bun run --cwd apps/chrome-extension build
+
+      # Tab recordings need a headed browser, so the suite runs under Xvfb.
+      # Without a display those tests skip themselves.
+      - name: Test
+        working-directory: apps/chrome-extension
+        run: xvfb-run -a -s "-screen 0 1280x1024x24" bunx playwright test
