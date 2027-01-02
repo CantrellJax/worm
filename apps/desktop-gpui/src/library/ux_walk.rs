@@ -42,6 +42,17 @@ fn notes_state(mut walk: WalkSummary, project: &Path) -> WalkSummary {
     walk
 }
 
+/// Recorded to the end, and nothing went wrong. [`RecordingItem::opens_editor`] does not say
+/// this: it is false for every Instant recording, and true for an interrupted Studio one.
+pub fn finished(item: &RecordingItem) -> bool {
+    !item.status.is_in_progress() && item.status.error().is_none()
+}
+
+/// A finished Instant recording or diatribe plays from its own file, shared or not.
+pub fn plays(item: &RecordingItem) -> bool {
+    crate::fork_policy::FORK && item.mode == RecordingMode::Instant && finished(item)
+}
+
 pub fn play_instant_recording(path: &Path, cx: &App) {
     let output = path.join("content/output.mp4");
     if output.is_file() {

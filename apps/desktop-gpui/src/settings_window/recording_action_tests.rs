@@ -178,6 +178,38 @@ fn held_recording_action_follows_the_same_recording_after_reordering(cx: &mut Te
     );
 }
 
+/// Play, Share, Open recording bundle and Delete, with Share second.
+#[cfg(feature = "ux-walk")]
+#[gpui::test]
+fn only_a_finished_instant_recording_can_be_shared(cx: &mut TestAppContext) {
+    use library::RecordingStatus;
+    for (status, shares) in [
+        (RecordingStatus::Complete, true),
+        (RecordingStatus::InProgress, false),
+        (
+            RecordingStatus::Failed {
+                error: "No picture".into(),
+            },
+            false,
+        ),
+    ] {
+        let (settings, mut visual) = open_two_recordings(cx);
+        settings.update(&mut visual, |settings, _| {
+            let mut row = row("instant");
+            row.item.mode = RecordingMode::Instant;
+            row.item.sharing = None;
+            row.item.status = status;
+            settings.recordings.items = Some(vec![row]);
+        });
+        draw(&mut visual);
+        visual.simulate_click(point(px(482.), px(40.)), Modifiers::none());
+        settings.read_with(&visual, |settings, _| {
+            // Without a sharing server, Share leads to its settings.
+            assert_eq!(settings.page == Page::Sharing, shares);
+        });
+    }
+}
+
 #[gpui::test]
 fn recording_settings_link_opens_general_at_recording_section(cx: &mut TestAppContext) {
     cx.update(SignIn::init);

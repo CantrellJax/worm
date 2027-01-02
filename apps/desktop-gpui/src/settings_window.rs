@@ -3515,7 +3515,7 @@ impl SettingsWindow {
         // `studioCompleteCheck()`: the only rows whose body is a button.
         let active = crate::session::RecordingSession::active_project_dir_in(cx);
         let opens_editor = item.opens_editor(active.as_deref());
-        let opens_local = fork::opens_local(item);
+        let opens_local = library::ux_walk::plays(item);
         let path = item.path.clone();
 
         let thumbnail = match row.thumbnail.clone() {
@@ -3756,7 +3756,7 @@ impl SettingsWindow {
             ));
         }
 
-        actions = self.fork_share_actions(actions, item, in_progress || failed, cx);
+        actions = self.fork_share_actions(actions, item, cx);
         if !crate::fork_policy::FORK && mode == RecordingMode::Instant {
             let retry_path = path.clone();
             actions = actions.child(
