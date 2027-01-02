@@ -49,7 +49,9 @@ jobs:
               - 'apps/cli/**'
               - 'crates/**'
               - 'vendor/**'
+              - 'scripts/ci/cargo-test.sh'
               - 'scripts/diagnostic-build.rs'
+              - 'scripts/linux-bundle-config*'
               - 'scripts/setup*'
               - 'Cargo.toml'
               - 'Cargo.lock'
@@ -61,7 +63,9 @@ jobs:
               - '.github/workflows/ci.yml'
               - 'crates/**'
               - 'vendor/**'
+              - 'scripts/ci/cargo-test.sh'
               - 'scripts/diagnostic-build.rs'
+              - 'scripts/linux-bundle-config*'
               - 'scripts/setup*'
               - 'Cargo.toml'
               - 'Cargo.lock'
@@ -71,6 +75,8 @@ jobs:
               - 'scripts/setup.js'
               - 'apps/desktop-gpui/**'
               - 'apps/media-server/src/__tests__/fixtures/**'
+              - 'apps/web/__tests__/fixtures/desktop-segments/**'
+              - 'apps/web/public/backgrounds/clouds/**'
               - 'scripts/build-desktop-binaries*'
               - 'scripts/build-gpui-binary.sh'
               - 'scripts/build-linux-packages.mjs'
@@ -78,12 +84,12 @@ jobs:
               - 'scripts/bundle-gpui*'
               - 'scripts/finalize-linux-*'
               - 'scripts/finalize-macos-*'
-              - 'scripts/linux-bundle-config*'
               - 'scripts/prepare-gpui-dependency*'
               - 'scripts/sync-desktop-versions.mjs'
               - 'scripts/verify-windows-stack.mjs'
             gpui-patches:
               - 'apps/desktop-gpui/patches/**'
+              - 'scripts/ci/cargo-test.sh'
               - 'scripts/prepare-gpui-dependency.sh'
             ios:
               - 'apps/mobile-ios/**'
@@ -107,7 +113,7 @@ jobs:
 
       - name: Test workspace tooling
         run: |
-          node --test scripts/bun-scripts.test.mjs scripts/build-desktop-binaries-cache.test.mjs scripts/verify-desktop-recording.test.mjs
+          node --test scripts/bun-scripts.test.mjs scripts/bundle-gpui.test.mjs scripts/build-desktop-binaries-cache.test.mjs scripts/verify-desktop-recording.test.mjs
           # The skipped case needs a copy-on-write filesystem.
           node --test --test-skip-pattern='copy-on-write clones' .agents/skills/building/scripts/core.test.mjs .agents/skills/building/scripts/lifecycle.test.mjs
           python3 -B scripts/test-instant-mode-performance.py
@@ -287,7 +293,7 @@ jobs:
           if [[ "$RUNNER_OS" == "macOS" ]]; then
             nm -gU target/native-deps/onnxruntime/lib/libonnxruntime.dylib | grep -q OrtGetApiBase
           fi
-          cargo test --locked -p cap-camera-effects --lib segmentation::tests::inference_runs_from_a_caller_with_a_tiny_stack -- --ignored --exact
+          scripts/ci/cargo-test.sh --locked -p cap-camera-effects --lib segmentation::tests::inference_runs_from_a_caller_with_a_tiny_stack -- --ignored --exact
 
   rust-tests:
     name: Rust tests (Linux)
@@ -324,7 +330,15 @@ jobs:
         run: |
           cargo test --locked -p cap-utils -p cap-cli-install --lib
           cargo test --locked -p cap-automation
-          cargo test --locked -p cap-recording --lib -- --test-threads=1
+          # The recorder's tests run one at a time, so its two halves run in two
+          # processes side by side: one name filter, and the same one as --skip.
+          cargo test --locked -p cap-recording --lib --no-run
+          scripts/ci/cargo-test.sh --locked -p cap-recording --lib recovery:: -- --test-threads=1 > "$RUNNER_TEMP/recovery-tests.log" 2>&1 & pid=$!
+          status=0
+          scripts/ci/cargo-test.sh --locked -p cap-recording --lib -- --test-threads=1 --skip recovery:: || status=$?
+          wait "$pid" || status=$?
+          cat "$RUNNER_TEMP/recovery-tests.log"
+          [[ "$status" == 0 ]]
           cargo test --locked -p cap-recording --test x11_shm_capture -- --test-threads=1
           cargo test --locked -p scap-targets --lib --test linux_targets
           cargo test --locked -p cap-enc-ffmpeg -p cap-camera-ffmpeg
@@ -340,7 +354,7 @@ jobs:
           cargo test --locked -p cap-muxer -p cap-muxer-protocol -p cap-enc-gif -p cap-cursor-info -p cap-verify-expect -p cap-video-decode
           cargo test --locked -p cap-project --tests
           command -v setfacl >/dev/null || sudo apt-get install -y --no-install-recommends acl
-          cargo test --locked -p cap-export --lib staged_export_ -- --include-ignored
+          scripts/ci/cargo-test.sh --locked -p cap-export --lib staged_export_ -- --include-ignored
 
       - name: Test recording integration targets
         if: ${{ !cancelled() }}
@@ -348,7 +362,7 @@ jobs:
 
       - name: Test the prepared ONNX Runtime
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p cap-camera-effects --lib segmentation::tests::inference_runs_from_a_caller_with_a_tiny_stack -- --ignored --exact
+        run: scripts/ci/cargo-test.sh --locked -p cap-camera-effects --lib segmentation::tests::inference_runs_from_a_caller_with_a_tiny_stack -- --ignored --exact
 
   build-gpui:
     name: Build GPUI Desktop
@@ -447,19 +461,29 @@ jobs:
           suite=(cargo +1.95.0 test "${workspace[@]}" --tests)
           "${suite[@]}" --no-run
           cargo +1.95.0 build "${workspace[@]}" "${examples[@]}"
-          beside=("${suite[@]}")
-          if [[ "$RUNNER_OS" == "Linux" ]]; then
-            suite=(xvfb-run -a --server-args="-screen 0 1920x1080x24 -noreset" "${suite[@]}")
-            beside=(xvfb-run -a -n 150 --server-args="-screen 0 1920x1080x24 -noreset" "${beside[@]}")
-          fi
-          # These tests share one lock and wait on real sockets, up to two
-          # minutes one after another, so they run beside all the others.
+          # xvfb-run -a can hand one display to two servers that start together.
+          display() {
+            if [[ "$RUNNER_OS" == "Linux" ]]; then
+              xvfb-run -a -n "$1" --server-args="-screen 0 1920x1080x24 -noreset" "${@:2}"
+            else
+              "${@:2}"
+            fi
+          }
+          # These tests share one lock within a process and wait on real
+          # sockets, up to two minutes one after another, so they run beside
+          # all the others in several processes.
           slow=upload::queue::verify_resume_tests
-          "${beside[@]}" -- "$slow" > "$RUNNER_TEMP/slow-tests.log" 2>&1 & pid=$!
+          "${suite[@]}" -- "$slow" --list --format terse | tr -d '\r' | sed -n "s/^\($slow::.*\): test$/\1/p" > "$RUNNER_TEMP/slow-tests"
+          parts=4 pids=()
+          [[ "$(wc -l < "$RUNNER_TEMP/slow-tests")" -ge "$parts" ]] || { echo "::error::$slow lists too few tests"; exit 1; }
+          for ((part = 0; part < parts; part++)); do
+            read -ra names <<< "$(awk -v n="$parts" -v p="$part" -v ORS=" " 'NR % n == p' "$RUNNER_TEMP/slow-tests")"
+            display $((150 + 10 * part)) "${suite[@]}" -- --exact "${names[@]}" > "$RUNNER_TEMP/slow-tests-$part.log" 2>&1 & pids+=($!)
+          done
           status=0
-          "${suite[@]}" -- --skip "$slow" || status=$?
-          wait "$pid" || status=$?
-          cat "$RUNNER_TEMP/slow-tests.log"
+          display 99 "${suite[@]}" -- --skip "$slow" || status=$?
+          for pid in "${pids[@]}"; do wait "$pid" || status=$?; done
+          cat "$RUNNER_TEMP"/slow-tests-*.log
           exit "$status"
 
   # Cap only builds gpui's crates as dependencies, so their own tests never run
@@ -514,15 +538,17 @@ jobs:
         working-directory: ../zed-cap
         env:
           GPUI_REQUIRE_TEST_DEVICE: "1"
+          RUSTUP_TOOLCHAIN: "1.95.0"
         run: |
-          cargo +1.95.0 test -p gpui --lib stream
-          cargo +1.95.0 test -p gpui --lib mirror_tests
+          cargo_test="$GITHUB_WORKSPACE/scripts/ci/cargo-test.sh"
+          "$cargo_test" -p gpui --lib stream
+          "$cargo_test" -p gpui --lib mirror_tests
           if [[ "$RUNNER_OS" == "Linux" ]]; then
-            WGPU_BACKEND=vulkan cargo +1.95.0 test -p gpui_wgpu --lib wgpu_atlas -- --nocapture
-            WGPU_BACKEND=gl cargo +1.95.0 test -p gpui_wgpu --lib wgpu_atlas -- --nocapture
-            cargo +1.95.0 test -p gpui_linux --lib -- unmapped_frame retained_visibility
+            WGPU_BACKEND=vulkan "$cargo_test" -p gpui_wgpu --lib wgpu_atlas -- --nocapture
+            WGPU_BACKEND=gl "$cargo_test" -p gpui_wgpu --lib wgpu_atlas -- --nocapture
+            "$cargo_test" -p gpui_linux --lib -- unmapped_frame retained_visibility
           elif [[ "$RUNNER_OS" == "macOS" ]]; then
-            cargo +1.95.0 test -p gpui_wgpu --lib wgpu_atlas -- --nocapture
+            "$cargo_test" -p gpui_wgpu --lib wgpu_atlas -- --nocapture
             # Run under lldb: a SIGSEGV in these tests (1 run in about 36 so
             # far) leaves no Rust backtrace, and Blacksmith's macOS VMs write
             # no crash reports. lldb exits 0 whatever the tests return, so
@@ -537,6 +563,7 @@ jobs:
             fi
             status=$(sed -n 's/.*exited with status = \([0-9]*\).*/\1/p' "$RUNNER_TEMP/gpui-macos-tests.log" | tail -1)
             [[ "$status" == 0 ]] || { echo "::error::gpui_macos tests exited with status ${status:-unknown}"; exit 1; }
+            grep -qE '[^0-9][1-9][0-9]* passed' "$RUNNER_TEMP/gpui-macos-tests.log" || { echo "::error::no gpui_macos test ran"; exit 1; }
           else
-            cargo +1.95.0 test -p gpui_windows --lib directx_atlas
+            "$cargo_test" -p gpui_windows --lib directx_atlas
           fi
