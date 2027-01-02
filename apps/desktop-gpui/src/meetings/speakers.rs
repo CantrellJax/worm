@@ -147,6 +147,7 @@ fn nemotron_url() -> String {
 }
 
 async fn download_nemotron(dir: &Path) -> Result<(), String> {
+    let _busy = crate::power::Busy::begin_letting_sleep("Cap is downloading");
     use crate::transcription::fetch;
     std::fs::create_dir_all(dir).map_err(|e| format!("Failed to create {dir:?}: {e}"))?;
     let left: u64 = NEMOTRON_FILES
@@ -305,6 +306,7 @@ pub fn ensure_model(runtime: &tokio::runtime::Handle) -> bool {
 }
 
 async fn download(path: &Path) -> Result<(), String> {
+    let _busy = crate::power::Busy::begin_letting_sleep("Cap is downloading");
     use crate::transcription::fetch;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create {parent:?}: {e}"))?;

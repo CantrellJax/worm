@@ -292,6 +292,7 @@ async fn download_into(
     release: &Release,
     progress: &mut (impl FnMut(u64, Option<u64>) + Send),
 ) -> Result<PathBuf, String> {
+    let _busy = crate::power::Busy::begin_letting_sleep("Cap is downloading");
     let key = trusted_key(encoded_key)?;
     let signature = decode_signature(&release.signature)?;
     let product_dir = root.join(STAGING_SLUG);

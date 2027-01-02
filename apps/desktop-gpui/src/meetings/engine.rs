@@ -354,6 +354,8 @@ impl EngineHandle {
                         let _ = done_tx.send(false);
                         return;
                     }
+                    let _busy =
+                        crate::power::Busy::begin_letting_sleep("Cap is transcribing a meeting");
                     crate::transcription::lower_thread_priority();
                     let mut worker =
                         Worker::new(config, segments, partials, missed, commands, busy);
@@ -1403,6 +1405,8 @@ impl Worker {
             let spawned = std::thread::Builder::new()
                 .name("cap-meeting-late-voices".into())
                 .spawn(move || {
+                    let _busy =
+                        crate::power::Busy::begin_letting_sleep("Cap is telling voices apart");
                     let late = late.resolve();
                     // Nemotron is gone once it has answered
                     crate::transcription::return_freed_memory();

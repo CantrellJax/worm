@@ -548,6 +548,7 @@ fn set_download_progress(model: &str, progress: f64, message: String) {
 /// hub the way Tauri's spawned task lands it in `MODEL_DOWNLOADS`
 /// (`captions.rs:2079-2100`).
 pub async fn run_model_download(model: String) {
+    let _busy = crate::power::Busy::begin_letting_sleep("Cap is downloading");
     let result = if model == NANO_MODEL {
         nano::download().await
     } else if is_parakeet_model(&model) {
