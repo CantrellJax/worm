@@ -125,7 +125,14 @@ document.querySelector("button").onclick = () => {
 };</script>`);
 		});
 		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-		t.after(() => new Promise((resolve) => server.close(resolve)));
+		// Chrome can hold a spare connection it never used, and close() waits for that one forever.
+		t.after(
+			() =>
+				new Promise((resolve) => {
+					server.close(resolve);
+					server.closeAllConnections();
+				}),
+		);
 		const url = `http://127.0.0.1:${server.address().port}`;
 		const evidence = new NativeBrowserEvidence(
 			"synthetic-browser",

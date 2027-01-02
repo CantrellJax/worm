@@ -370,6 +370,7 @@ jobs:
             (cd vendor/ux-walk && npx --no-install playwright-core install chrome)
           fi
       - name: Bundle the walk engine and native controls
+        timeout-minutes: 15
         if: (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.preview))
         run: |
           npm ci --ignore-scripts --prefix vendor/ux-walk
