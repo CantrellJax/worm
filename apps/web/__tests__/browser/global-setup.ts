@@ -1,5 +1,5 @@
-import { film, makeFilm, shortFilm, shortWebm } from "./films";
+import { film, makeFilm, shortFilm, twoSoundFilm } from "./films";
 
 export default function globalSetup() {
-	for (const each of [film, shortFilm, shortWebm]) makeFilm(each);
+	for (const each of [film, shortFilm, twoSoundFilm]) makeFilm(each);
 }

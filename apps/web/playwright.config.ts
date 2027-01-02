@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
+import { onlyLocal } from "./__tests__/browser/only-local";
 
-const webUrl = process.env.WEB_URL ?? "http://localhost:3000";
-const outsideUrl = process.env.RESEND_BASE_URL ?? "http://127.0.0.1:4010";
+const { webUrl, outsideUrl } = onlyLocal();
 
 export default defineConfig({
 	testDir: "./__tests__/browser",
@@ -10,7 +10,8 @@ export default defineConfig({
 	fullyParallel: true,
 	forbidOnly: true,
 	retries: 0,
-	workers: 4,
+	// The tools record in real time, which a busy Mac cannot keep up with.
+	workers: process.platform === "darwin" ? 1 : 4,
 	timeout: 60_000,
 	expect: { timeout: 20_000 },
 	reporter: [
@@ -53,6 +54,9 @@ export default defineConfig({
 				HTTP_PROXY: "http://127.0.0.1:9",
 				HTTPS_PROXY: "http://127.0.0.1:9",
 				NO_PROXY: "localhost,127.0.0.1",
+				// These two clients ignore the proxy, and the app reads .env.
+				STRIPE_SECRET_KEY: "",
+				CAP_CLOUDFRONT_DISTRIBUTION_ID: "",
 			},
 		},
 	],

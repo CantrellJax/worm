@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - "apps/web/**"
+      - "!apps/web/content/**"
       - "packages/database/**"
       - "packages/env/**"
       - "packages/infra-mcp/**"
@@ -20,6 +21,7 @@ on:
     branches: [main]
     paths:
       - "apps/web/**"
+      - "!apps/web/content/**"
       - "packages/database/**"
       - "packages/env/**"
       - "packages/infra-mcp/**"

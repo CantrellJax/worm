@@ -2,14 +2,12 @@ import { createServer } from "node:http";
 
 // Stands in for the two things outside Cap that the tests need: the email
 // provider and somebody else's page with a Cap embed on it.
-const { hostname, port } = new URL(
-	process.env.RESEND_BASE_URL ?? "http://127.0.0.1:4010",
-);
+const { hostname, port } = new URL(process.env.RESEND_BASE_URL ?? "");
 const emails: { to: string; subject: string; html: string }[] = [];
 
-const hostPage = (embedUrl: string) => `<!doctype html>
+const hostPage = `<!doctype html>
 <title>Somebody else's page</title>
-<iframe src="${embedUrl.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}" width="960" height="540" allow="autoplay; fullscreen"></iframe>
+<iframe width="960" height="540" allow="autoplay; fullscreen"></iframe>
 <script>
 	const frame = document.querySelector("iframe");
 	window.heard = [];
@@ -33,7 +31,7 @@ createServer(async (request, response) => {
 	const url = new URL(request.url ?? "/", `http://${hostname}:${port}`);
 	if (url.pathname === "/host") {
 		response.setHeader("content-type", "text/html; charset=utf-8");
-		response.end(hostPage(url.searchParams.get("embed") ?? ""));
+		response.end(hostPage);
 		return;
 	}
 	if (url.pathname !== "/emails") {

@@ -1,5 +1,11 @@
 import type { Page } from "@playwright/test";
-import { readLoudness, readPicture, shortFilm, shortWebm } from "./films";
+import {
+	type Colour,
+	readLoudness,
+	readPicture,
+	shortFilm,
+	twoSoundFilm,
+} from "./films";
 import { expect, ready, test } from "./fixtures";
 
 const chooseFilm = async (page: Page, { path } = shortFilm) =>
@@ -17,28 +23,41 @@ async function download(page: Page, name: RegExp) {
 	return path;
 }
 
-// The tool cuts an MP4 straight from the file where the browser can, and plays
-// and records everything else, so each way gets its own film.
+// A recording in WebKit may open on the empty canvas and holds its last picture
+// for a moment. It gets room for that, still short of the 6 seconds that went in.
+function expectFilm(
+	path: string,
+	film: { seconds: number; colours: Colour[] },
+	recordedInWebKit = false,
+) {
+	const { seconds, colours } = readPicture(path);
+	if (recordedInWebKit && colours[0] === null) colours.shift();
+	expect(colours).toEqual(film.colours);
+	expect(seconds).toBeGreaterThan(film.seconds - 0.5);
+	expect(seconds).toBeLessThan(film.seconds + (recordedInWebKit ? 2.5 : 0.5));
+}
+
+// Where the browser can, the tool cuts straight from the file. It plays and
+// records a film with two sounds, so each way gets its own film.
 for (const [kind, film] of [
-	["MP4", shortFilm],
-	["WebM", shortWebm],
+	["one sound", shortFilm],
+	["two sounds", twoSoundFilm],
 ] as const) {
-	test(`Trim cuts the start of a ${kind} film nobody has played yet`, async ({
+	test(`Trim cuts the start of a film with ${kind} nobody has played yet`, async ({
 		page,
 		browserName,
 	}) => {
 		await page.goto("/tools/trim");
 		await chooseFilm(page, film);
-		await page.locator('input[type="range"]').nth(1).fill("2");
+		await page.locator('input[type="range"]').nth(1).fill("1.7");
 		await page.getByRole("button", { name: "Trim Video" }).click();
 		const path = await download(page, /^Download/);
-		const { seconds, colours } = readPicture(path);
-		expect(colours).toEqual(["red"]);
-		expect(seconds).toBeGreaterThan(1.6);
-		expect(seconds).toBeLessThan(2.4);
-		// WebKit gives Web Audio nothing but silence from a WebM film.
-		if (kind === "MP4" || browserName === "chromium")
-			expect(readLoudness(path)).toBeGreaterThan(0.01);
+		expectFilm(
+			path,
+			{ seconds: 1.7, colours: ["red"] },
+			browserName === "webkit" && film === twoSoundFilm,
+		);
+		expect(readLoudness(path)).toBeGreaterThan(0.01);
 	});
 }
 
@@ -51,20 +70,20 @@ test("Trim cuts the middle of a film", async ({ page }) => {
 	await start?.fill("2.2");
 	await end?.fill("3.8");
 	await page.getByRole("button", { name: "Trim Video" }).click();
-	const { seconds, colours } = readPicture(await download(page, /^Download/));
-	expect(colours).toEqual(["green"]);
-	expect(seconds).toBeGreaterThan(1.2);
-	expect(seconds).toBeLessThan(2);
+	expectFilm(await download(page, /^Download/), {
+		seconds: 1.6,
+		colours: ["green"],
+	});
 });
 
 test("the GIF converter keeps the whole film", async ({ page }) => {
 	await page.goto("/tools/convert/mp4-to-gif");
 	await chooseFilm(page);
 	await page.getByRole("button", { name: /^Convert to GIF/ }).click();
-	const { seconds, colours } = readPicture(await download(page, /^Download/));
-	expect(colours).toEqual(["red", "green", "blue"]);
-	expect(seconds).toBeGreaterThan(shortFilm.seconds - 0.5);
-	expect(seconds).toBeLessThan(shortFilm.seconds + 0.5);
+	expectFilm(await download(page, /^Download/), {
+		seconds: shortFilm.seconds,
+		colours: ["red", "green", "blue"],
+	});
 });
 
 test("the Speed tool keeps the whole film in half the time", async ({
@@ -76,11 +95,10 @@ test("the Speed tool keeps the whole film in half the time", async ({
 	await page.getByRole("button", { name: /^2x/ }).click();
 	await page.getByRole("button", { name: "Speed Up Video (2x)" }).click();
 	const path = await download(page, /^Download/);
-	const { seconds, colours } = readPicture(path);
-	// In WebKit the file can open on the canvas before the film is drawn on it.
-	if (browserName === "webkit" && colours[0] === null) colours.shift();
-	expect(colours).toEqual(["red", "green", "blue"]);
-	expect(seconds).toBeGreaterThan(shortFilm.seconds / 2 - 0.5);
-	expect(seconds).toBeLessThan(shortFilm.seconds / 2 + 0.5);
+	expectFilm(
+		path,
+		{ seconds: shortFilm.seconds / 2, colours: ["red", "green", "blue"] },
+		browserName === "webkit",
+	);
 	expect(readLoudness(path)).toBeGreaterThan(0.01);
 });

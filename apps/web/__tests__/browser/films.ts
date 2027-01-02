@@ -17,12 +17,15 @@ export const shortFilm = {
 	path: join(tmpdir(), "cap-short-film.mp4"),
 	seconds: 6,
 };
-export const shortWebm = {
-	path: join(tmpdir(), "cap-short-film.webm"),
+export const twoSoundFilm = {
+	path: join(tmpdir(), "cap-two-sound-film.mp4"),
 	seconds: 6,
+	sounds: 2,
 };
 
-export function makeFilm({ path, seconds }: typeof film) {
+type Film = { path: string; seconds: number; sounds?: number };
+
+export function makeFilm({ path, seconds, sounds = 1 }: Film) {
 	const third = (colour: string) => [
 		"-f",
 		"lavfi",
@@ -41,11 +44,13 @@ export function makeFilm({ path, seconds }: typeof film) {
 		"[0][1][2]concat=n=3[v]",
 		"-map",
 		"[v]",
-		"-map",
-		"3:a",
-		...(path.endsWith(".webm")
-			? ["-c:v", "libvpx", "-b:v", "1M", "-c:a", "libopus"]
-			: ["-c:v", "libx264", "-c:a", "aac", "-movflags", "+faststart"]),
+		...Array.from({ length: sounds }, () => ["-map", "3:a"]).flat(),
+		"-c:v",
+		"libx264",
+		"-c:a",
+		"aac",
+		"-movflags",
+		"+faststart",
 		"-pix_fmt",
 		"yuv420p",
 		"-g",

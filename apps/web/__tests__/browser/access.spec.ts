@@ -17,7 +17,7 @@ test("a private film stays closed to other people", async ({
 		`/api/playlist?userId=${owner.id}&videoId=${id}&videoType=mp4`,
 		{ maxRedirects: 0 },
 	);
-	expect(playlist.status()).toBeGreaterThanOrEqual(400);
+	expect(playlist.status()).toBe(401);
 });
 
 test("a film with a password opens with the right password only", async ({
@@ -34,7 +34,7 @@ test("a film with a password opens with the right password only", async ({
 	await expect(page.locator("form").getByRole("alert")).toBeVisible();
 	await expect(page.locator("video")).toHaveCount(0);
 	const closed = await page.request.get(playlist, { maxRedirects: 0 });
-	expect(closed.status()).toBeGreaterThanOrEqual(400);
+	expect(closed.status()).toBe(403);
 
 	await password.fill("three colours");
 	await password.press("Enter");

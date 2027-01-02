@@ -30,9 +30,10 @@ test("another site can follow and steer an embedded film", async ({
 	addFilm,
 }) => {
 	const embed = `${baseURL}/embed/${await addFilm()}?t=12`;
-	await page.goto(
-		`${process.env.RESEND_BASE_URL}/host?embed=${encodeURIComponent(embed)}`,
-	);
+	await page.goto(`${process.env.RESEND_BASE_URL}/host`);
+	await page.locator("iframe").evaluate((frame: HTMLIFrameElement, src) => {
+		frame.src = src;
+	}, embed);
 	const frame = page.frameLocator("iframe");
 	const video = await filmIn(frame);
 	await hears(page, "ready");

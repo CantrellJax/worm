@@ -9,13 +9,15 @@ export async function filmIn(place: Place) {
 	await video.evaluate(
 		(element: HTMLVideoElement) =>
 			new Promise<void>((resolve, reject) => {
-				if (element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) resolve();
-				element.addEventListener("loadeddata", () => resolve(), { once: true });
-				element.addEventListener(
-					"error",
-					() => reject(Error(element.error?.message ?? "film failed")),
-					{ once: true },
-				);
+				// A seek takes the picture away again, and "loadeddata" comes once.
+				const check = () => {
+					if (element.error) reject(Error(element.error.message));
+					if (element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)
+						resolve();
+				};
+				for (const event of ["loadeddata", "canplay", "seeked", "error"])
+					element.addEventListener(event, check);
+				check();
 			}),
 	);
 	return video;

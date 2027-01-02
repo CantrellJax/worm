@@ -90,8 +90,7 @@ jobs:
     name: Tools in WebKit
     runs-on: blacksmith-6vcpu-macos-15
     timeout-minutes: 15
-    # The tools never reach a database or storage. The app only refuses to
-    # start without these.
+    # The tools never reach a database or storage, so nothing listens on these.
     env:
       NEXT_TELEMETRY_DISABLED: "1"
       NEXT_PUBLIC_IS_CAP: "true"
@@ -99,9 +98,12 @@ jobs:
       WEB_URL: http://localhost:3000
       NEXTAUTH_URL: http://localhost:3000
       NEXTAUTH_SECRET: browser-tests
-      DATABASE_URL: mysql://root@127.0.0.1:3306/none
-      CAP_AWS_BUCKET: none
+      DATABASE_URL: mysql://root@127.0.0.1:3306/cap_browser_tests
+      CAP_AWS_BUCKET: cap
       CAP_AWS_REGION: us-east-1
+      S3_PUBLIC_ENDPOINT: http://localhost:9000
+      S3_INTERNAL_ENDPOINT: http://127.0.0.1:9000
+      RESEND_BASE_URL: http://127.0.0.1:4010
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-js
