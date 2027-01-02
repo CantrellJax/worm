@@ -21,6 +21,31 @@ fn share_uses_the_saved_organization_only_while_it_is_still_yours() {
     assert_eq!(share_organization(Some("second"), &[]), None);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_link_that_cannot_be_marked_is_reported_in_this_apps_name() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bundle = tempfile::tempdir().unwrap();
+    std::fs::write(
+        bundle.path().join("recording-meta.json"),
+        r#"{"pretty_name":"Shot","fps":30,"sample_rate":48000,"sharing":{"id":"shot","link":"https://example.com/shot","content_hash":"edit"}}"#,
+    )
+    .unwrap();
+    let writable = |mode| {
+        std::fs::set_permissions(bundle.path(), std::fs::Permissions::from_mode(mode)).unwrap()
+    };
+    writable(0o500);
+    let result = distrust_share_link(bundle.path(), "shot");
+    writable(0o700);
+    assert_eq!(
+        result,
+        Err(format!(
+            "{} could not update this capture's link.",
+            fork_brand::APP_NAME
+        ))
+    );
+}
+
 #[test]
 fn the_stack_sits_in_the_bottom_left_corner_of_the_work_area() {
     let area = Bounds {
