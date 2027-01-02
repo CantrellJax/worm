@@ -44,8 +44,10 @@ fn offer_message() -> &'static str {
 struct Status {
     ask: fn() -> bool,
     change: fn(bool) -> Result<(), String>,
+    /// The system's answer or, while a change runs, what was asked for last.
     known: Option<bool>,
     asking: bool,
+    changing: bool,
     changes: u64,
 }
 
@@ -58,6 +60,7 @@ impl Default for Status {
             change: imp::set,
             known: None,
             asking: false,
+            changing: false,
             changes: 0,
         }
     }
@@ -68,10 +71,11 @@ pub fn enabled(cx: &App) -> Option<bool> {
     cx.try_global::<Status>().and_then(|status| status.known)
 }
 
-/// One question at a time: each one without an answer holds a thread.
+/// One question at a time: each one without an answer holds a thread. None while a change runs,
+/// which asks when it is done.
 pub fn refresh(cx: &mut App) {
     let status = cx.default_global::<Status>();
-    if status.asking || !supported() {
+    if status.asking || status.changing || !supported() {
         return;
     }
     status.asking = true;
@@ -96,8 +100,18 @@ pub fn set(on: bool, cx: &mut App) {
     let status = cx.default_global::<Status>();
     status.known = Some(on);
     status.changes += 1;
-    let (ask, change, number) = (status.ask, status.change, status.changes);
+    let running = std::mem::replace(&mut status.changing, true);
     cx.refresh_windows();
+    if !running {
+        apply(on, cx);
+    }
+}
+
+/// One change at a time, and then the last one asked for: two at once could reach the system in
+/// the wrong order.
+fn apply(on: bool, cx: &mut App) {
+    let status = cx.default_global::<Status>();
+    let (ask, change, number) = (status.ask, status.change, status.changes);
     let changed = cx.background_executor().spawn(async move {
         let result = change(on);
         match &result {
@@ -108,14 +122,20 @@ pub fn set(on: bool, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let (changed, on) = changed.await;
-        cx.update(|cx| {
+        let overtaken = cx.update(|cx| {
             let status = cx.default_global::<Status>();
-            if status.changes == number {
-                status.known = Some(on);
-                cx.refresh_windows();
+            let overtaken = status.changes != number;
+            match status.known {
+                Some(wanted) if overtaken && wanted != on => apply(wanted, cx),
+                _ => {
+                    status.changing = false;
+                    status.known = Some(on);
+                    cx.refresh_windows();
+                }
             }
+            overtaken
         });
-        if !changed {
+        if !changed && !overtaken {
             crate::platform::alert_dialog(
                 tr::login_item::failed_title(),
                 tr::login_item::failed_message(),
@@ -935,6 +955,45 @@ mod status_tests {
         cx.run_until_parked();
         assert_eq!(ASKED.get(), 2, "coming back to Settings asks again");
         store::set_test_tauri_store_path(None);
+    }
+
+    #[gpui::test(iterations = 20)]
+    fn the_system_is_left_with_the_last_change(cx: &mut TestAppContext) {
+        thread_local! {
+            static SYSTEM: Cell<bool> = const { Cell::new(false) };
+            static CHANGES: Cell<usize> = const { Cell::new(0) };
+        }
+        CHANGES.set(0);
+        cx.update(|cx| {
+            cx.set_global(Status {
+                ask: || SYSTEM.get(),
+                change: |on| {
+                    SYSTEM.set(on);
+                    CHANGES.set(CHANGES.get() + 1);
+                    Ok(())
+                },
+                ..Default::default()
+            });
+        });
+        for (wanted, first) in [(false, true), (true, false)] {
+            cx.update(|cx| {
+                set(first, cx);
+                set(wanted, cx);
+                refresh(cx);
+                assert!(
+                    !cx.global::<Status>().asking,
+                    "no question while a change runs"
+                );
+                assert_eq!(enabled(cx), Some(wanted));
+            });
+            cx.run_until_parked();
+            assert_eq!(SYSTEM.get(), wanted);
+            cx.update(|cx| {
+                assert_eq!(enabled(cx), Some(wanted));
+                assert!(!cx.global::<Status>().changing, "the next change can run");
+            });
+        }
+        assert_eq!(CHANGES.get(), 4);
     }
 
     #[gpui::test]
