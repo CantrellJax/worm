@@ -69,7 +69,6 @@ export function colourOf([red = 0, green = 0, blue = 0]: ArrayLike<number> &
 
 const SAMPLES_PER_SECOND = 10;
 
-/** What a finished file holds: its length, and the colours in order. */
 export function readPicture(path: string) {
 	const pixels = ffmpeg([
 		"-i",
@@ -91,7 +90,6 @@ export function readPicture(path: string) {
 	return { seconds: pixels.length / 3 / SAMPLES_PER_SECOND, colours };
 }
 
-/** Loudest sample of the sound, 0 to 1. Throws when the file has no sound. */
 export function readLoudness(path: string) {
 	const sound = ffmpeg(["-i", path, "-map", "0:a:0", "-f", "f32le", "-"]);
 	const samples = new Float32Array(

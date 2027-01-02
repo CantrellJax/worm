@@ -3,7 +3,6 @@ import { colourOf } from "./films";
 
 type Place = Page | FrameLocator;
 
-/** The film's video element, once it can show a picture. */
 export async function filmIn(place: Place) {
 	const video = place.locator('[data-slot="media-player-video"]');
 	await video.evaluate(
@@ -23,7 +22,6 @@ export async function filmIn(place: Place) {
 	return video;
 }
 
-/** Resolves when the film has played this many seconds on from where it is. */
 export const plays = (video: Locator, seconds: number) =>
 	video.evaluate(
 		(element: HTMLVideoElement, seconds) =>
@@ -47,7 +45,6 @@ export const state = (video: Locator) =>
 		speed: element.playbackRate,
 	}));
 
-/** The colour of the picture on the screen, read from the video itself. */
 export async function pictureColour(video: Locator) {
 	const pixel = await video.evaluate((element: HTMLVideoElement) => {
 		if (element.seeking) return [];

@@ -17,7 +17,6 @@ import { film } from "./films";
 
 export { expect };
 
-/** Cap's own answer, not another site's that Cap passes on. */
 export const isFromCap = (url: string) =>
 	url.startsWith(`${serverEnv().WEB_URL}/`) && !url.includes("/_proxy/");
 
