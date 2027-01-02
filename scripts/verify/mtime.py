@@ -13,8 +13,9 @@ holds an up-to-date build.
   mtime.py apply <manifest>    before building: drop every cached build of a
                                workspace crate whose sources differ from the
                                ones it was built from, then give files whose
-                               blob id matches the manifest an old fixed
-                               mtime, so cargo sees them as unchanged; every
+                               blob id matches the manifest, and directories
+                               that hold no others, an old fixed mtime, so
+                               cargo sees them as unchanged; every
                                other file keeps the checkout time and its
                                crate rebuilds. With no manifest and no cached
                                build (cold build) every file gets the fixed
@@ -36,12 +37,15 @@ its earlier entry, and a build without an entry is never trusted.
 
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
 import sys
+import zlib
 
 OLD = 946684800  # 2000-01-01
+SPREAD = 10 * 365 * 24 * 3600
 LEDGER = "verify-unit-sources.json"
 MARKER = "verify-build-start"
 
@@ -188,6 +192,23 @@ def mark_start(target):
         pass
 
 
+def parents(paths):
+    found = set()
+    for path in paths:
+        while (path := posixpath.dirname(path)) and path not in found:
+            found.add(path)
+    return found
+
+
+def set_old(path):
+    # Each path gets a time of its own. For a build script without
+    # rerun-if-changed, cargo records the name of the newest file in the
+    # package. Among equal times that is whichever the directory lists first,
+    # which differs between checkouts.
+    time = OLD + zlib.crc32(path.encode("utf-8", "surrogateescape")) % SPREAD
+    os.utime(path, (time, time))
+
+
 def main():
     if len(sys.argv) != 3 or sys.argv[1] not in ("record", "apply"):
         sys.exit(__doc__)
@@ -226,19 +247,16 @@ def main():
         # package by equality, so the build that gets cached must see the
         # same times the next run will set.
         print(f"no manifest at {manifest}: cold build, normalising every file")
-    same = changed = 0
+    same, changed = set(), set()
     for path, blob in current.items():
-        if (
-            blob != "dirty"
-            and (saved is None or saved.get(path) == blob)
-            and os.path.isfile(path)
-            and not os.path.islink(path)
-        ):
-            os.utime(path, (OLD, OLD))
-            same += 1
-        else:
-            changed += 1
-    print(f"{same} files unchanged since the cached build, {changed} changed or new")
+        if not os.path.isfile(path) or os.path.islink(path):
+            continue
+        unchanged = blob != "dirty" and (saved is None or saved.get(path) == blob)
+        (same if unchanged else changed).add(path)
+    # rerun-if-changed on a directory also reads the directory's own time.
+    for path in same | (parents(same) - parents(changed)):
+        set_old(path)
+    print(f"{len(same)} files unchanged since the cached build, {len(changed)} changed or new")
     mark_start(target)
 
 

@@ -36,6 +36,7 @@ class CacheTest(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("CARGO_TARGET")}
         self.env["CARGO_INCREMENTAL"] = "0"
+        self.env["CARGO_TERM_COLOR"] = "never"
         for path, text in FILES.items():
             self.write(path, text)
         self.git("init", "-q")
@@ -65,7 +66,8 @@ class CacheTest(unittest.TestCase):
         # set it an hour ahead rather than waiting for the clock.
         checked_out = time.time() + 3600
         for path in self.run_in("git", "ls-files").stdout.split():
-            os.utime(self.root / path, (checked_out, checked_out))
+            for entry in (path, *Path(path).parents):
+                os.utime(self.root / entry, (checked_out, checked_out))
 
     def mtime(self, command):
         return self.run_in(sys.executable, str(MTIME), command, MANIFEST).stdout
@@ -122,6 +124,23 @@ class CacheTest(unittest.TestCase):
         result = self.ci_build("c", test=True, want="two")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("Compiling", result.stderr)
+
+    def test_build_scripts_of_unchanged_crates_do_not_rerun(self):
+        # a names a directory to watch, b none, so cargo watches its package.
+        self.write("a/build.rs", 'fn main() { println!("cargo:rerun-if-changed=vendor"); }\n')
+        self.write("a/vendor/one.c", "int one;\n")
+        self.write("b/build.rs", "fn main() {}\n")
+        self.commit("build scripts")
+        self.assertEqual(self.ci_build("b").returncode, 0)
+        result = self.ci_build("b")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Compiling", result.stderr)
+        # The newest file of a package must not depend on the directory order.
+        times = {p.stat().st_mtime for p in (self.root / "b").rglob("*") if p.is_file()}
+        self.assertEqual(len(times), 3)
+        self.write("a/vendor/two.c", "int two;\n")
+        self.commit("vendor: two")
+        self.assertIn("Compiling a ", self.ci_build("b").stderr)
 
     def test_cache_without_ledger_rebuilds_workspace_crates(self):
         self.assertEqual(self.ci_build("b", "c").returncode, 0)
