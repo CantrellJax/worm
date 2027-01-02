@@ -3686,16 +3686,19 @@ impl MainWindow {
         self.start_recording_config(config, cx);
     }
 
+    fn devices_pending(&self) -> bool {
+        self.enumerating
+            || self.device_format_pending.is_some()
+            || self.pending_device_restore.camera_id.is_some()
+            || self.pending_device_restore.microphone_name.is_some()
+    }
+
     pub(crate) fn start_recording_config(
         &mut self,
         config: recording::StartConfig,
         cx: &mut Context<Self>,
     ) {
-        if self.enumerating
-            || self.device_format_pending.is_some()
-            || self.pending_device_restore.camera_id.is_some()
-            || self.pending_device_restore.microphone_name.is_some()
-        {
+        if self.devices_pending() {
             self.session.update(cx, |session, cx| {
                 session.error = Some(tr::main::error::devices_not_ready().into());
                 cx.notify();
@@ -3762,6 +3765,7 @@ impl MainWindow {
     pub(crate) fn is_preparing_recording(&self) -> bool {
         self.checking_storage
             || self.walk.opening
+            || self.walk.awaiting_devices
             || self.deep_link_start.is_some()
             || self.device_format_pending.is_some()
     }

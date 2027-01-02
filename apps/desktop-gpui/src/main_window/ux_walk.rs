@@ -23,6 +23,8 @@ pub(super) struct RecorderWalk {
     /// The walk mode's Diatribe choice: voice and screen only, no walk window or console.
     pub(super) diatribe: bool,
     pub(super) opening: bool,
+    /// A diatribe was asked for and the devices are not listed yet, as right after launch.
+    pub(super) awaiting_devices: bool,
     replacing_window: bool,
     window_id: Option<String>,
     generation: u64,
@@ -222,6 +224,7 @@ impl RecorderWalk {
             selected: crate::store::ux_walk_selected(),
             diatribe: crate::store::ux_walk_diatribe(),
             opening: false,
+            awaiting_devices: false,
             replacing_window: false,
             window_id: None,
             generation: 0,
@@ -618,8 +621,34 @@ impl MainWindow {
             }
         };
         cx.defer(app_windows::dismiss_target_overlays);
-        let selected = self.microphone.as_ref().map(|mic| mic.name.clone());
+        self.walk.awaiting_devices = true;
+        cx.notify();
         cx.spawn(async move |this, cx| {
+            let listed = Self::devices_listed(&this, cx).await;
+            let Ok(Some(selected)) = this.update(cx, |this, cx| {
+                this.walk.awaiting_devices = false;
+                cx.notify();
+                let caller = request.external.as_deref();
+                let stopped = caller
+                    .and_then(external::read)
+                    .is_some_and(|status| status.state.is_final());
+                if stopped {
+                    return None;
+                }
+                if !listed {
+                    let error = devices_late();
+                    external::fail(caller, &error);
+                    this.session.update(cx, |session, cx| {
+                        session.error = Some(error);
+                        cx.notify();
+                    });
+                    cx.defer(app_windows::show_main_window);
+                    return None;
+                }
+                Some(this.microphone.as_ref().map(|mic| mic.name.clone()))
+            }) else {
+                return;
+            };
             let microphone = match selected {
                 Some(name) => Some((name, true)),
                 None => cx
@@ -637,6 +666,16 @@ impl MainWindow {
             .ok();
         })
         .detach();
+    }
+
+    /// Until the devices are listed the recorder does not know which microphone was chosen, and
+    /// starts nothing.
+    async fn devices_listed(this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp) -> bool {
+        until(super::LINK_START_DEVICE_WAIT, cx, |cx| {
+            this.update(cx, |this, _| !this.devices_pending())
+                .unwrap_or(true)
+        })
+        .await
     }
 
     fn begin_diatribe(
@@ -771,10 +810,14 @@ impl MainWindow {
                         .spawn(async move { crate::ux_walk_browser::open(url.as_deref()) })
                         .await;
                     let unused = opened.as_ref().ok().map(|window| window.id.to_string());
+                    let listed = Self::devices_listed(&this, cx).await;
                     let started = this.update(cx, |this, cx| {
                         this.walk.opening = false;
                         cx.notify();
                         let window = opened?;
+                        if !listed {
+                            return Err(devices_late());
+                        }
                         if this.diatribe_blocked(cx) {
                             return Err("Another recording started before the walk could begin."
                                 .to_string());
@@ -1466,6 +1509,32 @@ impl MainWindow {
     }
 }
 
+fn devices_late() -> String {
+    format!(
+        "{app} is still looking for your microphones and cameras, so it did not start. Wait a moment, then try again.",
+        app = fork_brand::APP_NAME
+    )
+}
+
+const DEVICE_POLL: Duration = Duration::from_millis(100);
+
+/// Asks `ready` again and again for as long as `limit`, and says whether it ever was.
+async fn until(
+    limit: Duration,
+    cx: &mut gpui::AsyncApp,
+    mut ready: impl FnMut(&mut gpui::AsyncApp) -> bool,
+) -> bool {
+    let mut left = limit;
+    while !ready(cx) {
+        let Some(rest) = left.checked_sub(DEVICE_POLL) else {
+            return false;
+        };
+        left = rest;
+        cx.background_executor().timer(DEVICE_POLL).await;
+    }
+    true
+}
+
 /// Why an outside start cannot begin now. A link's question holds the recorder like a recording
 /// does, but nothing is being recorded yet.
 fn external_start_blocked(start: Option<&RecordingStartPermit>, busy: bool) -> Option<String> {
@@ -1533,6 +1602,28 @@ mod tests {
     fn only_a_diatribe_from_the_choice_closes_the_walk_window() {
         assert!(DiatribeStart::Chosen.closes_walk_window());
         assert!(!DiatribeStart::OneShot.closes_walk_window());
+    }
+
+    #[gpui::test]
+    async fn a_start_waits_for_the_device_list_within_a_limit(cx: &mut gpui::TestAppContext) {
+        let wait = |cx: &mut gpui::TestAppContext, listed_after: usize| {
+            let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+            let result = cx.spawn(async move |mut cx| {
+                until(Duration::from_secs(1), &mut cx, |_| {
+                    asked.set(asked.get() + 1);
+                    asked.get() > listed_after
+                })
+                .await
+            });
+            for _ in 0..20 {
+                cx.executor().advance_clock(DEVICE_POLL);
+                cx.run_until_parked();
+            }
+            result
+        };
+        assert!(wait(cx, 0).await);
+        assert!(wait(cx, 5).await);
+        assert!(!wait(cx, usize::MAX).await);
     }
 
     #[test]
