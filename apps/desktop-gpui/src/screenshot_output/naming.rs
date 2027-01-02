@@ -6,7 +6,11 @@
 
 use chrono::{DateTime, Datelike, FixedOffset, Timelike};
 
-pub const DEFAULT_TEMPLATE: &str = "Cap %y-%m-%d at %H.%M.%S";
+const DEFAULT_TEMPLATE: &str = "Cap %y-%m-%d at %H.%M.%S";
+
+pub fn default_template() -> &'static str {
+    fork_brand::text_static(DEFAULT_TEMPLATE)
+}
 
 /// Longest name we write, in bytes, before the suffix and extension. Leaves
 /// room under the 255-byte file name limit every supported file system has.

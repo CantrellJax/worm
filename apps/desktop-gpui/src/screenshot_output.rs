@@ -1994,7 +1994,8 @@ mod tests {
             name: Some("   ".into()),
             ..info()
         };
-        assert!(file_name(&settings, &blank, 1, "r").starts_with("Cap "));
+        let unnamed = file_name(&settings, &blank, 1, "r");
+        assert!(unnamed.starts_with(fork_brand::APP_NAME), "{unnamed}");
     }
 
     #[test]
@@ -2023,7 +2024,8 @@ mod tests {
         let settings = OutputSettings::default();
         let local = name_time(&info(), false);
         let expected = format!(
-            "Cap {} at {}.png",
+            "{} {} at {}.png",
+            fork_brand::APP_NAME,
             local.format("%Y-%m-%d"),
             local.format("%H.%M.%S")
         );
@@ -2038,7 +2040,7 @@ mod tests {
         };
         assert_eq!(
             file_name(&settings, &info(), 1, "r"),
-            "Cap 2026-08-04 at 11.05.09.png"
+            format!("{} 2026-08-04 at 11.05.09.png", fork_brand::APP_NAME)
         );
     }
 

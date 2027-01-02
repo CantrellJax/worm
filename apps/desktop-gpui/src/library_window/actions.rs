@@ -270,7 +270,7 @@ fn save_screenshot(
 fn delete_recording(path: PathBuf, window: &mut Window, cx: &mut Context<LibraryWindow>) {
     cx.spawn_in(window, async move |_, cx| {
         if !crate::platform::confirm_dialog(
-            "Cap",
+            crate::menus::APP_NAME,
             tr::main::delete_recording_confirm(),
             tr::common::yes(),
             tr::common::no(),
@@ -306,7 +306,7 @@ fn delete_screenshot(bundle: PathBuf, window: &mut Window, cx: &mut Context<Libr
     let key = app_windows::screenshot_editor_key(&bundle);
     cx.spawn_in(window, async move |_, cx| {
         if !crate::platform::confirm_dialog(
-            "Cap",
+            crate::menus::APP_NAME,
             tr::main::delete_screenshot_confirm(),
             tr::common::yes(),
             tr::common::no(),

@@ -334,6 +334,16 @@ fn catalog_strings_carry_the_fork_name() {
 }
 
 #[test]
+fn the_dictionary_starts_empty_without_notes() {
+    let words = |notes| {
+        let settings = cap_meetings::settings::MeetingSettings::default();
+        let settings = crate::meetings::persist::offered(settings, notes);
+        settings.transcription.entries().len()
+    };
+    assert_eq!((words(true), words(false)), (1, 0));
+}
+
+#[test]
 fn no_locale_offers_cap_pro() {
     let replaced: Vec<String> = catalog_lines(include_str!("../locales-fork/en.toml"))
         .into_iter()

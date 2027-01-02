@@ -123,6 +123,23 @@ fn read(relative: &str) -> String {
 }
 
 #[test]
+fn no_dialog_or_notice_is_titled_after_upstream() {
+    let mut files = Vec::new();
+    sources(&src(), &mut files);
+    for path in files {
+        let source = std::fs::read_to_string(&path).expect("read source");
+        let code: String = source.split_whitespace().collect();
+        for call in ["confirm_dialog(", "alert_dialog(", "notifications::show("] {
+            assert!(
+                !code.contains(&format!("{call}\"{}\"", fork_brand::UPSTREAM_NAME)),
+                "{}: use crate::menus::APP_NAME as the title",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
 fn no_upstream_service_link_is_reachable_in_a_fork_build() {
     let mut files = Vec::new();
     sources(&src(), &mut files);

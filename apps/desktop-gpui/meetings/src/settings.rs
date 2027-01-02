@@ -225,6 +225,16 @@ impl TranscriptionSettings {
         self.dictionary.as_deref().unwrap_or(&[])
     }
 
+    /// Takes out the built-in entries nobody changed. They stay out: their
+    /// names are still in `builtins_added`.
+    pub fn drop_builtins(&mut self) {
+        let builtins = dictionary::builtins();
+        if let Some(entries) = &mut self.dictionary {
+            entries.retain(|entry| !builtins.contains(entry));
+        }
+        self.normalize_dictionary();
+    }
+
     /// The entries someone added: Cap's built-in spellings and their
     /// sounds-like forms come out, so a dictionary nobody touched is empty.
     /// A form someone taught a built-in spelling stays.

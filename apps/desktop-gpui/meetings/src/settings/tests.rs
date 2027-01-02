@@ -214,6 +214,23 @@ fn a_removed_builtin_stays_removed() {
 }
 
 #[test]
+fn dropped_builtins_stay_out_and_a_changed_one_is_kept() {
+    let mut s = MeetingSettings::default();
+    s.transcription.drop_builtins();
+    assert!(s.transcription.entries().is_empty());
+    assert!(s.transcription.vocabulary.is_empty());
+    let back = MeetingSettings::from_json(&serde_json::to_string(&s).unwrap());
+    assert!(back.transcription.entries().is_empty());
+
+    let mut t = TranscriptionSettings::default();
+    let mut entries = t.entries().to_vec();
+    dictionary::learn(&mut entries, "Cap", "Kappa");
+    t.dictionary = Some(entries.clone());
+    t.drop_builtins();
+    assert_eq!(t.entries(), entries);
+}
+
+#[test]
 fn caption_words_join_once_without_the_examples() {
     let mut s = MeetingSettings::default();
     s.transcription.adopt_hints(&[

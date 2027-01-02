@@ -32,6 +32,11 @@ description = "Install the %cli% command for terminals, agents, scripts, and loc
 path_configured = "Added %cli% to your PATH. Restart your terminal to use it, or run this now:"
 path_missing = "Add {path} to your PATH to use %cli% from a new terminal."
 
+[settings.dictionary]
+description = "How names and terms are spelled in captions."
+how = "Type the right spelling. If captions keep getting a word wrong, add what they write under Sounds like."
+sounds_placeholder = "What the captions write"
+
 [settings.general.self_host]
 description = "Only change this if you are running your own instance of the upstream web service."
 
