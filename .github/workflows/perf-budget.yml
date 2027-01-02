@@ -49,6 +49,7 @@ jobs:
         with:
           path: target/perf-verify/
           key: perf-verify-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'scripts/verify/perf-build.py') }}
+          lookup-only: true
 
       - name: Setup
         if: steps.cache.outputs.cache-hit != 'true'
