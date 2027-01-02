@@ -582,9 +582,13 @@ pub fn recording_with_notes(project: &Path) -> bool {
         || crate::library::ensure_not_recording_in_progress(project).is_err()
 }
 
+pub fn notes_copy_running(project: &Path) -> bool {
+    notes_copies().is_held(&hold_key(project))
+}
+
 /// No copy is being made that could still clear the mark.
 pub fn notes_copy_failed(project: &Path) -> bool {
-    !notes_copies().is_held(&hold_key(project)) && notes_copy_missing(project)
+    !notes_copy_running(project) && notes_copy_missing(project)
 }
 
 /// Dropped without [`NotesHold::copied`], the copy counts as failed.

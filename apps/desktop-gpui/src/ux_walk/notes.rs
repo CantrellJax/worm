@@ -167,13 +167,23 @@ pub(crate) fn process_with(
     hold: NotesHold,
     engine: impl Fn(&str, &Path) -> Result<String, String>,
 ) -> Result<(), String> {
-    engine("snapshot", file)?;
-    hold.copied();
-    engine("process", file).map(|_| ())
+    copy_then(file, "process", hold, engine)
 }
 
-/// Runs `command` on a finished walk again. Every command makes the notes' copy if it is still
-/// missing, so once it is there a rule may delete the recording. Blocking.
+/// Lets the recording go as soon as its copy is there; the notes themselves can take long.
+fn copy_then(
+    file: &Path,
+    command: &str,
+    hold: NotesHold,
+    engine: impl Fn(&str, &Path) -> Result<String, String>,
+) -> Result<(), String> {
+    engine("snapshot", file)?;
+    hold.copied();
+    engine(command, file).map(|_| ())
+}
+
+/// Runs `command` on a finished walk again, after the copy for its notes if that is still
+/// missing. Blocking.
 pub fn reprocess(file: &Path, command: &str) -> Result<(), String> {
     reprocess_with(file, command, super::run_engine)
 }
@@ -195,14 +205,10 @@ fn reprocess_with(
             )
         })
         .flatten();
-    let result = engine(command, file).map(|_| ());
-    // Notes can fail after the copy was made; "snapshot" finds that copy and makes no other.
-    if let Some(hold) = hold
-        && (result.is_ok() || engine("snapshot", file).is_ok())
-    {
-        hold.copied();
+    match hold {
+        Some(hold) => copy_then(file, command, hold, engine),
+        None => engine(command, file).map(|_| ()),
     }
-    result
 }
 
 #[cfg(test)]
@@ -302,7 +308,7 @@ mod tests {
 
             let (result, ran) = run_reprocess(&file, command, &[]);
             assert_eq!(result, Err("no space left".into()));
-            assert_eq!(ran, [command, "snapshot"]);
+            assert_eq!(ran, ["snapshot"], "one try at the copy");
             assert!(notes_copy_missing(&project), "the copy failed again");
 
             let (result, _) = run_reprocess(&file, command, &["snapshot"]);
@@ -311,13 +317,52 @@ mod tests {
 
             drop(crate::automation::hold_for_notes(&project, "notes"));
             restart_for_notes(&project);
-            let (result, ran) = run_reprocess(&file, command, &[command]);
+            let (result, ran) = run_reprocess(&file, command, &["snapshot", command]);
             assert_eq!(result, Ok(()));
-            assert_eq!(ran, [command]);
+            assert_eq!(ran, ["snapshot", command]);
             assert!(!notes_copy_missing(&project));
             restart_for_notes(&project);
             assert!(!notes_copy_missing(&project), "also after a restart");
         }
+    }
+
+    #[test]
+    fn reprocessing_lets_a_waiting_rule_go_on_right_after_the_copy() {
+        use crate::automation::{notes_copy_missing, notes_copy_running};
+        let root = tempfile::tempdir().unwrap();
+        let (project, file) = notes_without_copy(root.path(), Kind::Notes);
+        let seen = std::cell::RefCell::new(Vec::new());
+        reprocess_with(&file, "process", |command, _| {
+            seen.borrow_mut().push((
+                command.to_string(),
+                notes_copy_running(&project),
+                notes_copy_missing(&project),
+            ));
+            Ok(String::new())
+        })
+        .unwrap();
+        assert_eq!(
+            seen.into_inner(),
+            [
+                ("snapshot".to_string(), true, true),
+                ("process".to_string(), false, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn reprocessing_older_notes_leaves_a_later_recording_of_the_same_name_marked() {
+        use crate::automation::{hold_for_notes, notes_copy_missing, tests::restart_for_notes};
+        let root = tempfile::tempdir().unwrap();
+        let (project, file) = notes_without_copy(root.path(), Kind::Notes);
+        std::fs::remove_dir_all(&project).unwrap();
+        std::fs::create_dir(&project).unwrap();
+        drop(hold_for_notes(&project, "later"));
+        restart_for_notes(&project);
+        let (result, ran) = run_reprocess(&file, "process", &["snapshot", "process"]);
+        assert_eq!(result, Ok(()));
+        assert_eq!(ran, ["process"]);
+        assert!(notes_copy_missing(&project));
     }
 
     #[test]
