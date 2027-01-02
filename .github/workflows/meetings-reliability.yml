@@ -6,8 +6,10 @@ name: Meetings reliability (real app)
 # staying on screen. The account is a Pro account against a local stub of the meeting endpoints
 # (scripts/ci/meetings/stub_server.py); nothing reaches a Cap server or an AI provider. On Windows
 # the call's voices must also be named after the call page's tiles, read through UI Automation.
+# The cases run on two machines per platform; linux.sh and windows.ps1 hold the split.
 
 on:
+  merge_group:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -34,23 +36,105 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Release speed for live transcription, with the debug assertions the scripted-meeting hooks need.
-  # Shipped builds compile the app crate as one unit and link it with LTO, which takes 11 to 18
-  # minutes on one core. This build never ships, so it uses every core instead.
-  CARGO_PROFILE_RELEASE_LTO: "off"
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-  CARGO_PROFILE_RELEASE_DEBUG: "0"
-  CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
-  linux:
-    name: Meetings on Linux (real app)
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+  # GitHub ignores paths filters in the merge queue, so the queue run applies
+  # this workflow's pull_request paths to the queued change itself.
+  scope:
+    name: Scope
+    if: github.event_name == 'merge_group'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.queue.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout: |
+            .github/workflows
+            scripts/ci
+      - name: Merge queue scope
+        id: queue
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.merge_group.head_sha }}
+        run: python3 scripts/ci/merge_queue.py scope --workflow .github/workflows/meetings-reliability.yml --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
+
+  # The debug build: its dependencies are optimised and come from CI's cache, and
+  # the scripted-meeting hooks need its debug assertions. The app's own crates
+  # that work on the meeting's audio are optimised here too: left alone, the
+  # pass over the saved audio after Stop takes ten times as long.
+  build-linux:
+    name: Build for Linux meetings
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 75
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Install Linux desktop dependencies
+        uses: ./.github/actions/install-desktop-deps
+
+      - name: Rust setup
+        uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - uses: ./.github/actions/setup-rust-cache
+        with:
+          target: x86_64-unknown-linux-gnu
+          prefix-key: v1-rust-gpui
+          save-cache: "false"
+          workspaces: apps/desktop-gpui -> target
+
+      - name: Run setup
+        run: node scripts/setup.js
+        env:
+          RUST_TARGET_TRIPLE: x86_64-unknown-linux-gnu
+
+      - name: Prepare GPUI dependency
+        run: |
+          node scripts/sync-desktop-versions.mjs
+          ./scripts/prepare-gpui-dependency.sh
+
+      - name: Build the app
+        run: |
+          cargo +1.95.0 build --manifest-path apps/desktop-gpui/Cargo.toml --locked --target x86_64-unknown-linux-gnu --bin cap-gpui \
+            --config profile.dev.package.cap-diarize.opt-level=3 \
+            --config profile.dev.package.cap-meetings.opt-level=3 \
+            --config profile.dev.package.cap-meeting-platform.opt-level=3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meetings-linux-app
+          path: apps/desktop-gpui/target/x86_64-unknown-linux-gnu/debug/cap-gpui
+          compression-level: 1
+          retention-days: 7
+
+  linux:
+    name: Meetings on Linux (real app, ${{ matrix.part }}/${{ strategy.job-total }})
+    needs: build-linux
+    if: ${{ !cancelled() && needs.build-linux.result == 'success' }}
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: meetings-linux-app
+          path: ${{ runner.temp }}/app
 
       - name: Install Linux desktop dependencies
         uses: ./.github/actions/install-desktop-deps
@@ -65,30 +149,10 @@ jobs:
           fi
           google-chrome --version
 
-      - name: Rust setup
-        uses: dtolnay/rust-toolchain@1.95.0
-        with:
-          targets: x86_64-unknown-linux-gnu
-
-      - uses: ./.github/actions/setup-rust-cache
-        with:
-          target: x86_64-unknown-linux-gnu
-          prefix-key: v1-rust-meetings
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
-          workspaces: apps/desktop-gpui -> target
-
       - name: Run setup
         run: node scripts/setup.js
         env:
           RUST_TARGET_TRIPLE: x86_64-unknown-linux-gnu
-
-      - name: Prepare GPUI dependency
-        run: |
-          node scripts/sync-desktop-versions.mjs
-          ./scripts/prepare-gpui-dependency.sh
-
-      - name: Build the app
-        run: cargo +1.95.0 build --manifest-path apps/desktop-gpui/Cargo.toml --locked --release --bin cap-gpui
 
       - name: Restore the meeting models
         id: models
@@ -102,12 +166,13 @@ jobs:
 
       - name: Scripted meetings on Xvfb
         run: |
+          chmod +x "$RUNNER_TEMP/app/cap-gpui"
           env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 \
             LD_LIBRARY_PATH="$GITHUB_WORKSPACE/target/native-deps/lib" \
             ORT_DYLIB_PATH="$GITHUB_WORKSPACE/target/native-deps/onnxruntime/lib/libonnxruntime.so" \
             CAP_MEETINGS_MODELS="$RUNNER_TEMP/meeting-models" \
             dbus-run-session -- bash scripts/ci/meetings/linux.sh \
-            "$GITHUB_WORKSPACE/apps/desktop-gpui/target/release/cap-gpui" "$RUNNER_TEMP/meetings"
+            "$RUNNER_TEMP/app/cap-gpui" "$RUNNER_TEMP/meetings" ${{ strategy.job-index }}/${{ strategy.job-total }}
 
       - name: Save the meeting models
         if: ${{ github.ref == 'refs/heads/main' && steps.models.outputs.cache-hit != 'true' }}
@@ -121,7 +186,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: meetings-reliability-linux
+          name: meetings-reliability-linux-${{ matrix.part }}
           path: |
             ${{ runner.temp }}/meetings/*/check.txt
             ${{ runner.temp }}/meetings/*/score.json
@@ -135,9 +200,10 @@ jobs:
 
   build-windows:
     name: Build for Windows meetings
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' }}
     runs-on: blacksmith-8vcpu-windows-2025
-    timeout-minutes: 75
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -150,8 +216,8 @@ jobs:
       - uses: ./.github/actions/setup-rust-cache
         with:
           target: x86_64-pc-windows-msvc
-          prefix-key: v1-rust-meetings
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          prefix-key: v1-rust-gpui
+          save-cache: "false"
           workspaces: apps/desktop-gpui -> target
 
       - name: Run setup
@@ -168,7 +234,11 @@ jobs:
 
       - name: Build the app
         shell: bash
-        run: cargo +1.95.0 build --manifest-path apps/desktop-gpui/Cargo.toml --locked --release --bin cap-gpui
+        run: |
+          cargo +1.95.0 build --manifest-path apps/desktop-gpui/Cargo.toml --locked --target x86_64-pc-windows-msvc --bin cap-gpui \
+            --config profile.dev.package.cap-diarize.opt-level=3 \
+            --config profile.dev.package.cap-meetings.opt-level=3 \
+            --config profile.dev.package.cap-meeting-platform.opt-level=3
 
       # The build compiles GPUI's shaders at startup from its source tree in ../zed-cap, by
       # absolute path: the run job puts them back there (as picker-smoke.yml does).
@@ -177,7 +247,7 @@ jobs:
         run: |
           stage="$RUNNER_TEMP/stage"
           mkdir -p "$stage/gpui-windows-shaders"
-          cp apps/desktop-gpui/target/release/cap-gpui.exe "$stage/"
+          cp apps/desktop-gpui/target/x86_64-pc-windows-msvc/debug/cap-gpui.exe "$stage/"
           cp ../zed-cap/crates/gpui_windows/src/*.hlsl "$stage/gpui-windows-shaders/"
           printf '%s' "$GITHUB_WORKSPACE" > "$stage/build-workspace.txt"
           printf '%s' "$(cd ../zed-cap && pwd -W)" > "$stage/build-zed.txt"
@@ -186,13 +256,19 @@ jobs:
         with:
           name: meetings-windows-app
           path: ${{ runner.temp }}/stage
-          retention-days: 1
+          compression-level: 1
+          retention-days: 7
 
   windows:
-    name: Meetings on Windows (real app)
+    name: Meetings on Windows (real app, ${{ matrix.part }}/${{ strategy.job-total }})
     needs: build-windows
+    if: ${{ !cancelled() && needs.build-windows.result == 'success' }}
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -201,6 +277,10 @@ jobs:
         with:
           name: meetings-windows-app
           path: ${{ runner.temp }}/app
+
+      - name: Machine
+        shell: pwsh
+        run: (Get-CimInstance Win32_Processor).Name
 
       - name: Put the build's source files back at its paths
         shell: pwsh
@@ -255,7 +335,7 @@ jobs:
           $bin = "$env:RUNNER_TEMP\app\cap-gpui.exe"
           Copy-Item "$env:GITHUB_WORKSPACE\target\release\*.dll" "$env:RUNNER_TEMP\app\"
           $env:CAP_MEETINGS_MODELS = "$env:RUNNER_TEMP\meeting-models"
-          & scripts/ci/meetings/windows.ps1 -Bin $bin -Work "$env:RUNNER_TEMP\meetings"
+          & scripts/ci/meetings/windows.ps1 -Bin $bin -Work "$env:RUNNER_TEMP\meetings" -Part "${{ strategy.job-index }}/${{ strategy.job-total }}"
           exit $LASTEXITCODE
 
       - name: Save the meeting models
@@ -270,7 +350,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: meetings-reliability-windows
+          name: meetings-reliability-windows-${{ matrix.part }}
           path: |
             ${{ runner.temp }}/meetings/*/check.txt
             ${{ runner.temp }}/meetings/*/score.json

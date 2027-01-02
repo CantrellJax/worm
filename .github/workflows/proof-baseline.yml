@@ -246,6 +246,7 @@ jobs:
           sparse-checkout: scripts/proof
 
       - name: Recent main runs of the scripted meetings
+        id: runs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -257,16 +258,24 @@ jobs:
           # which revisions it pools.
           since="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
           gh api "repos/$GITHUB_REPOSITORY/actions/workflows/meetings-reliability.yml/runs?branch=main&status=completed&per_page=20&created=>=$since" \
-            --jq '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")][:7][] | [.id, .head_sha, .created_at] | @tsv' > "$RUNNER_TEMP/sources.tsv"
-          cut -f1 "$RUNNER_TEMP/sources.tsv" > "$RUNNER_TEMP/run-ids"
-          while read -r id; do
+            --jq '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")][:7][] | [.id, .head_sha, .created_at] | @tsv' > "$RUNNER_TEMP/candidates.tsv"
+          # Only runs split into parts count: earlier ones measured a release build.
+          : > "$RUNNER_TEMP/sources.tsv"
+          while IFS=$'\t' read -r id sha created; do
             for platform in linux windows; do
-              gh run download "$id" -R "$GITHUB_REPOSITORY" -n "meetings-reliability-$platform" -D "$runs/$id/$platform" 2> /dev/null || true
+              gh run download "$id" -R "$GITHUB_REPOSITORY" -p "meetings-reliability-$platform-*" -D "$runs/$id/$platform" 2> /dev/null || true
             done
-          done < "$RUNNER_TEMP/run-ids"
+            if [[ -d "$runs/$id" ]]; then printf '%s\t%s\t%s\n' "$id" "$sha" "$created" >> "$RUNNER_TEMP/sources.tsv"; fi
+          done < "$RUNNER_TEMP/candidates.tsv"
           find "$runs" -name check.txt
+          if [[ -s "$RUNNER_TEMP/sources.tsv" ]]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::main has no scripted-meeting run to measure yet, so no Notes baseline is stored"
+          fi
 
       - name: Store
+        if: steps.runs.outputs.found == 'true'
         env:
           KEY: ${{ needs.plan.outputs.key }}
           SHA: ${{ needs.plan.outputs.sha }}
@@ -277,6 +286,7 @@ jobs:
             --sources "$RUNNER_TEMP/sources.tsv" --out "$RUNNER_TEMP/baseline/baseline.json"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.runs.outputs.found == 'true'
         with:
           name: proof-baseline-${{ needs.plan.outputs.key }}-meetings-reliability${{ github.event_name == 'pull_request' && '-pr' || '' }}
           path: ${{ runner.temp }}/baseline
