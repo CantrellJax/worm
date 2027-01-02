@@ -32,7 +32,7 @@ Worm combines [Cap](https://github.com/CapSoftware/Cap)'s screen recorder and ed
 
 Worm needs macOS 15 or newer on Apple silicon. Download **Worm.dmg** from [Releases](https://github.com/CantrellJax/worm/releases/latest) and drag Worm to Applications.
 
-Worm is signed but not notarized by Apple, so macOS blocks a downloaded copy the first time ("Worm" Not Opened). Press **Done**, then open **System Settings > Privacy & Security**, scroll to **Security**, press **Open Anyway** twice and enter your Mac's password. Later versions install from **Check for updates** in Worm's Settings, which avoids this.
+Worm is signed but not notarized by Apple, so macOS blocks a downloaded copy the first time ("Worm" Not Opened). Press **Done**, then open **System Settings > Privacy & Security**, scroll to **Security** and press **Open Anyway**. In the window that appears, press **Open Anyway** again (not Move to Trash) and enter an administrator's name and password. Later versions install from **Check for updates** in Worm's Settings, which avoids this.
 
 For development, the native CI workflow can build an isolated **Worm Preview.app** with its own profile, the pinned UX Walk engine, a Node runtime and the native walk adapter.
 
