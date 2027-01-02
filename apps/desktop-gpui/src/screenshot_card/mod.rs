@@ -798,7 +798,9 @@ pub fn upload_capture(png: PathBuf, cx: &mut App) {
                 if error == tr::screenshot_card::editor_busy() && crate::notifications::enabled() {
                     cx.background_executor()
                         .spawn(async move {
-                            if let Err(error) = crate::notifications::show("Cap", &error) {
+                            if let Err(error) =
+                                crate::notifications::show(crate::menus::APP_NAME, &error)
+                            {
                                 tracing::warn!(error, "the upload notice did not show");
                             }
                         })
@@ -1646,7 +1648,8 @@ fn update_shared_link(png: &Path, cx: &mut App) {
             let notice = tr::screenshot_card::link_update_failed().to_string();
             cx.background_executor()
                 .spawn(async move {
-                    if let Err(error) = crate::notifications::show("Cap", &notice) {
+                    if let Err(error) = crate::notifications::show(crate::menus::APP_NAME, &notice)
+                    {
                         tracing::warn!(error, "the link update notice did not show");
                     }
                 })

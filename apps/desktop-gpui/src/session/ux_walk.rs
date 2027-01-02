@@ -526,13 +526,12 @@ impl RecordingSession {
         };
         let file = notes.file();
         let topic = notes.request.topic.clone();
-        let mut hold = self.walk.notes_hold.take().unwrap_or_else(|| {
+        let hold = self.walk.notes_hold.take().unwrap_or_else(|| {
             crate::automation::hold_for_notes(
                 &notes.source_project,
                 &crate::ux_walk::notes::journal_id(&notes.request.directory),
             )
         });
-        hold.stopped();
         if let Err(error) = notes.complete(elapsed) {
             let _ = notes.abort();
             self.walk.notes_status = Some(NotesStatus {
@@ -790,6 +789,35 @@ mod tests {
         assert_eq!(walk.notes.as_ref().unwrap().state, "aborted");
         restart_for_notes(&project);
         assert!(notes_copy_missing(&project));
+    }
+
+    #[gpui::test]
+    fn a_stopped_recording_waits_for_its_notes_copy(cx: &mut gpui::TestAppContext) {
+        use crate::automation::{notes_copy_failed, notes_copy_running};
+        let root = tempfile::tempdir().unwrap();
+        let mut stop = |name: &str, elapsed| {
+            let project = root.path().join(name).with_extension("cap");
+            std::fs::create_dir(&project).unwrap();
+            let request = journal_request(Kind::Notes, root.path().join(name));
+            let (hold, notes) = crate::ux_walk::notes::begin(request, &project, 1);
+            let notes = notes.unwrap();
+            let file = notes.file();
+            cx.update(|cx| {
+                RecordingSession::init(cx).update(cx, |session, cx| {
+                    session.walk.notes = Some(notes);
+                    session.walk.notes_hold = Some(hold);
+                    session.complete_notes(elapsed, cx);
+                })
+            });
+            let saved: Journal = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+            (project, saved.state)
+        };
+        let (project, state) = stop("saved", 1_000);
+        assert_eq!(state, "complete");
+        assert!(notes_copy_running(&project));
+        let (project, state) = stop("unsaved", 0);
+        assert_eq!(state, "aborted");
+        assert!(notes_copy_failed(&project));
     }
 
     #[test]

@@ -1618,7 +1618,7 @@ pub(crate) fn distrust_share_link(bundle: &Path, id: &str) -> Result<(), String>
         sharing.content_hash = None;
         meta.save_for_project().map_err(|error| {
             tracing::warn!(?error, "marking the screenshot share link as stale failed");
-            "Cap could not update this capture's link.".to_string()
+            fork_brand::text("Cap could not update this capture's link.")
         })?;
     }
     Ok(())

@@ -3686,16 +3686,19 @@ impl MainWindow {
         self.start_recording_config(config, cx);
     }
 
+    fn devices_pending(&self) -> bool {
+        self.enumerating
+            || self.device_format_pending.is_some()
+            || self.pending_device_restore.camera_id.is_some()
+            || self.pending_device_restore.microphone_name.is_some()
+    }
+
     pub(crate) fn start_recording_config(
         &mut self,
         config: recording::StartConfig,
         cx: &mut Context<Self>,
     ) {
-        if self.enumerating
-            || self.device_format_pending.is_some()
-            || self.pending_device_restore.camera_id.is_some()
-            || self.pending_device_restore.microphone_name.is_some()
-        {
+        if self.devices_pending() {
             self.session.update(cx, |session, cx| {
                 session.error = Some(tr::main::error::devices_not_ready().into());
                 cx.notify();
@@ -3720,6 +3723,10 @@ impl MainWindow {
             crate::store::recording_microphone_off(),
         ) && crate::store::GeneralSettings::load().confirm_without_microphone
         {
+            ux_walk::asks(
+                &config,
+                Some(self.microphone_question(config.microphone.as_deref())),
+            );
             self.microphone_warning = Some(MicrophoneWarning {
                 config,
                 permit,
@@ -3762,6 +3769,7 @@ impl MainWindow {
     pub(crate) fn is_preparing_recording(&self) -> bool {
         self.checking_storage
             || self.walk.opening
+            || self.walk.awaiting_devices
             || self.deep_link_start.is_some()
             || self.device_format_pending.is_some()
     }
@@ -3893,11 +3901,15 @@ impl MainWindow {
         }
         warning.config.microphone = None;
         warning.config.mic_feed = None;
+        ux_walk::asks(&warning.config, None);
         self.check_upload_before_start(warning.config, warning.permit, cx);
         cx.notify();
     }
 
     fn dismiss_microphone_warning(&mut self, cx: &mut Context<Self>) {
+        if let Some(warning) = &self.microphone_warning {
+            ux_walk::called_off(&warning.config);
+        }
         self.cancel_deep_link_start();
         cx.defer(app_windows::restore_arranged_windows_if_idle);
         cx.notify();
@@ -3949,6 +3961,7 @@ impl MainWindow {
                 if !permit.is_current(cx) {
                     return None;
                 }
+                ux_walk::asks(&config, Some(tr::main::slow_upload::title()));
                 app_windows::show_main_window(cx);
                 cx.activate(true);
                 main.update(cx, |_, window, cx| {
@@ -3974,12 +3987,14 @@ impl MainWindow {
                     return;
                 }
                 let Some(answer @ (0 | 1)) = choice else {
+                    ux_walk::called_off(&config);
                     this.finish_recording_start(&permit);
                     cx.defer(app_windows::restore_arranged_windows_if_idle);
                     cx.notify();
                     return;
                 };
                 config.instant_resolution_choice = Some(prompt.choose(answer == 0));
+                ux_walk::asks(&config, None);
                 this.check_storage_before_start(config, false, permit, cx);
             })
             .ok();
@@ -4094,6 +4109,7 @@ impl MainWindow {
                         "Recording preparation is no longer current."
                     ));
                 }
+                ux_walk::asks_about_storage(&config, can_start, &detail);
                 app_windows::show_main_window(cx);
                 cx.activate(true);
                 main.update(cx, |_, window, cx| {
@@ -4116,8 +4132,10 @@ impl MainWindow {
                     return;
                 }
                 if confirmed {
+                    ux_walk::asks(&config, None);
                     this.check_storage_before_start(config, true, permit, cx);
                 } else {
+                    ux_walk::called_off(&config);
                     this.finish_recording_start(&permit);
                     cx.defer(app_windows::restore_arranged_windows_if_idle);
                     if this.session.read(cx).editor_recording_target().is_some() {
@@ -4782,10 +4800,13 @@ impl MainWindow {
                     .flex_col()
                     .gap(px(12.))
                     .child(
-                        div()
-                            .text_size(px(15.))
-                            .text_color(theme.gray_12)
-                            .child(tr::main::mic_warning::title()),
+                        div().text_size(px(15.)).text_color(theme.gray_12).child(
+                            self.microphone_question(
+                                self.microphone_warning
+                                    .as_ref()
+                                    .and_then(|warning| warning.config.microphone.as_deref()),
+                            ),
+                        ),
                     )
                     .child(
                         div()
@@ -5741,7 +5762,11 @@ impl MainWindow {
             )
             .when(
                 self.session.read(cx).editor_recording_target().is_none(),
-                |this| this.child(self.render_plan_badge()),
+                |this| {
+                    this.children(crate::fork_policy::upstream_only(|| {
+                        self.render_plan_badge()
+                    }))
+                },
             )
             // Keep drag handlers off the header root: starting native dragging
             // on a button's mouse-down consumes its later click.

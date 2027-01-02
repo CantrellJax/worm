@@ -42,6 +42,17 @@ fn notes_state(mut walk: WalkSummary, project: &Path) -> WalkSummary {
     walk
 }
 
+/// Recorded to the end, and nothing went wrong. [`RecordingItem::opens_editor`] does not say
+/// this: it is false for every Instant recording, and true for an interrupted Studio one.
+pub fn finished(item: &RecordingItem) -> bool {
+    !item.status.is_in_progress() && item.status.error().is_none()
+}
+
+/// A finished Instant recording or diatribe plays from its own file, shared or not.
+pub fn plays(item: &RecordingItem) -> bool {
+    crate::fork_policy::FORK && item.mode == RecordingMode::Instant && finished(item)
+}
+
 pub fn play_instant_recording(path: &Path, cx: &App) {
     let output = path.join("content/output.mp4");
     if output.is_file() {
@@ -129,6 +140,23 @@ mod tests {
         assert_eq!(delete_past_notes(&project).await, notes_let_go());
         restart_for_notes(&project);
         assert_eq!(delete_past_notes(&project).await, notes_let_go());
+    }
+
+    #[test]
+    fn notes_are_not_offered_between_stop_and_their_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("Standup.cap");
+        std::fs::create_dir(&project).unwrap();
+        let (hold, journal) = notes::begin(request(root.path().join("notes")), &project, 1);
+        let mut journal = journal.unwrap();
+        let status = |journal: &crate::ux_walk_journal::Journal| {
+            let walk = crate::ux_walk_library::read_summary(&journal.file()).unwrap();
+            notes_state(walk, &project).status
+        };
+        assert_eq!(status(&journal), WalkStatus::Recording);
+        journal.complete(1_000).unwrap();
+        assert_ne!(status(&journal), WalkStatus::Recording);
+        drop(hold);
     }
 
     #[test]

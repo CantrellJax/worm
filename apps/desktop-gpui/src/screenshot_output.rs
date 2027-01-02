@@ -309,7 +309,7 @@ fn windows_safe(stem: &str) -> String {
             && base.len() == 4
             && base[3..].chars().all(|c| c.is_ascii_digit() && c != '0'));
     if device {
-        format!("Cap {cleaned}")
+        format!("{} {cleaned}", fork_brand::APP_NAME)
     } else {
         cleaned
     }
@@ -1994,7 +1994,8 @@ mod tests {
             name: Some("   ".into()),
             ..info()
         };
-        assert!(file_name(&settings, &blank, 1, "r").starts_with("Cap "));
+        let unnamed = file_name(&settings, &blank, 1, "r");
+        assert!(unnamed.starts_with(fork_brand::APP_NAME), "{unnamed}");
     }
 
     #[test]
@@ -2023,7 +2024,8 @@ mod tests {
         let settings = OutputSettings::default();
         let local = name_time(&info(), false);
         let expected = format!(
-            "Cap {} at {}.png",
+            "{} {} at {}.png",
+            fork_brand::APP_NAME,
             local.format("%Y-%m-%d"),
             local.format("%H.%M.%S")
         );
@@ -2038,7 +2040,7 @@ mod tests {
         };
         assert_eq!(
             file_name(&settings, &info(), 1, "r"),
-            "Cap 2026-08-04 at 11.05.09.png"
+            format!("{} 2026-08-04 at 11.05.09.png", fork_brand::APP_NAME)
         );
     }
 
@@ -2175,9 +2177,10 @@ mod tests {
     #[test]
     fn windows_drag_names_are_ones_windows_can_create() {
         assert_eq!(windows_safe("Shot 10:42"), "Shot 1042");
-        assert_eq!(windows_safe("CON?"), "Cap CON");
+        let named = |device: &str| format!("{} {device}", fork_brand::APP_NAME);
+        assert_eq!(windows_safe("CON?"), named("CON"));
         assert_eq!(windows_safe("com1@2x"), "com1@2x");
-        assert_eq!(windows_safe("lpt3"), "Cap lpt3");
+        assert_eq!(windows_safe("lpt3"), named("lpt3"));
         assert_eq!(windows_safe("name ?"), "name");
         let long = format!("{}@2x", "a".repeat(220));
         assert_eq!(windows_safe(&long), long);

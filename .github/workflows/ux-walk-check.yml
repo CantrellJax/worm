@@ -216,6 +216,7 @@ jobs:
           cargo +1.95.0 test --locked -p fork-cli-shim
           cargo +1.95.0 test --locked -p cap --bin cap walk::tests
           cargo +1.95.0 test --locked -p cap --bin cap automation::tests
+          cargo +1.95.0 test --locked -p cap --bin cap record::tests::a_studio_recording_is_named_after_this_app
           cargo +1.95.0 test --locked -p cap --test fork_commands
           cargo +1.95.0 test --locked -p cap-automation
       - name: Exercise the native walk processor
@@ -242,6 +243,7 @@ jobs:
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui tray::tests
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui tray::ux_walk::tests
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --test ux_walk_journal_contract
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked -p cap-meetings settings::tests
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --test ux_walk_browser_contract
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --test ux_walk_library_contract
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui ux_walk_browser::
@@ -264,6 +266,14 @@ jobs:
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui main_window::ux_walk::tests
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui automation::tests
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui session::
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui login_item::
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui library::ux_walk::tests
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui library_window::actions::tests
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui settings_window::recording_action_tests
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui screenshot_output::settings::tests
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui screenshot_output::tests::windows_drag_names_are_ones_windows_can_create
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui recordings_overlay::tests::a_link_that_cannot_be_marked_is_reported_in_this_apps_name
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui fork_sharing::
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui app_windows::tests::defaults_exclude_our_windows_with_the_instant_camera_carve_out
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui app_windows::tests::default_exclusion_titles_line_up_with_the_table
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui main_window::mode_hover_tests
@@ -360,6 +370,7 @@ jobs:
             (cd vendor/ux-walk && npx --no-install playwright-core install chrome)
           fi
       - name: Bundle the walk engine and native controls
+        timeout-minutes: 15
         if: (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.preview))
         run: |
           npm ci --ignore-scripts --prefix vendor/ux-walk

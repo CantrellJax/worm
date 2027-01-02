@@ -1752,7 +1752,7 @@ fn start_from_hotkey(mode: Mode, cx: &mut App) {
         // which held the hotkey start for over 100 ms. No selection means no
         // microphone, which needs no enumeration to know.
         let unselected = mic_name.is_none();
-        let available = match mic_name {
+        let available = match mic_name.clone() {
             Some(name) => {
                 cx.background_executor()
                     .spawn(async move { microphone_available(&name) })
@@ -1771,10 +1771,10 @@ fn start_from_hotkey(mode: Mode, cx: &mut App) {
         let receiver = cx.update(|cx| {
             app_windows::show_main_window(cx);
             cx.activate(true);
-            main.update(cx, |_, window, cx| {
+            main.update(cx, |view, window, cx| {
                 window.prompt(
                     PromptLevel::Warning,
-                    tr::main::mic_warning::title(),
+                    view.microphone_question(mic_name.as_deref()),
                     Some(tr::dialog::no_microphone_body()),
                     &[
                         PromptButton::ok(tr::main::mic_warning::record_without()),

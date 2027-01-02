@@ -767,6 +767,7 @@ fn main() {
         cx.background_executor()
             .spawn(async { screenshot_canvas::output::sweep_temp_pngs() })
             .detach();
+        login_item::refresh(cx);
         updates::schedule_startup_check(cx);
         app_windows::schedule_launch_render_warmup(cx);
         upload::queue::init(cx);

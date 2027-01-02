@@ -78,7 +78,17 @@ pub const HANDOFFS: &[(&str, &str)] = &[
     ("cmux", "Open Claude in cmux"),
 ];
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_CONFIG_DIRECTORY: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 pub fn config_path() -> PathBuf {
+    #[cfg(test)]
+    if let Some(directory) = TEST_CONFIG_DIRECTORY.with_borrow(Clone::clone) {
+        return directory.join("config.json");
+    }
     std::env::var_os("CAP_UX_WALK_CONFIG_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".config/ux-walk"))
@@ -290,8 +300,9 @@ pub fn missing_key_warning(settings: &Map<String, Value>, solo: bool) -> Option<
 fn key_warning(provider: Provider, status: &str) -> Option<String> {
     (provider.id != "none" && status == NO_SAVED_KEY).then(|| {
         format!(
-            "No {} key is saved, so this walk will have no transcript. Add the key in Settings > Transcription. You can record now and run saved audio later with Resume evidence sync.",
-            provider.label
+            "No {} key is saved, so this walk will have no transcript. Add the key in Settings > {}. You can record now and run saved audio later with Resume evidence sync.",
+            provider.label,
+            crate::i18n::tr::settings::nav::transcription()
         )
     })
 }
@@ -489,7 +500,11 @@ mod tests {
         let provider = |id: &str| *PROVIDERS.iter().find(|item| item.id == id).unwrap();
         let warning = key_warning(provider("assemblyai"), NO_SAVED_KEY).unwrap();
         assert!(warning.contains(provider("assemblyai").label));
-        assert!(warning.contains("Settings"));
+        let page = crate::i18n::tr::settings::nav::transcription();
+        assert!(
+            warning.contains(&format!("Settings > {page}.")),
+            "{warning}"
+        );
         assert_eq!(
             key_warning(provider("assemblyai"), "Saved in Keychain"),
             None

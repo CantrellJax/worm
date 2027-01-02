@@ -1489,6 +1489,10 @@ fn boxed_studio_start<F: Future>(build: impl FnOnce() -> F) -> std::pin::Pin<Box
     Box::pin(build())
 }
 
+fn studio_recording_name(started: chrono::DateTime<chrono::Local>) -> String {
+    fork_brand::text(&started.format("Cap %Y-%m-%d at %H.%M.%S").to_string())
+}
+
 async fn start_recording(
     params: &RecordParams,
     target: ScreenCaptureTarget,
@@ -1500,6 +1504,7 @@ async fn start_recording(
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let camera_only_target = matches!(target, ScreenCaptureTarget::CameraOnly);
     let mut studio_builder = studio_recording::Actor::builder(path.clone(), target.clone())
+        .with_pretty_name(studio_recording_name(chrono::Local::now()))
         .with_stereo_mic(params.stereo_mic)
         .with_system_audio(params.system_audio)
         .with_window_only(params.window_only)
@@ -2193,6 +2198,18 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stdout).contains("launcher response"));
         assert!(String::from_utf8_lossy(&output.stderr).contains("launcher diagnostic"));
+    }
+
+    #[test]
+    fn a_studio_recording_is_named_after_this_app() {
+        use chrono::TimeZone as _;
+        let started = chrono::Local
+            .with_ymd_and_hms(2027, 1, 2, 15, 4, 5)
+            .unwrap();
+        assert_eq!(
+            studio_recording_name(started),
+            format!("{} 2027-01-02 at 15.04.05", fork_brand::APP_NAME)
+        );
     }
 
     #[test]

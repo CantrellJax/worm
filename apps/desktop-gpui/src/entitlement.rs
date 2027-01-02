@@ -149,6 +149,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_plan_badge_is_upstreams_only() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/main_window.rs");
+        let source: String = std::fs::read_to_string(path)
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        let shown = source.matches("self.render_plan_badge()").count();
+        let guarded = source
+            .matches("upstream_only(||{self.render_plan_badge()})")
+            .count();
+        assert!(
+            shown > 0 && shown == guarded,
+            "{shown} shown, {guarded} guarded"
+        );
+    }
+
     fn menu_labels(items: &[gpui::MenuItem], labels: &mut Vec<String>) {
         for item in items {
             match item {

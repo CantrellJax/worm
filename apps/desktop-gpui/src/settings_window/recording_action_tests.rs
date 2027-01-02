@@ -40,7 +40,6 @@ pub(crate) fn settings_fixture(
         screenshots_scroll_request: false,
         quality_scroll_request: None,
         has_cap_pro: false,
-        open_at_login: false,
         plan_refresh_pending: false,
         plan_refresh_failed: false,
         tool_key_listening: None,
@@ -176,6 +175,38 @@ fn held_recording_action_follows_the_same_recording_after_reordering(cx: &mut Te
         visual.opened_url().as_deref(),
         Some("https://cap.test/second")
     );
+}
+
+/// Play, Share, Open recording bundle and Delete, with Share second.
+#[cfg(feature = "ux-walk")]
+#[gpui::test]
+fn only_a_finished_instant_recording_can_be_shared(cx: &mut TestAppContext) {
+    use library::RecordingStatus;
+    for (status, shares) in [
+        (RecordingStatus::Complete, true),
+        (RecordingStatus::InProgress, false),
+        (
+            RecordingStatus::Failed {
+                error: "No picture".into(),
+            },
+            false,
+        ),
+    ] {
+        let (settings, mut visual) = open_two_recordings(cx);
+        settings.update(&mut visual, |settings, _| {
+            let mut row = row("instant");
+            row.item.mode = RecordingMode::Instant;
+            row.item.sharing = None;
+            row.item.status = status;
+            settings.recordings.items = Some(vec![row]);
+        });
+        draw(&mut visual);
+        visual.simulate_click(point(px(482.), px(40.)), Modifiers::none());
+        settings.read_with(&visual, |settings, _| {
+            // Without a sharing server, Share leads to its settings.
+            assert_eq!(settings.page == Page::Sharing, shares);
+        });
+    }
 }
 
 #[gpui::test]

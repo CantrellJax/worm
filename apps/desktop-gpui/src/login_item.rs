@@ -4,7 +4,7 @@
 
 use std::sync::Mutex;
 
-use gpui::App;
+use gpui::{App, Global};
 
 use crate::i18n::tr;
 
@@ -39,17 +39,110 @@ fn offer_message() -> &'static str {
     }
 }
 
-pub fn enabled() -> bool {
-    imp::enabled()
+/// The system's last answer. macOS has taken over a minute to give one, so the
+/// question is asked off the main thread and windows show what is known.
+struct Status {
+    ask: fn() -> bool,
+    change: fn(bool) -> Result<(), String>,
+    /// The system's answer or, while a change runs, what was asked for last.
+    known: Option<bool>,
+    asking: bool,
+    changing: bool,
+    changes: u64,
 }
 
-pub fn set(on: bool) -> Result<(), String> {
-    let result = imp::set(on);
-    match &result {
-        Ok(()) => tracing::info!(on, "open at login changed"),
-        Err(error) => tracing::warn!(on, %error, "open at login could not be changed"),
+impl Global for Status {}
+
+impl Default for Status {
+    fn default() -> Self {
+        Self {
+            ask: imp::enabled,
+            change: imp::set,
+            known: None,
+            asking: false,
+            changing: false,
+            changes: 0,
+        }
     }
-    result
+}
+
+/// `None` until the system has answered.
+pub fn enabled(cx: &App) -> Option<bool> {
+    cx.try_global::<Status>().and_then(|status| status.known)
+}
+
+/// One question at a time: each one without an answer holds a thread. None while a change runs,
+/// which asks when it is done.
+pub fn refresh(cx: &mut App) {
+    let status = cx.default_global::<Status>();
+    if status.asking || status.changing || !supported() {
+        return;
+    }
+    status.asking = true;
+    let (ask, changes) = (status.ask, status.changes);
+    let answer = cx.background_executor().spawn(async move { ask() });
+    cx.spawn(async move |cx| {
+        let on = answer.await;
+        cx.update(|cx| {
+            let status = cx.default_global::<Status>();
+            status.asking = false;
+            if status.changes == changes && status.known != Some(on) {
+                status.known = Some(on);
+                cx.refresh_windows();
+            }
+        });
+    })
+    .detach();
+}
+
+/// Shows the change at once, and what the system made of it when it answers.
+pub fn set(on: bool, cx: &mut App) {
+    let status = cx.default_global::<Status>();
+    status.known = Some(on);
+    status.changes += 1;
+    let running = std::mem::replace(&mut status.changing, true);
+    cx.refresh_windows();
+    if !running {
+        apply(on, cx);
+    }
+}
+
+/// One change at a time, and then the last one asked for: two at once could reach the system in
+/// the wrong order.
+fn apply(on: bool, cx: &mut App) {
+    let status = cx.default_global::<Status>();
+    let (ask, change, number) = (status.ask, status.change, status.changes);
+    let changed = cx.background_executor().spawn(async move {
+        let result = change(on);
+        match &result {
+            Ok(()) => tracing::info!(on, "open at login changed"),
+            Err(error) => tracing::warn!(on, %error, "open at login could not be changed"),
+        }
+        (result.is_ok(), ask())
+    });
+    cx.spawn(async move |cx| {
+        let (changed, on) = changed.await;
+        let overtaken = cx.update(|cx| {
+            let status = cx.default_global::<Status>();
+            let overtaken = status.changes != number;
+            match status.known {
+                Some(wanted) if overtaken && wanted != on => apply(wanted, cx),
+                _ => {
+                    status.changing = false;
+                    status.known = Some(on);
+                    cx.refresh_windows();
+                }
+            }
+            overtaken
+        });
+        if !changed && !overtaken {
+            crate::platform::alert_dialog(
+                tr::login_item::failed_title(),
+                tr::login_item::failed_message(),
+            );
+        }
+    })
+    .detach();
 }
 
 pub fn launched_at_login() -> bool {
@@ -66,8 +159,8 @@ pub fn heal_moved_entry() {
 /// `None` when no setup card showed the "Also open Cap at login" box.
 static CHOICE: Mutex<Option<bool>> = Mutex::new(None);
 
-pub fn offer_box() -> bool {
-    supported() && !enabled()
+pub fn offer_box(cx: &App) -> bool {
+    supported() && enabled(cx) == Some(false)
 }
 
 pub fn show_choice() {
@@ -96,14 +189,15 @@ pub fn take_choice() -> Option<bool> {
 
 pub fn after_keys(choice: Option<bool>, cx: &mut App) {
     match choice {
-        Some(true) => turn_on(cx),
+        Some(true) if offer_box(cx) => set(true, cx),
+        Some(true) => {}
         Some(false) => {}
         None => offer_after_keys(cx),
     }
 }
 
 fn offer_after_keys(cx: &mut App) {
-    if !offer_box() {
+    if !offer_box(cx) {
         return;
     }
     cx.spawn(async move |cx| {
@@ -116,35 +210,10 @@ fn offer_after_keys(cx: &mut App) {
             false,
         );
         if accepted {
-            cx.update(turn_on);
+            cx.update(|cx| set(true, cx));
         }
     })
     .detach();
-}
-
-fn turn_on(cx: &mut App) {
-    if !offer_box() {
-        return;
-    }
-    let failed = set(true).is_err();
-    if let Some(settings) = cx.global::<crate::app_windows::AppWindows>().settings {
-        settings
-            .update(cx, |view, _, cx| {
-                view.open_at_login = enabled();
-                cx.notify();
-            })
-            .ok();
-    }
-    cx.refresh_windows();
-    if failed {
-        cx.spawn(async move |_| {
-            crate::platform::alert_dialog(
-                tr::login_item::failed_title(),
-                tr::login_item::failed_message(),
-            );
-        })
-        .detach();
-    }
 }
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -819,5 +888,122 @@ mod tests {
             "X-GNOME-Autostart-enabled=true",
             "X-GNOME-Autostart-enabled=false"
         )));
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use std::cell::Cell;
+
+    use gpui::{AppContext as _, TestAppContext};
+
+    use super::*;
+    use crate::{settings_window, sign_in::SignIn, store, theme::Theme};
+
+    thread_local! {
+        static ASKED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn answer_with(ask: fn() -> bool, cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Status {
+                ask,
+                change: |_| Ok(()),
+                ..Default::default()
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn settings_open_and_come_back_without_waiting_for_the_system(cx: &mut TestAppContext) {
+        if !supported() {
+            return;
+        }
+        answer_with(
+            || {
+                ASKED.set(ASKED.get() + 1);
+                true
+            },
+            cx,
+        );
+        let directory = tempfile::tempdir().unwrap();
+        store::set_test_tauri_store_path(Some(directory.path().join("store")));
+        cx.update(SignIn::init);
+        let cx = cx.add_empty_window();
+        let _settings = cx.update(|window, cx| {
+            cx.new(|cx| {
+                settings_window::SettingsWindow::new_with_theme(
+                    settings_window::Page::General,
+                    Theme::light(),
+                    window,
+                    cx,
+                )
+            })
+        });
+        assert_eq!(ASKED.get(), 0, "opening Settings asks on the main thread");
+        cx.update(|_, cx| {
+            refresh(cx);
+            assert_eq!(enabled(cx), None);
+            assert!(!offer_box(cx), "nothing is offered before the answer");
+        });
+        cx.run_until_parked();
+        assert_eq!(ASKED.get(), 1, "one question at a time");
+        cx.update(|window, cx| {
+            assert_eq!(enabled(cx), Some(true));
+            window.activate_window();
+        });
+        cx.run_until_parked();
+        assert_eq!(ASKED.get(), 2, "coming back to Settings asks again");
+        store::set_test_tauri_store_path(None);
+    }
+
+    #[gpui::test(iterations = 20)]
+    fn the_system_is_left_with_the_last_change(cx: &mut TestAppContext) {
+        thread_local! {
+            static SYSTEM: Cell<bool> = const { Cell::new(false) };
+            static CHANGES: Cell<usize> = const { Cell::new(0) };
+        }
+        CHANGES.set(0);
+        cx.update(|cx| {
+            cx.set_global(Status {
+                ask: || SYSTEM.get(),
+                change: |on| {
+                    SYSTEM.set(on);
+                    CHANGES.set(CHANGES.get() + 1);
+                    Ok(())
+                },
+                ..Default::default()
+            });
+        });
+        for (wanted, first) in [(false, true), (true, false)] {
+            cx.update(|cx| {
+                set(first, cx);
+                set(wanted, cx);
+                refresh(cx);
+                assert!(
+                    !cx.global::<Status>().asking,
+                    "no question while a change runs"
+                );
+                assert_eq!(enabled(cx), Some(wanted));
+            });
+            cx.run_until_parked();
+            assert_eq!(SYSTEM.get(), wanted);
+            cx.update(|cx| {
+                assert_eq!(enabled(cx), Some(wanted));
+                assert!(!cx.global::<Status>().changing, "the next change can run");
+            });
+        }
+        assert_eq!(CHANGES.get(), 4);
+    }
+
+    #[gpui::test]
+    fn a_change_shows_at_once_and_then_what_the_system_made_of_it(cx: &mut TestAppContext) {
+        answer_with(|| false, cx);
+        cx.update(|cx| {
+            set(true, cx);
+            assert_eq!(enabled(cx), Some(true));
+        });
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(enabled(cx), Some(false)));
     }
 }

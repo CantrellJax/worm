@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 
-use super::naming::DEFAULT_TEMPLATE;
+use super::naming::default_template;
 use crate::store;
 
 pub const SECTION: &str = "screenshot_output";
@@ -190,7 +190,7 @@ impl Default for OutputSettings {
             scale_retina_to_1x: false,
             add_border: false,
             background_preset: None,
-            file_name_template: DEFAULT_TEMPLATE.to_string(),
+            file_name_template: default_template().to_string(),
             remove_illegal: true,
             use_utc: false,
             increment_start: 1,
@@ -367,7 +367,10 @@ mod tests {
         assert_eq!(settings, OutputSettings::default());
         assert_eq!(settings.export_path, None);
         assert_eq!(settings.file_format, FileFormat::Png);
-        assert_eq!(settings.file_name_template, "Cap %y-%m-%d at %H.%M.%S");
+        assert_eq!(
+            settings.file_name_template,
+            format!("{} %y-%m-%d at %H.%M.%S", fork_brand::APP_NAME)
+        );
         assert!(settings.remove_illegal);
         assert!(!settings.use_utc);
         assert!(!settings.ask_for_name);
@@ -440,7 +443,7 @@ mod tests {
         assert_eq!(settings.file_format, FileFormat::Png);
         assert_eq!(settings.jpeg_quality, MAX_JPEG_QUALITY);
         assert_eq!(settings.background_preset, None);
-        assert_eq!(settings.file_name_template, DEFAULT_TEMPLATE);
+        assert_eq!(settings.file_name_template, default_template());
         assert_eq!(settings.increment_next, 10);
         assert_eq!(settings.shutter_sound, ShutterSound::SystemDefault);
         assert!(settings.play_sounds);

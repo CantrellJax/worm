@@ -104,8 +104,13 @@ impl Journal {
         if request.topic.trim().is_empty() {
             return Err("Give this walk a topic.".into());
         }
-        fs::create_dir_all(request.directory.parent().ok_or("Invalid walk folder.")?)
-            .map_err(|e| e.to_string())?;
+        fs::create_dir_all(
+            request
+                .directory
+                .parent()
+                .ok_or("The walk recordings folder is unavailable.")?,
+        )
+        .map_err(|e| e.to_string())?;
         fs::create_dir(&request.directory).map_err(|e| e.to_string())?;
         #[cfg(unix)]
         {

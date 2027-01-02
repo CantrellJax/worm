@@ -87,6 +87,12 @@ pub fn read(id: &str) -> Option<Status> {
     read_in(&directory(), id)
 }
 
+/// Whether this walk is over already, as when it was stopped while it was still starting.
+pub fn ended(id: Option<&str>) -> bool {
+    id.and_then(read)
+        .is_some_and(|status| status.state.is_final())
+}
+
 /// The folder is the person's alone: requests to start walks are left in it.
 fn create_private(directory: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(directory)?;
@@ -149,6 +155,18 @@ impl Status {
         }
         self.updated_at_ms = now_millis();
         true
+    }
+
+    /// The recorder asks the person something before it can start; `None` once they answered.
+    pub fn asks(&mut self, question: Option<&str>) -> bool {
+        let step = match question {
+            Some(question) => format!(
+                "Waiting for your answer in {}: {question}",
+                fork_brand::APP_NAME
+            ),
+            None => "Starting the recording…".into(),
+        };
+        self.state == State::Starting && self.advance(State::Starting, &step, None)
     }
 
     pub fn fail(&mut self, error: &str) -> bool {
@@ -468,6 +486,25 @@ mod tests {
         assert_eq!(read_in(&dir, "abc"), Some(status));
         assert!(read_in(&dir, "../abc").is_none());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_caller_can_read_what_the_recorder_asks() {
+        let mut status = Status::starting("abc", Mode::Walk, "Pricing");
+        assert!(status.asks(Some("No microphone selected")));
+        assert_eq!(status.state, State::Starting);
+        assert_eq!(
+            status.step,
+            format!(
+                "Waiting for your answer in {}: No microphone selected",
+                fork_brand::APP_NAME
+            )
+        );
+        assert!(status.asks(None));
+        assert_eq!(status.step, "Starting the recording…");
+
+        assert!(status.fail("Stopped before it started."));
+        assert!(!status.asks(None), "a stopped walk stays stopped");
     }
 
     #[test]

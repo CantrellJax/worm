@@ -16,6 +16,7 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     Edit,
+    Play,
     OpenLink,
     #[cfg(target_os = "linux")]
     CopyLink,
@@ -52,12 +53,14 @@ impl Target {
     }
 }
 
-/// Matches the main window's old library cards: an instant recording opens
-/// its link or folder, and the recording being captured stays inert.
+/// Matches the main window's old library cards: an instant recording plays,
+/// or upstream opens its link or folder, and the recording being captured
+/// stays inert.
 pub fn primary(target: &Target, active: Option<&Path>) -> Option<Action> {
     match target {
         Target::Recording { item, .. } => match item.mode {
             RecordingMode::Studio => item.opens_editor(active).then_some(Action::Edit),
+            RecordingMode::Instant if library::ux_walk::plays(item) => Some(Action::Play),
             RecordingMode::Instant if item.sharing.is_some() => Some(Action::OpenLink),
             RecordingMode::Instant => Some(Action::OpenFolder),
         },
@@ -71,6 +74,9 @@ pub fn entries(target: &Target, active: Option<&Path>) -> Vec<Entry<Action>> {
         Target::Recording { item, in_progress } => {
             if item.opens_editor(active) {
                 entries.push(Entry::new(tr::settings::recordings::edit(), Action::Edit));
+            }
+            if library::ux_walk::plays(item) {
+                entries.push(Entry::new("Play video", Action::Play));
             }
             if item.sharing.is_some() {
                 entries.push(Entry::new(
@@ -177,6 +183,9 @@ pub fn run_plain(action: Action, target: Target, cx: &mut App) {
         (Action::Edit, Target::Screenshot(shot)) => {
             cx.defer(move |cx| app_windows::open_screenshot_editor(shot.path, cx));
         }
+        (Action::Play, Target::Recording { item, .. }) => {
+            library::ux_walk::play_instant_recording(&item.path, cx);
+        }
         (Action::OpenLink, Target::Recording { item, .. }) => {
             if let Some(url) = item.sharing {
                 crate::instant_integrity::open_link(&item.path, &url, cx);
@@ -261,7 +270,7 @@ fn save_screenshot(
 fn delete_recording(path: PathBuf, window: &mut Window, cx: &mut Context<LibraryWindow>) {
     cx.spawn_in(window, async move |_, cx| {
         if !crate::platform::confirm_dialog(
-            "Cap",
+            crate::menus::APP_NAME,
             tr::main::delete_recording_confirm(),
             tr::common::yes(),
             tr::common::no(),
@@ -297,7 +306,7 @@ fn delete_screenshot(bundle: PathBuf, window: &mut Window, cx: &mut Context<Libr
     let key = app_windows::screenshot_editor_key(&bundle);
     cx.spawn_in(window, async move |_, cx| {
         if !crate::platform::confirm_dialog(
-            "Cap",
+            crate::menus::APP_NAME,
             tr::main::delete_screenshot_confirm(),
             tr::common::yes(),
             tr::common::no(),
@@ -324,7 +333,7 @@ fn delete_screenshot(bundle: PathBuf, window: &mut Window, cx: &mut Context<Libr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::RecordingStatus;
+    use crate::{fork_policy::FORK, library::RecordingStatus};
 
     fn recording(mode: RecordingMode, sharing: Option<&str>, audio_only: bool) -> RecordingItem {
         RecordingItem {
@@ -370,12 +379,26 @@ mod tests {
             item: recording(RecordingMode::Instant, Some("https://cap.link/x"), false),
             in_progress: false,
         };
-        assert_eq!(primary(&shared, None), Some(Action::OpenLink));
+        let played = |upstream| Some(if FORK { Action::Play } else { upstream });
+        assert_eq!(primary(&shared, None), played(Action::OpenLink));
         let local = Target::Recording {
             item: recording(RecordingMode::Instant, None, false),
             in_progress: false,
         };
-        assert_eq!(primary(&local, None), Some(Action::OpenFolder));
+        assert_eq!(primary(&local, None), played(Action::OpenFolder));
+        assert_eq!(
+            actions(&entries(&local, None)).contains(&Some(Action::Play)),
+            FORK
+        );
+        let mut item = recording(RecordingMode::Instant, None, false);
+        item.status = RecordingStatus::Failed {
+            error: "No picture".into(),
+        };
+        let failed = Target::Recording {
+            item,
+            in_progress: false,
+        };
+        assert_eq!(primary(&failed, None), Some(Action::OpenFolder));
     }
 
     #[test]

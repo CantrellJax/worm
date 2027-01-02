@@ -94,12 +94,6 @@ pub(super) fn version_label() -> String {
     }
 }
 
-pub(super) fn opens_local(item: &RecordingItem) -> bool {
-    FORK && item.mode == RecordingMode::Instant
-        && !item.status.is_in_progress()
-        && item.status.error().is_none()
-}
-
 /// The walk a row is shown as, if any. An ordinary recording with notes is not one.
 fn shown_walk(item: &RecordingItem) -> Option<&crate::ux_walk_library::WalkSummary> {
     item.walk.as_ref().filter(|walk| !walk.notes)
@@ -163,8 +157,7 @@ pub(super) fn walk_status(item: &RecordingItem) -> Option<&'static str> {
 pub(crate) fn offers_notes(item: &RecordingItem) -> bool {
     FORK && cfg!(all(target_os = "macos", feature = "ux-walk"))
         && matches!(item.mode, RecordingMode::Studio | RecordingMode::Instant)
-        && !item.status.is_in_progress()
-        && item.status.error().is_none()
+        && library::ux_walk::finished(item)
         && item.walk.as_ref().is_none_or(|walk| {
             walk.notes
                 && (walk.status == crate::ux_walk_library::WalkStatus::Interrupted
@@ -271,7 +264,6 @@ impl SettingsWindow {
         &self,
         mut actions: Div,
         item: &RecordingItem,
-        unavailable: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         if !FORK {
@@ -279,6 +271,7 @@ impl SettingsWindow {
         }
         let mode = item.mode;
         let path = item.path.clone();
+        let unavailable = !library::ux_walk::finished(item);
         let busy = self.recordings.fork.busy(&path);
         if mode == RecordingMode::Instant {
             let play_path = path.clone();
@@ -356,14 +349,7 @@ impl SettingsWindow {
             let task_path = path.clone();
             let Ok(task) = cx.update(|_, cx| gpui_tokio::Tokio::spawn(cx, async move {
                 if revoke {
-                    let client = cap_cloud_sharing::SharingClient::configured()?;
-                    let mut meta = cap_project::RecordingMeta::load_for_project(&task_path).map_err(|_| "Could not read this recording.")?;
-                    let sharing = meta.sharing.as_ref().ok_or("This recording has no sharing link.")?;
-                    cap_cloud_sharing::validate_configured_link(&sharing.link)?;
-                    client.revoke(&sharing.id).await?;
-                    meta.sharing = None;
-                    meta.save_for_project().map_err(|_| "Link revoked, but its local metadata could not be updated.")?;
-                    Ok(None)
+                    crate::fork_sharing::revoke_recording(task_path).await.map(|()| None)
                 } else {
                     match crate::upload::upload_exported_video(task_path, None, |_| {}, Arc::new(std::sync::atomic::AtomicBool::new(false))).await? {
                         crate::upload::UploadResult::Success(link) => Ok(Some(link)),

@@ -590,7 +590,16 @@ fn create_temp(tmp: &Path, private: bool) -> io::Result<fs::File> {
 }
 
 pub fn load_settings() -> MeetingSettings {
-    settings_in(&meetings_dir())
+    offered(settings_in(&meetings_dir()), crate::fork_policy::NOTES)
+}
+
+/// The built-in words only reach Notes transcripts, so without Notes they
+/// are not shown.
+pub(crate) fn offered(mut settings: MeetingSettings, notes: bool) -> MeetingSettings {
+    if !notes {
+        settings.transcription.drop_builtins();
+    }
+    settings
 }
 
 /// The meetings settings saved in `dir`. Until a dictionary is saved, the

@@ -85,18 +85,6 @@ pub fn is_owned_link(link: &str) -> bool {
     })
 }
 
-pub fn validate_configured_link(link: &str) -> Result<(), String> {
-    let settings = load()?;
-    let configured = endpoint(&settings.endpoint)?;
-    let url = Url::parse(link).map_err(|_| "Invalid sharing link.")?;
-    if !is_owned_link(link) || url.origin() != configured.origin() {
-        return Err(
-            "Select the server that owns this link in Sharing settings before revoking it.".into(),
-        );
-    }
-    Ok(())
-}
-
 pub fn save(settings: &Settings) -> Result<(), String> {
     if settings.enabled || settings.backup_enabled || !settings.endpoint.trim().is_empty() {
         endpoint(&settings.endpoint)?;
@@ -215,7 +203,7 @@ impl SharingClient {
         Self::with_credentials(settings, token)
     }
 
-    fn with_credentials(settings: Settings, token: String) -> Result<Self, String> {
+    pub fn with_credentials(settings: Settings, token: String) -> Result<Self, String> {
         let base = endpoint(&settings.endpoint)?;
         let http = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -376,6 +364,11 @@ impl SharingClient {
             let _ = self.revoke(&prepared.id).await;
         }
         result
+    }
+
+    /// Whether this link came from the server this client talks to.
+    pub fn owns(&self, link: &str) -> bool {
+        is_owned_link(link) && Url::parse(link).is_ok_and(|url| url.origin() == self.base.origin())
     }
 
     pub async fn revoke(&self, id: &str) -> Result<(), String> {

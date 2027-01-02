@@ -392,7 +392,7 @@ impl SettingsWindow {
         self.output.fade = None;
         if commit {
             let template = if sheet.edit.text.trim().is_empty() {
-                naming::DEFAULT_TEMPLATE.to_string()
+                naming::default_template().to_string()
             } else {
                 sheet.edit.text
             };

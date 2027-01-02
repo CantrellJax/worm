@@ -62,6 +62,8 @@ pub struct ScreenshotToolWindow {
     /// Whether finishing takes ⇧⌘3 and ⇧⌘4. The settings notice opens the
     /// card only to turn the macOS keys off, so it leaves bindings be.
     assigns: bool,
+    /// The card was sized for the Open at login row.
+    login_row: bool,
     /// Use Cap was pressed while macOS still had the keys: the pane is open,
     /// and the card finishes by itself once they are free.
     waiting: bool,
@@ -76,7 +78,7 @@ pub struct ScreenshotToolWindow {
 /// Open the card, or bring an open one forward. The task ends when the flow
 /// is over, so a caller can re-read the shortcuts.
 pub fn open(page: Page, assigns: bool, cx: &mut App) -> Task<()> {
-    let login_row = assigns && crate::login_item::offer_box();
+    let login_row = assigns && crate::login_item::offer_box(cx);
     if login_row {
         crate::login_item::show_choice();
     }
@@ -88,9 +90,10 @@ pub fn open(page: Page, assigns: bool, cx: &mut App) -> Task<()> {
             .update(cx, |view, window, cx| {
                 // The setup flow adds the Open at login row to a card opened
                 // only to turn the macOS keys off: make room for it.
-                if login_row && !view.assigns {
+                if login_row && !view.login_row {
                     let height = window.viewport_size().height + px(LOGIN_ROW);
                     window.resize(size(px(WIDTH), height));
+                    view.login_row = true;
                 }
                 view.assigns |= assigns;
                 view.closed.push(closed.clone());
@@ -123,7 +126,9 @@ pub fn open(page: Page, assigns: bool, cx: &mut App) -> Task<()> {
             is_minimizable: true,
             ..Default::default()
         },
-        move |window, cx| cx.new(|cx| ScreenshotToolWindow::new(page, assigns, closed, window, cx)),
+        move |window, cx| {
+            cx.new(|cx| ScreenshotToolWindow::new(page, assigns, login_row, closed, window, cx))
+        },
     );
     match handle {
         Ok(handle) => {
@@ -199,6 +204,7 @@ impl ScreenshotToolWindow {
     fn new(
         page: Page,
         assigns: bool,
+        login_row: bool,
         closed: flume::Sender<()>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -258,6 +264,7 @@ impl ScreenshotToolWindow {
             focus: cx.focus_handle(),
             checking: false,
             assigns,
+            login_row,
             waiting: false,
             free_since: None,
             keys_free: None,
@@ -632,7 +639,7 @@ impl Render for ScreenshotToolWindow {
             .child(shortcuts)
             .child(screen)
             .children(
-                (self.assigns && crate::login_item::offer_box())
+                (self.login_row && crate::login_item::offer_box(cx))
                     .then(|| self.open_at_login_box(cx)),
             )
             .child(
