@@ -51,8 +51,14 @@ switch (noun + " " + verb) {
 	case "issue edit": Object.assign(issue(), { title: options.title, body: options.body }); break;
 	case "issue comment": issue().comments.push(options.body); break;
 	case "issue close": issue().open = false; issue().comments.push(options.comment); break;
-	case "pr list": first(state.prs); break;
-	case "pr create": state.prs.push({ number: 100 + state.prs.length, open: true, ...options }); break;
+	case "pr list": first(options.jq.includes("select(.isCrossRepository | not)") ? state.prs.filter((each) => !each.fork) : state.prs); break;
+	case "pr create": state.prs.push({ number: 100 + state.prs.length, open: true, createdAt: Date.now(), ...options }); break;
+	case "pr view": {
+		if (options.json !== "createdAt" || !options.jq.includes("/ 86400 | floor")) process.exit(1);
+		const pr = state.prs.find((each) => each.number === Number(positional[0]));
+		console.log(Math.floor((Date.now() - pr.createdAt) / 86400e3));
+		break;
+	}
 	default: console.error("unexpected gh " + noun + " " + verb); process.exit(1);
 }
 fs.writeFileSync(file, JSON.stringify(state));
@@ -255,6 +261,7 @@ function fixture(t) {
 				);
 			}
 			passed(fetch());
+			rmSync(env.GITHUB_OUTPUT, { force: true });
 			return step("publish", commits);
 		},
 		run() {
@@ -263,6 +270,28 @@ function fixture(t) {
 			return passed(this.publish(commits));
 		},
 		branch: () => git(fork, "ls-remote", "origin", SYNC_REF),
+		// Lets the open pull request have waited this many days.
+		waited(days) {
+			const now = state();
+			now.prs.find((each) => !each.fork).createdAt =
+				Date.now() - days * 86400e3 - 1000;
+			writeFileSync(stateFile, JSON.stringify(now));
+		},
+		strangersPullRequest() {
+			const now = state();
+			now.prs.unshift({
+				number: 999,
+				open: true,
+				fork: true,
+				createdAt: Date.now(),
+			});
+			writeFileSync(stateFile, JSON.stringify(now));
+		},
+		// What the last publish told the workflow.
+		outputs: () =>
+			existsSync(env.GITHUB_OUTPUT)
+				? readFileSync(env.GITHUB_OUTPUT, "utf8")
+				: "",
 	};
 }
 
@@ -275,9 +304,15 @@ test("a conflict opens one issue, updates it, and closes it once the merge lands
 	assert.match(issue.body, /- `shared\.txt`/);
 	assert.doesNotMatch(issue.body, /Cargo\.lock/);
 	assert.equal(f.branch(), "");
+	assert.equal(f.outputs(), "needs_person=true\n");
 
 	f.advance({ "later.txt": "upstream\n" });
 	f.run();
+	assert.equal(
+		f.outputs(),
+		"needs_person=true\n",
+		"every run says so until the merge lands",
+	);
 	[issue, ...others] = f.state().issues;
 	assert.deepEqual(others, []);
 	assert.match(issue.body, /\(3 commits behind\)|\(2 commits behind\)/);
@@ -312,6 +347,7 @@ test("a conflict opens one issue, updates it, and closes it once the merge lands
 	f.git(f.fork, "push", "-q", "origin", "main");
 	assert.match(f.run(), /already contains/);
 	assert.equal(f.state().issues[0].open, false);
+	assert.equal(f.outputs(), "");
 });
 
 test("a clean merge is proposed with lockfiles regenerated and workflows left out", (t) => {
@@ -351,7 +387,7 @@ test("a clean merge is proposed with lockfiles regenerated and workflows left ou
 		f.git(f.fork, "ls-tree", "--name-only", head, ".github/workflows/"),
 		".github/workflows/kept.yml",
 	);
-	assert.match(readFileSync(f.env.GITHUB_OUTPUT, "utf8"), /pushed=true/);
+	assert.equal(f.outputs(), "pushed=true\n");
 });
 
 test("workflows with non-ASCII names are left out like any other", (t) => {
@@ -394,6 +430,58 @@ test("commits a person added to an open pull request are left alone", (t) => {
 	f.advance({ "newer.txt": "upstream\n" });
 	assert.match(f.run(), /leaving upkeep\/cap-upstream alone/);
 	assert.equal(f.branch(), held);
+	assert.equal(f.outputs(), "");
+	f.waited(7);
+	f.run();
+	assert.equal(f.outputs(), "needs_person=true\n");
+});
+
+test("a run needs a person while a reported failure is open, whoever is on the branch", (t) => {
+	const f = fixture(t);
+	f.advance({ "new.txt": "upstream\n" });
+	f.run();
+	f.advance({
+		"scripts/fork-branding.test.mjs": "throw new Error('a name escaped');\n",
+	});
+	f.run();
+	assert.equal(f.state().issues[0].open, true);
+	f.git(f.fork, "fetch", "-q", "origin", SYNC_REF);
+	f.git(f.fork, "checkout", "-q", "-B", "fix", "FETCH_HEAD");
+	f.commit(f.fork, { "fix.txt": "half a fix\n" }, "a fix", "A Person");
+	f.git(f.fork, "push", "-q", "origin", "HEAD:upkeep/cap-upstream");
+	assert.match(f.run(), /leaving upkeep\/cap-upstream alone/);
+	assert.equal(f.state().issues[0].open, true);
+	assert.equal(f.outputs(), "needs_person=true\n");
+});
+
+test("a clean merge nobody reviews needs a person after a week, and is still kept current", (t) => {
+	const f = fixture(t);
+	f.advance({ "new.txt": "upstream\n" });
+	f.run();
+	const before = f.branch();
+	f.advance({ "newer.txt": "upstream\n" });
+	f.waited(6);
+	f.run();
+	assert.equal(f.outputs(), "pushed=true\n");
+	assert.notEqual(f.branch(), before);
+	f.waited(7);
+	f.strangersPullRequest();
+	assert.match(f.run(), /#100 has waited 7 days/);
+	assert.equal(f.outputs(), "needs_person=true\npushed=true\n");
+	assert.deepEqual(f.state().issues, []);
+});
+
+test("a conflicted file's name cannot give the runner a command", (t) => {
+	const f = fixture(t);
+	const name = "::add-mask::true";
+	f.commit(f.fork, { [name]: "fork\n" }, "fork adds it");
+	f.git(f.fork, "push", "-q", "origin", "main");
+	f.advance({ [name]: "upstream\n" });
+	const commits = f.commits();
+	const logs = f.merge(commits) + f.publish(commits).stdout;
+	assert.doesNotMatch(logs, /^\s*::add-mask/m);
+	assert.ok(f.state().issues[0].body.includes(`- \`${name}\``));
+	assert.equal(f.outputs(), "needs_person=true\n");
 });
 
 test("a failing branding guard is reported and nothing is pushed", (t) => {
@@ -406,6 +494,7 @@ test("a failing branding guard is reported and nothing is pushed", (t) => {
 	assert.match(issue.title, /a check fails/);
 	assert.match(issue.body, /a name escaped/);
 	assert.equal(f.branch(), "");
+	assert.equal(f.outputs(), "needs_person=true\n");
 });
 
 test("a check's log cannot leave its code block", (t) => {
@@ -687,6 +776,26 @@ test("the workflow lets upstream's code write nothing and hand over two files on
 	]);
 	assert.doesNotMatch(job("publish"), /rustup|cargo|node /);
 	assert.deepEqual(permissions("dispatch"), ["actions: write"]);
+
+	assert.match(
+		job("publish"),
+		/ {8}id: proposal\n(?: {8}.*\n)* {8}run: scripts\/upstream-sync\.sh publish /,
+	);
+	for (const output of ["pushed", "needs_person"]) {
+		assert.ok(
+			job("publish").includes(
+				`\n      ${output}: \${{ steps.proposal.outputs.${output} }}\n`,
+			),
+			output,
+		);
+	}
+	assert.match(
+		job("verdict"),
+		/^verdict:\n {4}needs: publish\n {4}if: needs\.publish\.outputs\.needs_person == 'true'\n/,
+	);
+	assert.match(job("verdict"), /^ {4}permissions: \{\}\n/m);
+	assert.match(job("verdict"), /\n {10}exit 1\n$/);
+	assert.doesNotMatch(workflow, /continue-on-error/);
 	assert.doesNotMatch(
 		workflow,
 		/download-artifact|needs\.merge|artifact-id|actions\/cache/,

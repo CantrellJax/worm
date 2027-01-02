@@ -11,7 +11,8 @@
 #                                 issue, or updates the one that is open. Otherwise checks that the
 #                                 bundle is the planned merge of the two expected commits, commits
 #                                 its files itself and pushes that, and opens the pull request if
-#                                 none is open.
+#                                 none is open. Sets the output needs_person while the issue is open
+#                                 or the pull request has waited REVIEW_DAYS.
 #   upstream-sync.sh              Only says what it would do.
 #
 # Lockfiles are regenerated, never merged by hand. Workflows this fork removed stay removed, and
@@ -24,6 +25,7 @@ UPSTREAM_URL="${UPSTREAM_URL:-https://github.com/CapSoftware/Cap.git}"
 BASE="${BASE_BRANCH:-main}"
 SYNC_BRANCH="${SYNC_BRANCH:-upkeep/cap-upstream}"
 LABEL="upstream-conflict"
+REVIEW_DAYS=7
 BOT_NAME="github-actions[bot]"
 BOT_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
 ZIP_LIMIT=$((40 * 1024 * 1024))
@@ -71,6 +73,13 @@ open_issue() {
 	gh issue list --label "$LABEL" --state open --json number --jq '.[0].number // empty'
 }
 
+# Makes the workflow fail, since a run that passes is one nobody looks at.
+needs_person() {
+	if [ -n "${GITHUB_OUTPUT:-}" ]; then
+		echo "needs_person=true" >>"$GITHUB_OUTPUT"
+	fi
+}
+
 # One issue for whatever the sync needs a person for. Its body always holds the latest report; a
 # comment, which notifies, is added only when $3, the reason without the upstream commit, changes.
 report() {
@@ -81,6 +90,7 @@ report() {
 		printf 'would report "%s"\n%s\n' "$title" "$2"
 		return
 	fi
+	needs_person
 	gh label create "$LABEL" --color B60205 --description "The upstream merge needs a person" >/dev/null 2>&1 || true
 	issue="$(open_issue)"
 	if [ -z "$issue" ]; then
@@ -174,8 +184,9 @@ person_conflicts=""
 person_conflicts="${person_conflicts%$'\n'}"
 if [ -n "$person_conflicts" ]; then
 	count="$(printf '%s\n' "$person_conflicts" | wc -l | tr -d ' ')"
+	# Their names go to the issue, never to the log on a line of their own: upstream chose them, and the
+	# runner obeys a line like ::add-mask::, which could hide the needs_person output.
 	echo "::warning::Merging upstream $short conflicts in $count file(s)."
-	printf '%s\n' "$person_conflicts"
 	report "Upstream merge needs a person: $count conflicted file(s)" \
 		"$(printf 'Merging upstream %s into `%s` (%s commits behind) conflicts in:\n\n%s\n\nMerge by hand as UPSTREAM-DEVELOPMENT.md describes. This issue is updated by each run and closes itself once the merge is clean or lands.' \
 			"$short" "$BASE" "$behind" "$(printf '%s\n' "$person_conflicts" | listed)")" \
@@ -238,12 +249,24 @@ case "$branch_status" in
 	exit 1
 	;;
 esac
-open_pr="$(gh pr list --head "$SYNC_BRANCH" --base "$BASE" --state open --json number --jq '.[0].number // empty')"
+# Anyone's fork can hold a branch of this name.
+open_pr="$(gh pr list --head "$SYNC_BRANCH" --base "$BASE" --state open --json number,isCrossRepository \
+	--jq 'map(select(.isCrossRepository | not))[0].number // empty')"
+if [ -n "$open_pr" ]; then
+	waited="$(gh pr view "$open_pr" --json createdAt --jq '(now - (.createdAt | fromdateiso8601)) / 86400 | floor')"
+	if [ "$waited" -ge "$REVIEW_DAYS" ]; then
+		echo "::warning::#$open_pr has waited $waited days for a person to review and merge it."
+		needs_person
+	fi
+fi
 if [ -n "$sync_sha" ] && [ -n "$open_pr" ]; then
 	by_hand="$(git log --format='%h %cn' "$sync_sha" "^origin/$BASE" "^$upstream" | grep -vF " $BOT_NAME" || true)"
 	if [ -n "$by_hand" ]; then
 		echo "#$open_pr holds commits this job did not make; leaving $SYNC_BRANCH alone."
 		printf '%s\n' "$by_hand"
+		if [ -n "$(open_issue)" ]; then
+			needs_person
+		fi
 		exit 0
 	fi
 fi

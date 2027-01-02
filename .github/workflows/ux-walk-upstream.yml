@@ -93,6 +93,7 @@ jobs:
       actions: read
     outputs:
       pushed: ${{ steps.proposal.outputs.pushed }}
+      needs_person: ${{ steps.proposal.outputs.needs_person }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -123,3 +124,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run ux-walk-check.yml --repo "$GITHUB_REPOSITORY" --ref upkeep/cap-upstream
+  # A job of its own, so the issue, the branch and its checks are in place before this run fails.
+  verdict:
+    needs: publish
+    if: needs.publish.outputs.needs_person == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail while the merge needs a person
+        run: |
+          echo "::error::The upstream merge needs a person: see the open issue labelled upstream-conflict, or else the pull request from upkeep/cap-upstream that waits for a review."
+          exit 1
