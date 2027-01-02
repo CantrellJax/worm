@@ -132,6 +132,23 @@ mod tests {
     }
 
     #[test]
+    fn notes_are_not_offered_between_stop_and_their_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("Standup.cap");
+        std::fs::create_dir(&project).unwrap();
+        let (hold, journal) = notes::begin(request(root.path().join("notes")), &project, 1);
+        let mut journal = journal.unwrap();
+        let status = |journal: &crate::ux_walk_journal::Journal| {
+            let walk = crate::ux_walk_library::read_summary(&journal.file()).unwrap();
+            notes_state(walk, &project).status
+        };
+        assert_eq!(status(&journal), WalkStatus::Recording);
+        journal.complete(1_000).unwrap();
+        assert_ne!(status(&journal), WalkStatus::Recording);
+        drop(hold);
+    }
+
+    #[test]
     fn notes_are_offered_again_while_only_they_can_clear_the_mark() {
         let root = tempfile::tempdir().unwrap();
         let project = root.path().join("Standup.cap");

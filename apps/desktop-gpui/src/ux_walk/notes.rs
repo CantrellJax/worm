@@ -35,8 +35,29 @@ pub fn request(topic: &str) -> Result<Request, String> {
     Ok(request)
 }
 
-pub fn start_request() -> Result<Request, String> {
-    request(TOPIC)
+/// The notes request for a recording that is about to start. Without a notes folder it names
+/// none and comes with the reason: the recording is made, and marked as one whose notes are
+/// missing (`begin`).
+pub fn start_request() -> (Request, Option<String>) {
+    or_without_folder(request(TOPIC))
+}
+
+fn or_without_folder(request: Result<Request, String>) -> (Request, Option<String>) {
+    match request {
+        Ok(request) => (request, None),
+        Err(error) => (
+            Request {
+                directory: PathBuf::new(),
+                topic: TOPIC.into(),
+                url: String::new(),
+                speakers: Vec::new(),
+                kind: Kind::Notes,
+                project: None,
+                external: None,
+            },
+            Some(error),
+        ),
+    }
 }
 
 /// The recording's own name, the topic its notes are filed under.
@@ -113,7 +134,7 @@ pub fn begin(
     project: &Path,
     started_at_ms: u64,
 ) -> (NotesHold, Result<Journal, String>) {
-    let hold = crate::automation::hold_for_recording(project, &journal_id(&request.directory));
+    let hold = crate::automation::hold_for_notes(project, &journal_id(&request.directory));
     let journal = Journal::begin(request, project.to_path_buf(), started_at_ms);
     (hold, journal)
 }
@@ -174,9 +195,10 @@ pub(crate) fn process_with(
 fn copy_then(
     file: &Path,
     command: &str,
-    hold: NotesHold,
+    mut hold: NotesHold,
     engine: impl Fn(&str, &Path) -> Result<String, String>,
 ) -> Result<(), String> {
+    hold.mark();
     engine("snapshot", file)?;
     hold.copied();
     engine(command, file).map(|_| ())
@@ -260,6 +282,39 @@ mod tests {
         .unwrap();
         assert_eq!(named(request, &project).topic, "Standup 4 Nov");
         std::fs::remove_dir_all(&project).unwrap();
+    }
+
+    #[test]
+    fn a_recording_is_marked_before_its_notes_journal_exists() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("Standup.cap");
+        std::fs::create_dir(&project).unwrap();
+        let (mut request, _) = or_without_folder(Err("No folder".into()));
+        // A journal in the mark's place can be made only while the mark is not there.
+        request.directory = project.join(".notes-not-copied/notes");
+        let (_hold, journal) = begin(request, &project, 1);
+        assert!(journal.is_err(), "the app can crash between the two");
+    }
+
+    #[test]
+    fn a_recording_that_wants_notes_without_a_notes_folder_is_marked() {
+        use crate::automation::{notes_copy_missing, tests::restart_for_notes};
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("Standup.cap");
+        std::fs::create_dir(&project).unwrap();
+        let (request, reason) = or_without_folder(Err("No folder".into()));
+        assert_eq!(reason.as_deref(), Some("No folder"));
+        let (hold, journal) = begin(named(request, &project), &project, 1);
+        assert_eq!(
+            journal.unwrap_err(),
+            "The walk recordings folder is unavailable."
+        );
+        drop(hold);
+        restart_for_notes(&project);
+        assert!(notes_copy_missing(&project));
+
+        crate::automation::hold_for_notes(&project, "made-again").copied();
+        assert!(!notes_copy_missing(&project));
     }
 
     /// A finished notes journal for a recording whose copy failed before.

@@ -835,10 +835,9 @@ async fn delete_waits_for_notes_and_keeps_a_recording_they_could_not_copy() {
     );
 
     hold_for_notes(&project, "notes-1").copied();
-    let _live = crate::library::RecordingInProgress::begin(&project);
     assert_eq!(
-        host.delete_local_files(&ctx).await,
-        Err(tr::dialog::delete_recording::recording_active().to_string()),
+        delete_past_notes(&project).await,
+        notes_let_go(),
         "a later copy lets the rule go on"
     );
 }
@@ -849,8 +848,9 @@ async fn a_recording_that_wants_notes_is_kept_from_its_first_moment() {
     let project = recording_project(root.path());
     let other = root.path().join("other.cap");
     std::fs::create_dir(&other).unwrap();
-    let _other = hold_for_recording(&other, "other");
-    let mut hold = hold_for_recording(&project, "notes-1");
+    let running = crate::library::RecordingInProgress::begin(&project);
+    let _other = hold_for_notes(&other, "other");
+    let hold = hold_for_notes(&project, "notes-1");
     assert!(project.join(NOTES_MARK).is_file());
     let ctx = TriggerContext::new().with_project_path(project.clone());
     let host = GpuiAutomationHost::default();
@@ -860,7 +860,7 @@ async fn a_recording_that_wants_notes_is_kept_from_its_first_moment() {
         "a rule does not wait for the recording to end and then delete it"
     );
 
-    hold.stopped();
+    drop(running);
     let mut deletion = std::pin::pin!(host.delete_local_files(&ctx));
     assert!(futures_util::poll!(&mut deletion).is_pending());
     drop(hold);
@@ -871,12 +871,12 @@ async fn a_recording_that_wants_notes_is_kept_from_its_first_moment() {
 fn the_mark_is_there_at_once_and_synced_on_another_thread() {
     let root = tempfile::tempdir().unwrap();
     let project = recording_project(root.path());
-    let mut hold = hold_for_recording(&project, "notes-1");
+    let mut hold = hold_for_notes(&project, "notes-1");
     assert_eq!(
         std::fs::read_to_string(project.join(NOTES_MARK)).unwrap(),
         "notes-1\n"
     );
-    hold.stopped();
+    hold.mark();
     drop(hold);
     assert_eq!(NOTES_MARK_SYNCS.with(std::cell::Cell::get), 0);
 }
@@ -885,14 +885,14 @@ fn the_mark_is_there_at_once_and_synced_on_another_thread() {
 async fn a_crash_while_recording_keeps_the_recording() {
     let root = tempfile::tempdir().unwrap();
     let project = recording_project(root.path());
-    std::mem::forget(hold_for_recording(&project, "notes-1"));
+    std::mem::forget(hold_for_notes(&project, "notes-1"));
     restart_for_notes(&project);
     assert_eq!(delete_past_notes(&project).await, notes_kept());
 }
 
 #[cfg(unix)]
 #[test]
-fn a_mark_the_folder_could_not_take_is_saved_at_stop() {
+fn a_mark_the_folder_could_not_take_is_saved_before_the_copy() {
     use std::os::unix::fs::PermissionsExt as _;
     let root = tempfile::tempdir().unwrap();
     let project = recording_project(root.path());
@@ -900,27 +900,46 @@ fn a_mark_the_folder_could_not_take_is_saved_at_stop() {
         std::fs::set_permissions(&project, std::fs::Permissions::from_mode(mode)).unwrap();
     };
     allow(0o500);
-    let mut hold = hold_for_recording(&project, "notes-1");
+    let hold = hold_for_notes(&project, "notes-1");
     assert!(!project.join(NOTES_MARK).exists());
     assert!(notes_copy_missing(&project), "the running app knows");
     allow(0o700);
-    hold.stopped();
-    std::mem::forget(hold);
-    restart_for_notes(&project);
-    assert!(notes_copy_missing(&project));
+    let copied = crate::ux_walk::notes::process_with(Path::new("notes"), hold, |_, _| {
+        assert!(
+            project.join(NOTES_MARK).is_file(),
+            "the app can crash while it copies"
+        );
+        Err("no space left".into())
+    });
+    assert!(copied.is_err());
+}
+
+#[test]
+fn a_recording_can_start_while_the_disk_of_another_answers() {
+    let root = tempfile::tempdir().unwrap();
+    let project = recording_project(root.path());
+    let other = root.path().join("other.cap");
+    std::fs::create_dir(&other).unwrap();
+    assert!(!notes_copy_missing_with(&project, |_| {
+        let (started, start) = std::sync::mpsc::channel();
+        std::thread::spawn(move || started.send(hold_for_notes(&other, "other")));
+        start
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the other recording waits");
+        Err(std::io::ErrorKind::NotFound.into())
+    }));
 }
 
 /// What the app knows about the recording's notes after it quit and started again.
 pub(crate) fn restart_for_notes(project: &Path) {
     let key = hold_key(project);
     notes_copies().lock().remove(&key);
-    notes_recordings().lock().remove(&key);
     notes_not_copied().remove(&key);
 }
 
 /// A rule that gets past the notes check stops at the next one, so nothing is deleted.
 pub(crate) async fn delete_past_notes(project: &Path) -> Result<(), String> {
-    let _live = crate::library::RecordingInProgress::begin(project);
+    let _editor = crate::library::ProjectOpenInEditor::begin(project).unwrap();
     GpuiAutomationHost::default()
         .delete_local_files(&TriggerContext::new().with_project_path(project.to_path_buf()))
         .await
@@ -931,7 +950,7 @@ pub(crate) fn notes_kept() -> Result<(), String> {
 }
 
 pub(crate) fn notes_let_go() -> Result<(), String> {
-    Err(tr::dialog::delete_recording::recording_active().to_string())
+    Err(tr::dialog::delete_recording::open_in_editor().to_string())
 }
 
 #[tokio::test]

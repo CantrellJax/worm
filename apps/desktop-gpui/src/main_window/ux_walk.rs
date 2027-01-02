@@ -981,7 +981,8 @@ impl MainWindow {
     }
 
     /// The notes request riding on an ordinary recording, when its switch is on. A notes
-    /// folder that cannot be prepared never stops the recording; it records without notes.
+    /// folder that cannot be prepared never stops the recording; it records without notes, and
+    /// no rule deletes it.
     fn notes_start_request(
         &mut self,
         editor_flow: bool,
@@ -996,16 +997,12 @@ impl MainWindow {
         }
         // The flip covers this one recording; the next one starts from the default again.
         self.walk.notes_choice = None;
-        match notes::start_request() {
-            Ok(mut request) => {
-                request.project = self.walk.project.clone();
-                Some(request)
-            }
-            Err(error) => {
-                self.walk.notice = Some(format!("Recording without notes: {error}"));
-                None
-            }
+        let (mut request, missing) = notes::start_request();
+        request.project = self.walk.project.clone();
+        if let Some(error) = missing {
+            self.walk.notice = Some(format!("Recording without notes: {error}"));
         }
+        Some(request)
     }
 
     pub(super) fn ux_walk_start_request(
