@@ -10,7 +10,7 @@ instead of on users' machines. Run it by hand; no workflow runs it any more.
 | `hyprland` | Arch, Hyprland on vkms, waybar tray, xdg-desktop-portal-hyprland | Omarchy users: the portal refuses host apps ("An app id is required"), tray Stop control, no configure after a remap |
 | `kde` | Arch, KWin 6 on its virtual backend, plasmashell tray, xdg-desktop-portal-kde | Plasma users: the screen-share dialog (its screens are buttons), the tray Stop control with `LAUNCH=dock`. Needs a DRM render node (`modprobe vgem`): KWin streams screens only when it composites with OpenGL, so it does not run on CI's runners. KWin's virtual backend takes no injected keys, so a shell launch's Stop shortcut is approved (`APPROVE_SHORTCUT_AFTER`) but not pressed |
 | `sway` | Arch on vkms | Exploration only. Its portal needs a render node that vkms lacks. |
-| `niri` | Arch on vkms | The test image lets niri 26.04 use software rendering and waits for the frame to finish when EGL cannot export a fence. This prevents PipeWire from receiving incomplete frames. |
+| `niri` | Arch on vkms | The test image (`niri-image/`) lets niri 26.04 use software rendering and waits for the frame to finish when EGL cannot export a fence. This prevents PipeWire from receiving incomplete frames. |
 
 Each run (`run-desktop.sh <desktop> <package> <out-dir> [KEY=VALUE...]`):
 
@@ -117,8 +117,8 @@ real login activates.
   override-redirect window, which no window manager moves. It checks the
   camera track is 1280x720 and as long as the display track, about five
   seconds, and fails if any result is missing. It
-  needs root for modprobe, and runs in the Hyprland job, whose hosted runner
-  can build the module.
+  needs root for modprobe, and runs in the niri job, whose hosted runner can
+  build the module.
 - `x11-capture.sh <cap-gpui> <ffmpeg lib dir> <out-dir>` records the display,
   an area and another app's window on Xvfb (MIT-SHM capture, no portal),
   pressing the Stop shortcut with real X input where Cap waits for it, records

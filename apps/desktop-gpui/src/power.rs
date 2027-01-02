@@ -797,12 +797,43 @@ mod linux {
     }
 }
 
+/// Work someone waits for: an export, an import, an upload, a transcription, a
+/// recording. With its windows hidden or covered macOS moves a quiet app to the
+/// slow cores after about 45 seconds, unless the app says that it works. It
+/// ends when dropped, so after an error or a cancel too, and macOS ends it
+/// when Cap quits. Each one counts for itself.
+pub(crate) struct Busy {
+    #[cfg(target_os = "macos")]
+    _activity: macos::Activity,
+}
+
+impl Busy {
+    pub(crate) fn begin(reason: &str) -> Self {
+        #[cfg(not(target_os = "macos"))]
+        let _ = reason;
+        Self {
+            #[cfg(target_os = "macos")]
+            _activity: macos::Activity::working(reason),
+        }
+    }
+
+    /// For work that may wait for the network for hours: idle sleep stays as it is.
+    pub(crate) fn begin_letting_sleep(reason: &str) -> Self {
+        #[cfg(not(target_os = "macos"))]
+        let _ = reason;
+        Self {
+            #[cfg(target_os = "macos")]
+            _activity: macos::Activity::letting_sleep(reason),
+        }
+    }
+}
+
 /// Keeps the computer out of idle sleep while it lives, the display free to
 /// sleep: a meeting in a room has no one at the keyboard, and a call app's
 /// own hold ends with its call. Released when dropped.
 pub struct StayAwake {
     #[cfg(target_os = "macos")]
-    assertion: Option<u32>,
+    _busy: Busy,
     #[cfg(windows)]
     held: bool,
     #[cfg(target_os = "linux")]
@@ -814,8 +845,9 @@ impl StayAwake {
         #[cfg(target_os = "macos")]
         {
             let _ = cx;
-            let assertion = macos::hold_system_awake(reason);
-            Self { assertion }
+            Self {
+                _busy: Busy::begin(reason),
+            }
         }
         #[cfg(windows)]
         {
@@ -859,12 +891,9 @@ impl StayAwake {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 impl Drop for StayAwake {
     fn drop(&mut self) {
-        #[cfg(target_os = "macos")]
-        if let Some(id) = self.assertion.take() {
-            macos::release(id);
-        }
         #[cfg(windows)]
         if std::mem::take(&mut self.held) {
             use windows_sys::Win32::System::Power::{ES_CONTINUOUS, SetThreadExecutionState};
@@ -887,9 +916,13 @@ mod macos {
     use core_foundation::{
         base::TCFType,
         runloop::{CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes},
-        string::{CFString, CFStringRef},
     };
     use gpui::{App, AppContext as _, Global};
+    use objc2::{
+        rc::Retained,
+        runtime::{NSObjectProtocol, ProtocolObject},
+    };
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
 
     use super::holds_off_idle_sleep;
     use crate::session::RecordingSession;
@@ -905,7 +938,6 @@ mod macos {
     const CAN_SYSTEM_SLEEP: u32 = 0xE000_0270;
     const SYSTEM_WILL_SLEEP: u32 = 0xE000_0280;
     const SYSTEM_HAS_POWERED_ON: u32 = 0xE000_0300;
-    const ASSERTION_LEVEL_ON: u32 = 255;
 
     #[link(name = "IOKit", kind = "framework")]
     unsafe extern "C" {
@@ -919,13 +951,6 @@ mod macos {
             port: IoNotificationPortRef,
         ) -> core_foundation::runloop::CFRunLoopSourceRef;
         fn IOAllowPowerChange(kernel_port: IoConnect, notification: isize) -> i32;
-        fn IOPMAssertionCreateWithName(
-            assertion_type: CFStringRef,
-            level: u32,
-            name: CFStringRef,
-            assertion: *mut u32,
-        ) -> i32;
-        fn IOPMAssertionRelease(assertion: u32) -> i32;
     }
 
     #[derive(Clone, Copy, Debug)]
@@ -970,76 +995,69 @@ mod macos {
         }
     }
 
-    /// A hold on idle system sleep (the display may still sleep), or none if
-    /// macOS refused it.
-    pub(super) fn hold_system_awake(reason: &str) -> Option<u32> {
-        let kind = CFString::new("PreventUserIdleSystemSleep");
-        let name = CFString::new(reason);
-        let mut id = 0;
-        let result = unsafe {
-            IOPMAssertionCreateWithName(
-                kind.as_concrete_TypeRef(),
-                ASSERTION_LEVEL_ON,
-                name.as_concrete_TypeRef(),
-                &mut id,
+    pub(super) struct Activity(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+
+    // SAFETY: NSProcessInfo may be used from every thread, and all that is
+    // done with the token is to give it back.
+    unsafe impl Send for Activity {}
+    unsafe impl Sync for Activity {}
+
+    impl Activity {
+        /// Holds off idle sleep as well.
+        pub(super) fn working(reason: &str) -> Self {
+            Self::begin(reason, NSActivityOptions::UserInitiated)
+        }
+
+        pub(super) fn letting_sleep(reason: &str) -> Self {
+            Self::begin(
+                reason,
+                NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
             )
-        };
-        if result == 0 {
-            tracing::info!(reason, "holding off idle sleep");
-            Some(id)
-        } else {
-            tracing::warn!(result, reason, "could not hold off idle sleep");
-            None
+        }
+
+        /// The display stays on too, a recording shows what is on it.
+        pub(super) fn recording(reason: &str) -> Self {
+            Self::begin(
+                reason,
+                NSActivityOptions::UserInitiated | NSActivityOptions::IdleDisplaySleepDisabled,
+            )
+        }
+
+        fn begin(reason: &str, options: NSActivityOptions) -> Self {
+            Self(
+                NSProcessInfo::processInfo()
+                    .beginActivityWithOptions_reason(options, &NSString::from_str(reason)),
+            )
         }
     }
 
-    pub(super) fn release(id: u32) {
-        unsafe { IOPMAssertionRelease(id) };
-        tracing::info!("released an idle sleep hold");
+    impl Drop for Activity {
+        fn drop(&mut self) {
+            // SAFETY: the token came from `begin` and is given back once.
+            unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
+        }
     }
 
-    struct IdleSleepAssertion(Option<u32>);
+    struct RecordingActivity(Option<Activity>);
 
-    impl Global for IdleSleepAssertion {}
+    impl Global for RecordingActivity {}
 
-    impl IdleSleepAssertion {
+    impl RecordingActivity {
         fn hold(&mut self, wanted: bool) {
-            match (wanted, self.0) {
-                (true, None) => {
-                    let kind = CFString::new("PreventUserIdleDisplaySleep");
-                    let name = CFString::new("Cap is recording");
-                    let mut id = 0;
-                    let result = unsafe {
-                        IOPMAssertionCreateWithName(
-                            kind.as_concrete_TypeRef(),
-                            ASSERTION_LEVEL_ON,
-                            name.as_concrete_TypeRef(),
-                            &mut id,
-                        )
-                    };
-                    if result == 0 {
-                        tracing::info!("holding off idle sleep while recording");
-                        self.0 = Some(id);
-                    } else {
-                        tracing::warn!(result, "could not hold off idle sleep while recording");
-                    }
-                }
-                (false, Some(id)) => {
-                    unsafe { IOPMAssertionRelease(id) };
-                    tracing::info!("released the idle sleep hold");
-                    self.0 = None;
-                }
-                _ => {}
+            if wanted == self.0.is_some() {
+                return;
             }
+            self.0 = wanted.then(|| Activity::recording("Cap is recording"));
+            tracing::info!(held = wanted, "idle sleep hold of the recording");
         }
     }
 
     pub(super) fn install(cx: &mut App) {
         let session = RecordingSession::global(cx);
-        cx.set_global(IdleSleepAssertion(None));
+        cx.set_global(RecordingActivity(None));
         cx.observe(&session, |session, cx| {
             let wanted = holds_off_idle_sleep(session.read(cx).phase);
-            cx.global_mut::<IdleSleepAssertion>().hold(wanted);
+            cx.global_mut::<RecordingActivity>().hold(wanted);
         })
         .detach();
 
@@ -1122,23 +1140,81 @@ mod macos {
 mod tests {
     use super::*;
 
+    /// How many holds of this kind macOS lists under this name.
+    #[cfg(target_os = "macos")]
+    fn listed(kind: &str, reason: &str) -> usize {
+        let out = std::process::Command::new("pmset")
+            .args(["-g", "assertions"])
+            .output()
+            .expect("pmset runs");
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|line| line.contains(kind) && line.contains(reason))
+            .count()
+    }
+
+    #[cfg(target_os = "macos")]
+    const SYSTEM: &str = "PreventUserIdleSystemSleep";
+    #[cfg(target_os = "macos")]
+    const DISPLAY: &str = "PreventUserIdleDisplaySleep";
+
     #[cfg(target_os = "macos")]
     #[test]
-    fn a_meeting_hold_keeps_the_mac_awake_until_released() {
-        let reason = format!("Cap test hold {}", std::process::id());
-        let listed = || {
-            let out = std::process::Command::new("pmset")
-                .args(["-g", "assertions"])
-                .output()
-                .expect("pmset runs");
-            String::from_utf8_lossy(&out.stdout).lines().any(|line| {
-                line.contains("PreventUserIdleSystemSleep") && line.contains(reason.as_str())
-            })
-        };
-        let hold = macos::hold_system_awake(&reason).expect("macOS grants the hold");
-        assert!(listed(), "the hold is listed");
-        macos::release(hold);
-        assert!(!listed(), "the hold is gone once released");
+    fn macos_knows_of_the_work_until_the_last_of_it_ends() {
+        let reason = format!("Cap test work {}", std::process::id());
+        let first = Busy::begin(&reason);
+        let second = Busy::begin(&reason);
+        assert!(listed(SYSTEM, &reason) > 0, "macOS knows of it");
+        assert_eq!(listed(DISPLAY, &reason), 0, "the display may sleep");
+        drop(first);
+        assert!(listed(SYSTEM, &reason) > 0, "the other one still works");
+        std::thread::spawn(move || drop(second)).join().unwrap();
+        assert_eq!(listed("", &reason), 0, "nothing is left");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn work_that_is_cancelled_or_panics_lets_go() {
+        let reason = format!("Cap test cancel {}", std::process::id());
+        let name = reason.clone();
+        let (started, running) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let _busy = Busy::begin(&name);
+            let _ = started.send(());
+            std::future::pending::<()>().await;
+        });
+        running.await.unwrap();
+        assert!(listed(SYSTEM, &reason) > 0);
+        task.abort();
+        let _ = task.await;
+        assert_eq!(listed("", &reason), 0, "cancelled");
+
+        let name = reason.clone();
+        let panicked = std::thread::spawn(move || {
+            let _busy = Busy::begin(&name);
+            panic!("on purpose");
+        })
+        .join();
+        assert!(panicked.is_err());
+        assert_eq!(listed("", &reason), 0, "panicked");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn work_that_waits_for_the_network_lets_the_mac_sleep() {
+        let reason = format!("Cap test upload {}", std::process::id());
+        let _busy = Busy::begin_letting_sleep(&reason);
+        assert_eq!(listed("", &reason), 0);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_recording_keeps_the_display_on_until_it_ends() {
+        let reason = format!("Cap test recording {}", std::process::id());
+        let hold = macos::Activity::recording(&reason);
+        assert!(listed(DISPLAY, &reason) > 0, "the hold is listed");
+        drop(hold);
+        assert_eq!(listed("", &reason), 0, "the hold is gone");
     }
 
     #[test]

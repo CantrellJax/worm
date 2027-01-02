@@ -72,7 +72,7 @@ runs:
         base="$provider-$week"
         echo "base=$base" >> "$GITHUB_OUTPUT"
         echo "previous=$provider-$last_week" >> "$GITHUB_OUTPUT"
-        echo "key=$base-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}-$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+        echo "key=$base-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'scripts/verify/mtime.py') }}-$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
 
     - name: Restore build cache
       id: build-cache
@@ -86,7 +86,7 @@ runs:
           target/ci-verify/
         key: ${{ steps.build-key.outputs.key }}
         restore-keys: |
-          ${{ steps.build-key.outputs.base }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}-
+          ${{ steps.build-key.outputs.base }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'scripts/verify/mtime.py') }}-
           ${{ steps.build-key.outputs.base }}-
           ${{ steps.build-key.outputs.previous }}-
 

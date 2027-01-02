@@ -236,6 +236,27 @@ impl Drop for WindowsWaitableTimer {
     }
 }
 
+fn preview_deadline(
+    start: &mut Instant,
+    speed: PreviewSpeed,
+    requested_speed: PreviewSpeed,
+    frame_duration: Duration,
+    clock_anchor_frame: u32,
+    frame_number: u32,
+) -> Instant {
+    // Only this frame uses the old display tick. Carrying it into the next
+    // speed would add the rounding error of every switch to the media clock.
+    let deadline =
+        *start + speed.presentation_time(frame_duration, clock_anchor_frame, frame_number);
+    if requested_speed != speed {
+        *start += speed.wall_time(
+            frame_duration,
+            frame_number.saturating_sub(clock_anchor_frame),
+        );
+    }
+    deadline
+}
+
 fn precision_sleep_sync(deadline: Instant) {
     let now = Instant::now();
     if now >= deadline {
@@ -1970,6 +1991,14 @@ impl Playback {
                 } else {
                     self.preview_speed.get()
                 };
+                let next_deadline = preview_deadline(
+                    &mut start,
+                    speed,
+                    requested_speed,
+                    frame_duration,
+                    clock_anchor_frame,
+                    frame_number,
+                );
                 if requested_speed != speed {
                     if speed > PreviewSpeed::NORMAL && requested_speed == PreviewSpeed::NORMAL {
                         make_room_for_slowdown(
@@ -1981,10 +2010,6 @@ impl Playback {
                             &mut largest_prefetched_frame_bytes,
                         );
                     }
-                    start += speed.wall_time(
-                        frame_duration,
-                        frame_number.saturating_sub(clock_anchor_frame),
-                    );
                     clock_anchor_frame = frame_number;
                     speed = requested_speed;
                     tracing::debug!(
@@ -1994,14 +2019,12 @@ impl Playback {
                     );
                 }
 
-                let frame_offset = frame_number.saturating_sub(clock_anchor_frame) as f64;
-                let next_deadline = start + frame_duration.mul_f64(frame_offset / speed.as_f64());
-
                 if adopted.is_none() {
-                    if start.saturating_duration_since(Instant::now()) > frame_duration
+                    let wake = start.min(next_deadline);
+                    if wake.saturating_duration_since(Instant::now()) > frame_duration
                         && runtime
                             .block_on(wait_for_audio(&mut stop_rx, &seek_rx, async {
-                                tokio::time::sleep_until(start.into()).await;
+                                tokio::time::sleep_until(wake.into()).await;
                             }))
                             .is_none()
                     {
@@ -2618,6 +2641,34 @@ impl PlaybackHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_speed_keeps_the_current_tick_without_shifting_later_ticks() {
+        let interval = Duration::from_secs_f64(1.0 / 60.0);
+        for a in PreviewSpeed::ALL {
+            for b in PreviewSpeed::ALL.into_iter().filter(|&speed| speed != a) {
+                for steps in 1..=8 {
+                    let mut speed = a;
+                    let mut frame = 0;
+                    let mut start = Instant::now();
+                    let mut media_time = start;
+                    for requested in [b, a].into_iter().cycle().take(1_000) {
+                        let anchor = frame;
+                        for _ in 0..steps {
+                            frame = speed.next_frame(frame);
+                        }
+                        let tick = media_time + speed.presentation_time(interval, anchor, frame);
+                        media_time += speed.wall_time(interval, frame - anchor);
+                        let deadline =
+                            preview_deadline(&mut start, speed, requested, interval, anchor, frame);
+                        assert_eq!(deadline, tick);
+                        assert_eq!(start, media_time);
+                        speed = requested;
+                    }
+                }
+            }
+        }
+    }
 
     #[tokio::test]
     async fn audio_wait_yields_to_stop_or_a_newer_seek_without_consuming_the_seek() {
