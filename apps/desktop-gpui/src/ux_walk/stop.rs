@@ -30,8 +30,14 @@ pub fn stop(id: &str, cx: &mut App) {
         if session.read(cx).phase == Phase::Starting {
             call_off(id, STOPPED, cx);
         }
-    } else if external::read(id).is_some_and(|status| status.state == State::Starting) {
-        call_off(id, STOPPED, cx);
+    } else if let Some(status) = external::read(id) {
+        if status.state == State::Starting {
+            call_off(id, STOPPED, cx);
+        } else if status.called_off() && !status.state.is_final() {
+            // If the app closed unexpectedly after calling it off, nobody else tells its caller.
+            let id = id.to_string();
+            cx.defer(move |cx| settle(id, STOPPED.into(), cx));
+        }
     }
 }
 

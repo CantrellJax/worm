@@ -8,7 +8,17 @@ use cap_project::{RecordingMeta, SharingMeta};
 
 use crate::upload::{ScreenshotShareOutcome, UploadResult, UploadedItem};
 
+#[cfg(test)]
+thread_local! {
+    /// A sharing server is set up, whatever the settings on this computer say.
+    pub(crate) static TEST_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub fn enabled() -> bool {
+    #[cfg(test)]
+    if TEST_ENABLED.get() {
+        return true;
+    }
     cap_cloud_sharing::load().is_ok_and(|settings| settings.enabled)
 }
 

@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use cap_project::{ProjectConfiguration, RecordingMeta};
+use cap_rendering::ProjectRecordingsMeta;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -26,20 +27,56 @@ fn fingerprint(config: &ProjectConfiguration) -> Option<String> {
     // the same automatic offsets.
     edit.screen_enhancement = Default::default();
     edit.clips.retain(|clip| !clip.offsets_auto_calculated);
+    // A new recording carries this until the editor first opens it. Zooms it adds then are edits.
+    edit.auto_zoom_pending = false;
     let digest = Sha256::digest(edit.to_file_json().ok()?);
     Some(format!("sha256:{digest:x}"))
+}
+
+/// Opens the recording's media to read how long they are.
+fn media(meta: &RecordingMeta) -> Option<ProjectRecordingsMeta> {
+    ProjectRecordingsMeta::new(&meta.project_path, meta.studio_meta()?).ok()
+}
+
+/// The project as an export renders it. What older versions left out (the timeline, the offsets,
+/// captions in the recording's own time) is no edit: the editor fills it in on opening, without
+/// saving all of it, and every export does the same.
+fn as_rendered(
+    meta: &RecordingMeta,
+    media: &ProjectRecordingsMeta,
+    config: &ProjectConfiguration,
+) -> ProjectConfiguration {
+    let mut config = config.clone();
+    let Some(studio) = meta.studio_meta() else {
+        return config;
+    };
+    let segments = media.segments.iter();
+    let durations: Vec<_> = segments.map(|segment| segment.display.duration).collect();
+    crate::synthesize_default_timeline(&mut config, media);
+    crate::fill_clip_offsets(&mut config, &meta.project_path, studio, &durations);
+    cap_project::clamp_timeline_to_sources(
+        &mut config,
+        &cap_project::late_audio_trim_limits(studio, &durations),
+    );
+    cap_project::synchronize_legacy_keyboard(meta, &mut config);
+    cap_project::synchronize_captions(&mut config, &durations);
+    config
 }
 
 /// Whether `edit` is the one saved in the project now. Old projects keep their captions in a file
 /// of their own, which the editor reads and the other exports do not.
 fn is_saved(meta: &RecordingMeta, edit: &str) -> bool {
-    [
+    let saved = [
         ProjectConfiguration::load_read_only(&meta.project_path),
         meta.try_project_config_read_only(),
-    ]
-    .iter()
-    .flatten()
-    .any(|saved| fingerprint(saved).as_deref() == Some(edit))
+    ];
+    let shown = |config: &ProjectConfiguration| fingerprint(config).as_deref() == Some(edit);
+    // A project that needs nothing filled in is known without opening its media.
+    saved.iter().flatten().any(shown)
+        || media(meta).is_some_and(|media| {
+            let mut saved = saved.iter().flatten();
+            saved.any(|config| shown(&as_rendered(meta, &media, config)))
+        })
 }
 
 /// The edit an export shows, to be noted once its video is in place.
@@ -50,9 +87,13 @@ pub struct ShownEdit {
 
 impl ShownEdit {
     pub fn new(meta: &RecordingMeta, config: &ProjectConfiguration) -> Self {
+        let edit = match media(meta) {
+            Some(media) => fingerprint(&as_rendered(meta, &media, config)),
+            None => fingerprint(config),
+        };
         Self {
             video: meta.output_path(),
-            edit: fingerprint(config),
+            edit,
         }
     }
 
@@ -106,6 +147,11 @@ pub fn link_is_current(meta: &RecordingMeta) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use cap_enc_ffmpeg::{h264::H264Encoder, mp4::MP4File};
+    use ffmpeg::format::Pixel;
+
     use super::*;
 
     const STUDIO: &str = r#"{"pretty_name":"rec","display":{"path":"display.mp4","fps":30}}"#;
@@ -190,6 +236,93 @@ mod tests {
             config.clips[0].offsets_auto_calculated = false
         });
         assert_eq!(current_video(&copied), None, "offsets set by hand");
+    }
+
+    /// Two seconds of black.
+    fn film(path: &Path) {
+        let input = cap_media_info::VideoInfo::from_raw_ffmpeg(Pixel::NV12, 64, 48, 30);
+        let mut file = MP4File::init(
+            "display",
+            path.into(),
+            false,
+            |output| {
+                H264Encoder::builder(input)
+                    .with_encoder_priority_override(&["libx264"])
+                    .build(output)
+            },
+            |_| None,
+        )
+        .unwrap();
+        for index in 0..60 {
+            let mut frame = ffmpeg::frame::Video::new(Pixel::NV12, 64, 48);
+            frame.data_mut(0).fill(16);
+            frame.data_mut(1).fill(128);
+            file.queue_video_frame(frame, Duration::from_secs_f64(f64::from(index) / 30.0))
+                .unwrap();
+        }
+        file.finish().unwrap().video_finish.unwrap();
+    }
+
+    #[test]
+    fn opening_a_new_recording_is_no_edit_but_the_zooms_it_adds_are() {
+        let (_project, meta) = recording(STUDIO);
+        film(&meta.project_path.join("display.mp4"));
+        ProjectConfiguration::for_new_project()
+            .write(&meta.project_path)
+            .unwrap();
+        exported_now(&meta);
+        assert!(current_video(&meta).is_some());
+
+        // What the editor saves when it opens a recording for the first time.
+        let opened = ProjectConfiguration::load(&meta.project_path).unwrap();
+        let mut opened = as_rendered(&meta, &media(&meta).unwrap(), &opened);
+        opened.auto_zoom_pending = false;
+        opened.write(&meta.project_path).unwrap();
+        assert!(opened.timeline.is_some() && !opened.clips.is_empty());
+        assert!(current_video(&meta).is_some(), "opened");
+
+        edit(&meta, |config| {
+            let zoom = serde_json::json!({"start": 0.5, "end": 1.0, "amount": 2.0, "mode": "auto"});
+            let timeline = config.timeline.as_mut().unwrap();
+            timeline.zoom_segments = vec![serde_json::from_value(zoom).unwrap()];
+        });
+        assert_eq!(current_video(&meta), None, "zooms added on opening");
+    }
+
+    /// The editor moves them to the recording's own time in memory and does not save that.
+    #[test]
+    fn captions_from_older_versions_do_not_make_every_export_old() {
+        let (_project, meta) = recording(STUDIO);
+        film(&meta.project_path.join("display.mp4"));
+        edit(&meta, |config| {
+            let timeline = serde_json::json!({
+                "segments": [{"recordingSegment": 0, "start": 0.5, "end": 2.0, "timescale": 1.0}],
+                "zoomSegments": []
+            });
+            config.timeline = Some(serde_json::from_value(timeline).unwrap());
+            let word = serde_json::json!({"text": "hello", "start": 0.2, "end": 0.8});
+            let mut caption = word.clone();
+            caption["id"] = "spoken".into();
+            caption["words"] = serde_json::json!([word]);
+            config.captions = Some(cap_project::CaptionsData {
+                segments: vec![serde_json::from_value(caption).unwrap()],
+                ..Default::default()
+            });
+        });
+        let saved = ProjectConfiguration::load(&meta.project_path).unwrap();
+        let mut shown = saved.clone();
+        cap_project::synchronize_captions(&mut shown, &[2.0]);
+        assert_ne!(fingerprint(&shown), fingerprint(&saved));
+
+        export(&meta, &shown);
+        assert!(current_video(&meta).is_some(), "exported in the editor");
+        export(&meta, &saved);
+        shown.write(&meta.project_path).unwrap();
+        assert!(current_video(&meta).is_some(), "saved by the editor since");
+        edit(&meta, |config| {
+            config.captions.as_mut().unwrap().segments[0].text = "goodbye".into();
+        });
+        assert_eq!(current_video(&meta), None, "a caption changed");
     }
 
     #[test]

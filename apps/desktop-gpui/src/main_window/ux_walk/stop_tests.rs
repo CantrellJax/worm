@@ -471,6 +471,36 @@ fn a_walk_stopped_at_its_links_question_never_starts(cx: &mut TestAppContext) {
     assert!(recorder.update(cx, |recorder, _| recorder.prepares_outside("next")));
 }
 
+/// A crash after a walk was called off leaves it "stopping", and its caller waits.
+#[gpui::test]
+fn a_walk_called_off_before_a_crash_is_settled_afterwards(cx: &mut TestAppContext) {
+    let recorder = Recorder::open(cx);
+    for id in ["stopped-again", "app-opened"] {
+        recorder.walk(id);
+        external::update(Some(id), |status| status.call_off());
+        assert_eq!(state(id), external::State::Stopping);
+    }
+    cx.update(|cx| stop::stop("stopped-again", cx));
+    put_away(&recorder, "stopped-again", cx);
+    assert_eq!(state("app-opened"), external::State::Stopping);
+
+    recorder.walk("saving");
+    external::update(Some("saving"), |status| {
+        status.advance(
+            external::State::Stopping,
+            "Saving…",
+            Some(Path::new("/walk")),
+        )
+    });
+    external::app_opened();
+    put_away(&recorder, "app-opened", cx);
+    assert_eq!(
+        state("saving"),
+        external::State::Stopping,
+        "it was recorded"
+    );
+}
+
 #[gpui::test]
 fn a_walk_stopped_while_the_devices_are_listed_frees_the_recorder(cx: &mut TestAppContext) {
     let recorder = Recorder::open(cx);

@@ -395,6 +395,25 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// The app has just opened and runs no walk. One that was called off before the app last closed
+/// unexpectedly is over, and its caller may still be waiting to hear it.
+pub fn app_opened() {
+    let Ok(files) = std::fs::read_dir(directory()) else {
+        return;
+    };
+    for file in files.flatten() {
+        if let Some(id) = file
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_suffix(".json"))
+        {
+            update(Some(id), |status| {
+                status.called_off() && status.fail(super::stop::STOPPED)
+            });
+        }
+    }
+}
+
 /// The app is quitting. Nobody will record the walks that have not begun, so they say so now.
 pub fn app_closing() {
     for (directory, id) in ASKED_FOR.take() {

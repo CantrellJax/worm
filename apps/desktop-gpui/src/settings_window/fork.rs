@@ -39,6 +39,11 @@ impl RecordingsFork {
         self.sharing_busy.contains(path)
     }
 
+    #[cfg(test)]
+    pub(super) fn notice_text(&self) -> String {
+        self.notice.clone().unwrap_or_default()
+    }
+
     pub(super) fn notice(&self, theme: &Theme) -> Option<Div> {
         self.notice.clone().map(|notice| {
             div()
@@ -317,7 +322,7 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !cap_cloud_sharing::load().is_ok_and(|settings| settings.enabled) {
+        if !crate::fork_sharing::enabled() {
             self.set_page(Page::Sharing, window, cx);
             return;
         }

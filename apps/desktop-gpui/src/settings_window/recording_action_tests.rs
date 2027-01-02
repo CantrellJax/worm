@@ -209,6 +209,68 @@ fn only_a_finished_instant_recording_can_be_shared(cx: &mut TestAppContext) {
     }
 }
 
+/// Somebody who has just hidden something would otherwise send the video that still shows it.
+#[cfg(feature = "ux-walk")]
+#[gpui::test]
+fn a_recording_edited_since_its_export_goes_to_the_editor_instead_of_out(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let project = directory.path().join("same-name.cap");
+    std::fs::create_dir_all(project.join("output")).unwrap();
+    std::fs::write(
+        project.join("recording-meta.json"),
+        r#"{"pretty_name":"Same name","display":{"path":"display.mp4","fps":30}}"#,
+    )
+    .unwrap();
+    let meta = cap_project::RecordingMeta::load_for_project(&project).unwrap();
+    let mut edit = cap_project::ProjectConfiguration::default();
+    edit.write(&project).unwrap();
+    std::fs::write(meta.output_path(), b"video").unwrap();
+    cap_export::shown_edit::ShownEdit::new(&meta, &edit).note(&meta.output_path());
+
+    // Nothing drives this runtime, so the share below starts and never sends anything.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    cx.update(|cx| {
+        gpui_tokio::init_from_handle(cx, runtime.handle().clone());
+        crate::session::RecordingSession::init(cx);
+        crate::app_windows::register_windows(gpui::WindowHandle::new(u64::MAX.into()), cx);
+    });
+    crate::fork_sharing::TEST_ENABLED.set(true);
+    let (settings, mut visual) = open_two_recordings(cx);
+    let mut share = || {
+        settings.update(&mut visual, |settings, _| {
+            let mut row = row("studio");
+            row.item.path = project.clone();
+            row.item.sharing = None;
+            settings.recordings = Recordings::new(settings.project_name_input.clone());
+            settings.recordings.items = Some(vec![row]);
+        });
+        draw(&mut visual);
+        visual.simulate_click(point(px(482.), px(40.)), Modifiers::none());
+        settings.read_with(&visual, |settings, _| {
+            (
+                settings.recordings.fork.busy(&project),
+                settings.recordings.fork.notice_text(),
+            )
+        })
+    };
+    let (sharing, notice) = share();
+    assert!(sharing, "its export shows the latest edit: {notice}");
+
+    // Keeps the editor that Share asks for from opening here.
+    let _held = library::ProjectOpenInEditor::begin(&project).unwrap();
+    edit.camera.hide = true;
+    edit.write(&project).unwrap();
+    let (sharing, notice) = share();
+    crate::fork_sharing::TEST_ENABLED.set(false);
+    assert!(!sharing, "{notice}");
+    assert!(
+        notice.starts_with("Export this recording in the editor"),
+        "{notice}"
+    );
+}
+
 #[gpui::test]
 fn recording_settings_link_opens_general_at_recording_section(cx: &mut TestAppContext) {
     cx.update(SignIn::init);
