@@ -1841,6 +1841,26 @@ mod tests {
         assert_eq!(ended.error.as_deref(), Some("You chose not to start it."));
     }
 
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_recording_without_a_notes_folder_still_says_it_wants_notes(cx: &mut gpui::TestAppContext) {
+        let recorder = Recorder::open(cx);
+        let config = crate::ux_walk::config_path();
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(config, r#"{"outDir":"not/absolute"}"#).unwrap();
+        recorder.update(cx, |recorder, cx| {
+            recorder.walk.notes_choice = Some(true);
+            let request = recorder
+                .ux_walk_start_request(false, Some(Mode::Instant), cx)
+                .unwrap()
+                .expect("without a request no rule knows the recording wants notes");
+            assert_eq!(request.kind, crate::ux_walk_journal::Kind::Notes);
+            assert_eq!(request.directory, std::path::PathBuf::new());
+            let notice = recorder.walk.notice.clone().unwrap_or_default();
+            assert!(notice.starts_with("Recording without notes"), "{notice}");
+        });
+    }
+
     #[test]
     fn a_diatribe_cannot_start_without_an_input_device() {
         let missing = DiatribeMicrophone::resolve(false, &[], false);
