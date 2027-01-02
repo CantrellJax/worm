@@ -15,9 +15,9 @@ holds an up-to-date build.
                                ones it was built from, then give files whose
                                blob id matches the manifest, and directories
                                that hold no others, an old fixed mtime, so
-                               cargo sees them as unchanged; every
-                               other file keeps the checkout time and its
-                               crate rebuilds. With no manifest and no cached
+                               cargo sees them as unchanged; every other file
+                               keeps the checkout time and its crate
+                               rebuilds. With no manifest and no cached
                                build (cold build) every file gets the fixed
                                time; a cached build without a manifest is not
                                trusted, and every file gets the current time.
@@ -32,7 +32,9 @@ too: a run that needs one of them would link a stale crate. So each build
 (one .fingerprint directory) carries its own sources in the ledger beside the
 manifest: a build made by this run (fingerprint written after the start
 marker apply leaves) is recorded with the current blob ids, any other keeps
-its earlier entry, and a build without an entry is never trusted.
+its earlier entry, and a build without an entry is never trusted. An entry
+also names the directories the build saw, so a file added there later counts
+as a difference. Vendored crates are recorded like workspace members.
 """
 
 import json
@@ -80,20 +82,35 @@ def rel(path, roots):
     return None
 
 
-def workspace_units(target):
-    """(fingerprint dir name, package dir) of every workspace crate build."""
-    meta = json.loads(
-        subprocess.run(
-            ["cargo", "metadata", "--no-deps", "--format-version", "1", "--offline"],
-            check=True,
-            capture_output=True,
-        ).stdout
-    )
+def path_packages(current):
+    """{name: directory} of every package Cargo.lock has no registry or git
+    source for: the workspace members and the vendored crates."""
+    if not os.path.exists("Cargo.lock"):
+        return {}
+    names = set()
+    with open("Cargo.lock", encoding="utf-8") as f:
+        for block in f.read().split("[[package]]")[1:]:
+            if not re.search(r"^source = ", block, re.M):
+                names.add(re.search(r'^name = "(.+)"', block, re.M).group(1))
+    packages = {}
+    for path in current:
+        if posixpath.basename(path) != "Cargo.toml" or not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            package = re.search(r"^\[package\]\s*$(.*?)(?=^\[|\Z)", f.read(), re.M | re.S)
+        name = package and re.search(r'^name\s*=\s*"(.+?)"', package.group(1), re.M)
+        if name and name.group(1) in names:
+            packages[name.group(1)] = posixpath.dirname(path)
+    missing = names - packages.keys()
+    if missing:
+        sys.exit(f"no tracked Cargo.toml for {', '.join(sorted(missing))}")
+    return packages
+
+
+def path_units(target, current):
+    """(fingerprint dir name, package dir) of every build of a path package."""
+    packages = path_packages(current)
     roots = {os.path.normcase(os.path.join(r, "")) for r in (os.getcwd(), os.path.realpath(os.getcwd()))}
-    packages = {
-        p["name"]: rel(os.path.dirname(p["manifest_path"]), roots) or ""
-        for p in meta["packages"]
-    }
     fingerprints = os.path.join(target, ".fingerprint")
     units = []
     for name in sorted(os.listdir(fingerprints)) if os.path.isdir(fingerprints) else []:
@@ -103,10 +120,16 @@ def workspace_units(target):
     return units, roots
 
 
-def sources(target, unit, package_dir, package_files, dep_index, current, roots):
+def under(directory, current):
+    prefix = directory.rstrip("/") + "/" if directory else ""
+    return {p for p in current if p == directory or p.startswith(prefix)}
+
+
+def sources(target, unit, package_dir, dep_index, current, roots):
     """Tracked files a build depends on: its package plus what rustc and the
     build script reported (files outside the package, include_str! etc.)."""
-    files = set(package_files)
+    watched = {package_dir}
+    files = set()
     dep_files = list(dep_index.get(unit.rsplit("-", 1)[1], ()))
     build = os.path.join(target, "build", unit)
     if os.path.isdir(build):
@@ -126,8 +149,19 @@ def sources(target, unit, package_dir, package_files, dep_index, current, roots)
                     continue
                 path = rel(os.path.join(package_dir, match.group(1)), roots)
                 if path is not None:
-                    files.update(p for p in current if p == path or p.startswith(path.rstrip("/") + "/"))
-    return {path: current[path] for path in sorted(files)}
+                    watched.add(path)
+    for directory in watched:
+        files |= under(directory, current)
+    return {"watched": sorted(watched), "files": {path: current[path] for path in sorted(files)}}
+
+
+def stale(entry, current):
+    if entry is None or "watched" not in entry:
+        return True
+    files = entry["files"]
+    return any(b == "dirty" or current.get(p) != b for p, b in files.items()) or any(
+        under(directory, current) - files.keys() for directory in entry["watched"]
+    )
 
 
 def newest(directory):
@@ -142,24 +176,18 @@ def record_units(target, current):
     if os.path.exists(ledger_path):
         with open(ledger_path, encoding="utf-8") as f:
             old = json.load(f)
-    units, roots = workspace_units(target)
+    units, roots = path_units(target, current)
     # rustc's dep-info of a build: deps/<crate>-<hash>.d, hash as in .fingerprint.
     dep_index = {}
     deps = os.path.join(target, "deps")
     for name in os.listdir(deps) if os.path.isdir(deps) else []:
         if name.endswith(".d"):
             dep_index.setdefault(name[:-2].rsplit("-", 1)[-1], []).append(os.path.join(deps, name))
-    package_files = {}
     ledger = {}
     built = 0
     for unit, package_dir in units:
         if start is not None and newest(os.path.join(target, ".fingerprint", unit)) >= start:
-            if package_dir not in package_files:
-                prefix = package_dir + "/" if package_dir else ""
-                package_files[package_dir] = [p for p in current if p.startswith(prefix)]
-            ledger[unit] = sources(
-                target, unit, package_dir, package_files[package_dir], dep_index, current, roots
-            )
+            ledger[unit] = sources(target, unit, package_dir, dep_index, current, roots)
             built += 1
         elif unit in old:
             ledger[unit] = old[unit]
@@ -176,11 +204,10 @@ def drop_stale_units(target, current):
             ledger = json.load(f)
     else:
         print(f"no {LEDGER} beside the cached build: rebuilding every workspace crate")
-    units, _ = workspace_units(target)
+    units, _ = path_units(target, current)
     dropped = 0
     for unit, _ in units:
-        entry = ledger.get(unit)
-        if entry is None or any(b == "dirty" or current.get(p) != b for p, b in entry.items()):
+        if stale(ledger.get(unit), current):
             shutil.rmtree(os.path.join(target, ".fingerprint", unit))
             dropped += 1
     print(f"{len(units) - dropped} cached workspace crate builds kept, {dropped} not built from these sources dropped")
@@ -198,13 +225,6 @@ def parents(paths):
         while (path := posixpath.dirname(path)) and path not in found:
             found.add(path)
     return found
-
-
-def package_manifest(path):
-    while path := posixpath.dirname(path):
-        if os.path.isfile(manifest := posixpath.join(path, "Cargo.toml")):
-            return manifest
-    return None
 
 
 def set_old(path):
@@ -260,13 +280,8 @@ def main():
             continue
         unchanged = blob != "dirty" and (saved is None or saved.get(path) == blob)
         (same if unchanged else changed).add(path)
-    # A removed file leaves nothing newer behind. Its directories and the
-    # manifest of its package stay new instead, so a build script that watches
-    # either of them runs again.
-    removed = set(saved or ()) - current.keys()
-    new = changed | {m for m in map(package_manifest, removed) if m}
     # rerun-if-changed on a directory also reads the directory's own time.
-    for path in (same - new) | (parents(same) - parents(new | removed)):
+    for path in same | (parents(same) - parents(changed)):
         set_old(path)
     print(f"{len(same)} files unchanged since the cached build, {len(changed)} changed or new")
     mark_start(target)

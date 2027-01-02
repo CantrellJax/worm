@@ -28,6 +28,7 @@ FILES = {
     "c/tests/t.rs": '#[test] fn t() { assert_eq!(c::s().trim(), std::env::var("WANT").unwrap()); }\n',
     "shared/data.txt": "one\n",
 }
+WATCH_VENDOR = 'fn main() { println!("cargo:rerun-if-changed=vendor"); }\n'
 
 
 class CacheTest(unittest.TestCase):
@@ -127,7 +128,7 @@ class CacheTest(unittest.TestCase):
 
     def test_build_scripts_of_unchanged_crates_do_not_rerun(self):
         # a names a directory to watch, b none, so cargo watches its package.
-        self.write("a/build.rs", 'fn main() { println!("cargo:rerun-if-changed=vendor"); }\n')
+        self.write("a/build.rs", WATCH_VENDOR)
         self.write("a/vendor/one.c", "int one;\n")
         self.write("b/build.rs", "fn main() {}\n")
         self.commit("build scripts")
@@ -138,22 +139,31 @@ class CacheTest(unittest.TestCase):
         # The newest file of a package must not depend on the directory order.
         times = {p.stat().st_mtime for p in (self.root / "b").rglob("*") if p.is_file()}
         self.assertEqual(len(times), 3)
+
+    def test_file_added_to_an_older_feature_build_is_noticed(self):
+        self.write("a/build.rs", WATCH_VENDOR)
+        self.write("a/vendor/one.c", "int one;\n")
+        self.commit("build script")
+        self.assertEqual(self.ci_build("b", "c").returncode, 0)
+        # The cache is saved again with the new file, but only b's build of a
+        # has seen it.
         self.write("a/vendor/two.c", "int two;\n")
         self.commit("vendor: two")
         self.assertIn("Compiling a ", self.ci_build("b").stderr)
+        self.assertNotIn("Compiling", self.ci_build("b").stderr)
+        self.assertIn("Compiling a ", self.ci_build("c").stderr)
 
-    def test_file_removed_from_a_crate_outside_the_workspace_reruns_its_build_script(self):
-        # The ledger only covers workspace members, not vendored crates.
-        for name, build in (
-            ("watched", 'fn main() { println!("cargo:rerun-if-changed=vendor"); }\n'),
-            ("plain", "fn main() {}\n"),
-        ):
+    def test_vendored_crate_is_tracked(self):
+        for name, script in (("watched", WATCH_VENDOR), ("plain", "fn main() {}\n")):
             self.write(f"{name}/Cargo.toml", FILES["a/Cargo.toml"].replace('"a"', f'"{name}"'))
             self.write(f"{name}/src/lib.rs", "")
-            self.write(f"{name}/build.rs", build)
+            self.write(f"{name}/build.rs", script)
             self.write(f"{name}/vendor/one.c", "int one;\n")
             self.write(f"{name}/vendor/two.c", "int two;\n")
-        self.write("Cargo.toml", FILES["Cargo.toml"].replace("[workspace]", '[workspace]\nexclude = ["watched", "plain"]'))
+        self.write(
+            "Cargo.toml",
+            FILES["Cargo.toml"].replace("[workspace]", '[workspace]\nexclude = ["watched", "plain"]'),
+        )
         self.write(
             "b/Cargo.toml",
             FILES["b/Cargo.toml"] + 'watched = { path = "../watched" }\nplain = { path = "../plain" }\n',
