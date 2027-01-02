@@ -548,6 +548,7 @@ fn set_download_progress(model: &str, progress: f64, message: String) {
 /// hub the way Tauri's spawned task lands it in `MODEL_DOWNLOADS`
 /// (`captions.rs:2079-2100`).
 pub async fn run_model_download(model: String) {
+    let _busy = crate::power::Busy::begin_letting_sleep("Cap is downloading");
     let result = if model == NANO_MODEL {
         nano::download().await
     } else if is_parakeet_model(&model) {
@@ -1342,10 +1343,18 @@ fn remove_word_aligner_if_unused() {
 /// process-wide.
 static TRANSCRIPTION_LOCK: Mutex<()> = Mutex::new(());
 
-fn lock_transcription_worker_slot() -> std::sync::MutexGuard<'static, ()> {
-    TRANSCRIPTION_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+struct TranscriptionSlot {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    _busy: crate::power::Busy,
+}
+
+fn lock_transcription_worker_slot() -> TranscriptionSlot {
+    TranscriptionSlot {
+        _lock: TRANSCRIPTION_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner),
+        _busy: crate::power::Busy::begin("Cap is transcribing"),
+    }
 }
 
 struct CachedWhisperContext {

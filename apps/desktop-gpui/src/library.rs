@@ -620,6 +620,7 @@ fn recover_incomplete_recording_in(
     }
     let meta = RecordingMeta::load_for_project(&canonical_path)
         .map_err(|error| format!("Failed to load recording metadata: {error}"))?;
+    let _busy = crate::power::Busy::begin("Cap is repairing a recording");
     if matches!(meta.inner, RecordingMetaInner::Instant(_)) {
         cap_recording::recovery::validate_recovery_paths(project_path)
             .map_err(|error| recovery_failure_message(&error, project_path))?;

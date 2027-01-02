@@ -212,12 +212,16 @@ pub fn imports_in_flight(cx: &App) -> bool {
     ACTIVE_IMPORT_WORKERS.load(Ordering::Acquire) != 0 || !imports_snapshot(cx).is_empty()
 }
 
-pub(crate) struct InFlightImport;
+pub(crate) struct InFlightImport {
+    _busy: crate::power::Busy,
+}
 
 impl InFlightImport {
     pub(crate) fn begin() -> Self {
         ACTIVE_IMPORT_WORKERS.fetch_add(1, Ordering::AcqRel);
-        Self
+        Self {
+            _busy: crate::power::Busy::begin("Cap is importing"),
+        }
     }
 }
 

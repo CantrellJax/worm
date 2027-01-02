@@ -54,6 +54,7 @@ pub fn open_prepared_audio_in_editor<Keep: Send + 'static>(
     cx: &mut App,
 ) {
     let created = cx.background_executor().spawn(async move {
+        let _busy = crate::power::Busy::begin("Cap is importing");
         let (sources, _keep) = prepare().map_err(OpenFailure::Shown)?;
         let recordings_dir = crate::recording::recordings_dir();
         std::fs::create_dir_all(&recordings_dir).map_err(|error| error.to_string())?;
@@ -164,9 +165,12 @@ pub fn save_prepared_audio_as<Keep: Send + 'static>(
                 .and_then(AudioExportFormat::from_extension)
                 .unwrap_or(AudioExportFormat::Mp3);
             let output = output.with_extension(format.extension());
-            let Ok(prepared) =
-                cx.update(|_, cx| cx.background_executor().spawn(async move { prepare() }))
-            else {
+            let Ok(prepared) = cx.update(|_, cx| {
+                cx.background_executor().spawn(async move {
+                    let _busy = crate::power::Busy::begin("Cap is exporting");
+                    prepare()
+                })
+            }) else {
                 return;
             };
             let (project_path, _keep) = match prepared.await {
@@ -177,8 +181,8 @@ pub fn save_prepared_audio_as<Keep: Send + 'static>(
                 }
             };
             let Ok(export) = cx.update(|_, cx| {
-                gpui_tokio::Tokio::spawn(
-                    cx,
+                gpui_tokio::Tokio::spawn(cx, async move {
+                    let _busy = crate::power::Busy::begin("Cap is exporting");
                     cap_export::audio::export_audio(
                         project_path,
                         None,
@@ -186,8 +190,9 @@ pub fn save_prepared_audio_as<Keep: Send + 'static>(
                         output,
                         Arc::new(AtomicBool::new(false)),
                         |_| {},
-                    ),
-                )
+                    )
+                    .await
+                })
             }) else {
                 return;
             };
