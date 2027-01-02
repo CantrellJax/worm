@@ -85,18 +85,6 @@ pub fn is_owned_link(link: &str) -> bool {
     })
 }
 
-pub fn validate_configured_link(link: &str) -> Result<(), String> {
-    let settings = load()?;
-    let configured = endpoint(&settings.endpoint)?;
-    let url = Url::parse(link).map_err(|_| "Invalid sharing link.")?;
-    if !is_owned_link(link) || url.origin() != configured.origin() {
-        return Err(
-            "Select the server that owns this link in Sharing settings before revoking it.".into(),
-        );
-    }
-    Ok(())
-}
-
 pub fn save(settings: &Settings) -> Result<(), String> {
     if settings.enabled || settings.backup_enabled || !settings.endpoint.trim().is_empty() {
         endpoint(&settings.endpoint)?;

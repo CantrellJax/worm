@@ -349,14 +349,7 @@ impl SettingsWindow {
             let task_path = path.clone();
             let Ok(task) = cx.update(|_, cx| gpui_tokio::Tokio::spawn(cx, async move {
                 if revoke {
-                    let client = cap_cloud_sharing::SharingClient::configured()?;
-                    let mut meta = cap_project::RecordingMeta::load_for_project(&task_path).map_err(|_| "Could not read this recording.")?;
-                    let sharing = meta.sharing.as_ref().ok_or("This recording has no sharing link.")?;
-                    cap_cloud_sharing::validate_configured_link(&sharing.link)?;
-                    client.revoke(&sharing.id).await?;
-                    meta.sharing = None;
-                    meta.save_for_project().map_err(|_| "Link revoked, but its local metadata could not be updated.")?;
-                    Ok(None)
+                    crate::fork_sharing::revoke_recording(task_path).await.map(|()| None)
                 } else {
                     match crate::upload::upload_exported_video(task_path, None, |_| {}, Arc::new(std::sync::atomic::AtomicBool::new(false))).await? {
                         crate::upload::UploadResult::Success(link) => Ok(Some(link)),
