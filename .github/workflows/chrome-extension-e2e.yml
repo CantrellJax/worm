@@ -1,8 +1,5 @@
 name: Chrome Extension E2E
 
-# Loads the built extension in Chromium and records, uploads and measures real
-# files against a local stand-in for Cap's API.
-
 on:
   merge_group:
   workflow_dispatch:
