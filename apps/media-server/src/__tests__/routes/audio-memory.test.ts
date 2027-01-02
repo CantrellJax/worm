@@ -180,6 +180,7 @@ describe("audio routes memory management", () => {
 			const response = await app.fetch(
 				new Request("http://localhost/audio/status", {
 					method: "GET",
+					headers: AUTH_HEADERS,
 				}),
 			);
 

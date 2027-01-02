@@ -8,6 +8,17 @@ on:
   merge_group:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # Saves the dependency build every pull request restores.
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - "scripts/verify/perf-build.py"
+      - ".github/workflows/perf-budget.yml"
+  schedule:
+    - cron: "17 4 * * *"
   workflow_dispatch:
     inputs:
       base:
@@ -15,18 +26,55 @@ on:
         default: ""
 
 concurrency:
-  group: perf-budget-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: perf-budget-${{ (github.event_name == 'push' || github.event_name == 'schedule') && 'cache' || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
 
 permissions:
   contents: read
 
 jobs:
+  save-build-cache:
+    name: Save the build cache
+    if: github.repository == 'CapSoftware/Cap' && (github.event_name == 'push' || github.event_name == 'schedule')
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Perf build cache
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: target/perf-verify/
+          key: perf-verify-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'scripts/verify/perf-build.py') }}
+          lookup-only: true
+
+      - name: Setup
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/engine-verify-setup
+        with:
+          target: aarch64-apple-darwin
+          tier: fast
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: python3 scripts/verify/perf-build.py . "$RUNNER_TEMP/perf/main"
+
+      - name: Save
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: target/perf-verify/
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
   scope:
-    if: github.repository == 'CapSoftware/Cap'
+    if: github.repository == 'CapSoftware/Cap' && github.event_name != 'push' && github.event_name != 'schedule'
     runs-on: blacksmith-2vcpu-ubuntu-2404
     outputs:
       run: ${{ steps.scope.outputs.run }}
+      groups: ${{ steps.scope.outputs.groups }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,7 +95,9 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$EVENT" == workflow_dispatch ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            python3 scripts/verify/plan.py perf --all | grep '^groups=' >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           if [[ "$DRAFT" == true ]]; then
             echo "Draft: the perf budget runs once the pull request is ready." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -66,7 +116,12 @@ jobs:
           if [[ "$SAME_REPO" == true ]] && grep -qE '^(\.github/workflows/perf-budget\.yml|scripts/verify/perf-(ab|build)\.py)$' "$RUNNER_TEMP/changed.txt"; then
             own_files=true
           fi
-          if grep -qx 'escalate=true' "$RUNNER_TEMP/risk.txt" || grep -qx 'engine=true' "$RUNNER_TEMP/risk.txt" || [[ "$own_files" == true ]]; then
+          python3 scripts/verify/plan.py perf --files "$RUNNER_TEMP/changed.txt" | tee "$RUNNER_TEMP/groups.txt"
+          grep '^groups=' "$RUNNER_TEMP/groups.txt" >> "$GITHUB_OUTPUT"
+          if grep -qx 'groups=\[\]' "$RUNNER_TEMP/groups.txt"; then
+            echo "No timed workload runs the changed code: nothing to time." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif grep -qx 'escalate=true' "$RUNNER_TEMP/risk.txt" || grep -qx 'engine=true' "$RUNNER_TEMP/risk.txt" || [[ "$own_files" == true ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No engine or high-risk code changed: nothing to time." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -83,17 +138,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group:
-          - export
-          - export-camera-and-seek
-          - playback
+        group: ${{ fromJSON(needs.scope.outputs.groups) }}
     runs-on: blacksmith-6vcpu-macos-26
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # Every commit, for the merge base, but only the files of the two
+          # commits that are built.
           fetch-depth: 0
+          filter: blob:none
 
       - name: Setup
         uses: ./.github/actions/engine-verify-setup
@@ -101,14 +156,16 @@ jobs:
           target: aarch64-apple-darwin
           tier: fast
 
+      # Restore only. Saving one entry of about 700 MB for each run filled the
+      # repository's cache storage within hours and pushed out the caches main
+      # saves for every other workflow, and no other pull request could read it.
       - name: Perf build cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: target/perf-verify/
-          key: perf-verify-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}
+          key: perf-verify-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'scripts/verify/perf-build.py') }}
           restore-keys: |
-            perf-verify-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
-            perf-verify-v1-
+            perf-verify-v2-
 
       - name: Base worktree
         env:
@@ -155,7 +212,7 @@ jobs:
   verdict:
     name: Perf budget
     needs: [scope, measure]
-    if: always() && github.repository == 'CapSoftware/Cap'
+    if: always() && github.repository == 'CapSoftware/Cap' && github.event_name != 'push' && github.event_name != 'schedule'
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - env:

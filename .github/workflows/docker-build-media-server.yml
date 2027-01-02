@@ -17,6 +17,7 @@ on:
       - "scripts/benchmark-instant-audio.py"
       - "scripts/benchmark-audio-intelligibility.py"
       - "scripts/test-audio-intelligibility.py"
+      - "scripts/ci/media_server_tests.py"
       - ".github/workflows/docker-build-media-server.yml"
   pull_request:
     paths:
@@ -24,6 +25,7 @@ on:
       - "scripts/benchmark-instant-audio.py"
       - "scripts/benchmark-audio-intelligibility.py"
       - "scripts/test-audio-intelligibility.py"
+      - "scripts/ci/media_server_tests.py"
       - ".github/workflows/docker-build-media-server.yml"
 
 permissions: {}
@@ -147,64 +149,10 @@ jobs:
           cache-from: type=gha,scope=media-server-${{ matrix.platform }}
           cache-to: type=gha,mode=max,scope=media-server-${{ matrix.platform }}
 
-      - name: Verify recording decode in the production image
+      - name: Run the media server tests in the production image
         env:
           MEDIA_IMAGE: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'cap-media-server:verification' || format('ghcr.io/{0}/cap-media-server@{1}', env.REPOSITORY_OWNER, steps.build.outputs.digest) }}
-        run: |
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/lib/audio-quality-policy.test.ts \
-            src/__tests__/lib/audio-quality.integration.test.ts \
-            src/__tests__/lib/audio-quality-formats.integration.test.ts \
-            src/__tests__/lib/audio-quality-benchmark.test.ts
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/lib/audio-levels.integration.test.ts
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/lib/recording-verification.integration.test.ts \
-            src/__tests__/lib/job-manager.test.ts
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/lib/media-size.test.ts \
-            src/__tests__/lib/media-probe.integration.test.ts
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/lib/media-transfer.test.ts \
-            src/__tests__/lib/drive-resumable-upload.test.ts \
-            src/__tests__/lib/storage-upload.test.ts \
-            src/__tests__/lib/container-memory.test.ts
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/routes/recording-verification.test.ts
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/routes/video.test.ts
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/lib/media-routes-real-world.integration.test.ts
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/lib/media-video.integration.test.ts
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/lib/video-input-validation.integration.test.ts
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/loom-importer/
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/lib/hls-ladder.test.ts \
-            src/__tests__/lib/hls-ladder-encode.integration.test.ts \
-            src/__tests__/lib/hls-ladder-route.integration.test.ts
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/lib/media-address-guard.test.ts \
-            src/__tests__/lib/media-relay.integration.test.ts \
-            src/__tests__/lib/media-input-policy.test.ts
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/lib/source-frame-limit.integration.test.ts \
-            src/__tests__/lib/media-probe-sample-counts.test.ts
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/lib/encode-stall.test.ts \
-            src/__tests__/lib/media-edit-stderr.test.ts
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/lib/isolated-worker-pool.test.ts \
-            src/__tests__/lib/media-probe-hardening.test.ts \
-            src/__tests__/lib/colour-probe-fallback.test.ts \
-            src/__tests__/lib/encode-length-limit.test.ts \
-            src/__tests__/lib/matroska-length.test.ts
-          docker run --rm --network none --entrypoint bun "$MEDIA_IMAGE" test \
-            src/__tests__/routes/thumbnail-remote.test.ts \
-            src/__tests__/routes/health.test.ts \
-            src/__tests__/routes/peer-jobs.test.ts
+        run: python3 scripts/ci/media_server_tests.py "$MEDIA_IMAGE" --jobs 2
 
       - name: Verify the server runs without root in the production image
         env:
@@ -302,6 +250,7 @@ jobs:
                   or . == "scripts/benchmark-instant-audio.py"
                   or . == "scripts/benchmark-audio-intelligibility.py"
                   or . == "scripts/test-audio-intelligibility.py"
+                  or . == "scripts/ci/media_server_tests.py"
                   or . == ".github/workflows/docker-build-media-server.yml")]
                 | length == 0' <<<"$comparison" >/dev/null || exit 1
             fi

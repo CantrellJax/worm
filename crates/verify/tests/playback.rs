@@ -43,21 +43,30 @@ fn sequential(
     fps: u32,
     start_fraction: f64,
 ) -> Vec<String> {
-    sequential_project(common::project(&spec), edit, fps, start_fraction)
+    sequential_project(
+        &spec.name,
+        || common::project(&spec),
+        edit,
+        fps,
+        start_fraction,
+    )
 }
 
+/// [`sequential`] for any project, loaded (or recorded) only when one of its
+/// cases runs in this job.
 fn sequential_project(
-    project: common::Project,
+    name: &str,
+    project: impl FnOnce() -> common::Project,
     edit: (&str, fn(&mut ProjectConfiguration)),
     fps: u32,
     start_fraction: f64,
 ) -> Vec<String> {
+    let project = std::cell::LazyCell::new(project);
     let rt = common::runtime();
     let mut failures = Vec::new();
     for decoder in Decoder::all() {
         let id = format!(
-            "playback/{}/{}/seq{fps}-from{:.0}/{}",
-            project.name,
+            "playback/{name}/{}/seq{fps}-from{:.0}/{}",
             edit.0,
             start_fraction * 100.0,
             decoder.label()
@@ -65,17 +74,18 @@ fn sequential_project(
         if !report::selected(&id) {
             continue;
         }
+        let project = &*project;
         let mut config = project.config();
         (edit.1)(&mut config);
         let model = project.model(&config);
         let total = model.output_frames(fps);
         let first = (f64::from(total) * start_fraction) as u32;
-        let Some(mut case) = common::begin(&id, &project, decoder) else {
+        let Some(mut case) = common::begin(&id, project, decoder) else {
             continue;
         };
         let frames: Vec<u32> = (first..total).collect();
         let result = rt.block_on(async {
-            let mut player = common::Player::open(&project, config, decoder, RES).await?;
+            let mut player = common::Player::open(project, config, decoder, RES).await?;
             let mut readouts = Vec::new();
             for &f in &frames {
                 readouts.push(
@@ -192,7 +202,8 @@ fn multi_segment_sequential() {
 #[test]
 fn recorded_studio_sequential() {
     let failures = sequential_project(
-        common::recorded(&catalog::recorded_studio(report::tier())),
+        "rec-studio",
+        || common::recorded(&catalog::recorded_studio(report::tier())),
         ("full", no_edit),
         60,
         0.0,

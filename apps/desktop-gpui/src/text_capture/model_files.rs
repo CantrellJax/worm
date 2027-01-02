@@ -261,6 +261,7 @@ pub(super) async fn download(
     cancel: &AtomicBool,
     progress: impl Fn(u64) + Send + Sync,
 ) -> Result<(), String> {
+    let _busy = crate::power::Busy::begin_letting_sleep("Cap is downloading");
     check_cancel(cancel)?;
     let folder = dir.to_owned();
     let (pending, mut complete) = tokio::task::spawn_blocking(move || prepare(&folder))

@@ -329,12 +329,17 @@ impl AutomationHost for CliAutomationHost {
             cmd.env(key, value);
         }
 
+        cmd.stdout(std::process::Stdio::null());
+        cmd.stderr(std::process::Stdio::piped());
         // Kill the child if the timeout drops the future, so a hung command can't outlive the run.
         cmd.kill_on_drop(true);
         if let Some(project) = &ctx.project_path {
             crate::instant_integrity::require_complete(project)?;
         }
-        let output = tokio::time::timeout(COMMAND_TIMEOUT, cmd.output())
+        let child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed to run command: {e}"))?;
+        let output = tokio::time::timeout(COMMAND_TIMEOUT, child.wait_with_output())
             .await
             .map_err(|_| format!("Command timed out after {}s", COMMAND_TIMEOUT.as_secs()))?
             .map_err(|e| format!("Failed to run command: {e}"))?;
@@ -757,6 +762,32 @@ mod tests {
             .unwrap();
         assert!(store.rules[0].enabled && !store.rules[1].enabled);
         assert!(saved_rules(&settings).unwrap().rules[0].enabled);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cli_automation_command_preserves_status_and_stderr() {
+        let run = |script: &str| {
+            let args = vec!["-c".to_string(), script.to_string()];
+            async move {
+                CliAutomationHost
+                    .run_command(
+                        &TriggerContext::new(),
+                        "sh",
+                        &args,
+                        None,
+                        &HashMap::new(),
+                        false,
+                    )
+                    .await
+            }
+        };
+        run("printf 'ignored output'").await.unwrap();
+        let error = run("printf 'ignored output'; printf 'diagnostic' >&2; exit 7")
+            .await
+            .unwrap_err();
+        assert!(error.contains("diagnostic"), "{error}");
+        assert!(error.contains('7'), "{error}");
     }
 
     #[tokio::test]

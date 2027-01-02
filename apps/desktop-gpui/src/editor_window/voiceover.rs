@@ -250,6 +250,7 @@ impl EditorWindow {
             let spawned = std::thread::Builder::new()
                 .name("cap-voiceover".into())
                 .spawn(move || {
+                    let _busy = crate::power::Busy::begin("Cap is recording a voiceover");
                     let take = capture::record(&project, mic.as_deref(), &worker);
                     let _ = send.send(take);
                 });

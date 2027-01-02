@@ -396,19 +396,21 @@ const useSystemDevices = Boolean(process.env.CAP_E2E_SYSTEM_DEVICES);
 const launchExtensionContext = async ({
 	tabCapture = false,
 	fakeAudioFile,
-	viewport,
+	windowSize,
 }: {
 	tabCapture?: boolean;
 	fakeAudioFile?: string;
-	viewport?: null;
+	windowSize?: string;
 } = {}) => {
 	const extension = await launchExtensionBrowser({
 		profilePrefix: "cap-extension-e2e-",
 		headless: !tabCapture,
 		// Without the fake permission UI, grant the camera and mic up front.
 		allowExtensionMedia: tabCapture,
-		viewport,
+		// Pages then report the real window and screen, not an emulated size.
+		viewport: windowSize ? null : undefined,
 		args: [
+			...(windowSize ? [`--window-size=${windowSize}`] : []),
 			`--allowlisted-extension-id=${unpackedExtensionId}`,
 			"--allow-http-screen-capture",
 			"--auto-select-desktop-capture-source=Cap E2E Capture Target",
@@ -461,7 +463,6 @@ type RecordingOptions = {
 	durationMs: number;
 	cachedPlan?: { isPro: boolean; maxRecordingSeconds: number | null };
 	microphoneWarning?: boolean;
-	viewport?: { width: number; height: number };
 };
 
 const DEFAULT_RECORDING_OPTIONS: RecordingOptions = {
@@ -850,7 +851,6 @@ const startRecording = async (
 	await configureExtension(worker, apiBaseUrl, options);
 	const messengerPage = await openExtensionMessengerPage(context, worker);
 	const capturePage = await context.newPage();
-	if (options.viewport) await capturePage.setViewportSize(options.viewport);
 	await capturePage.goto(`${apiBaseUrl}${options.capturePath}`);
 	await capturePage.bringToFront();
 
@@ -1054,22 +1054,14 @@ test.describe("extension recording upload", () => {
 			throw new Error("Test harness did not start");
 		test.skip(!canLaunchHeaded, "Tab capture needs a headed browser");
 		await extension.cleanup();
-		// No default viewport, so pages report the real screen, which is the
-		// frame size unfixed tab capture records into. The tab must be a
-		// different shape for the check to catch a letterboxed recording.
+		// Unfixed tab capture records into a frame the size of the screen. The
+		// tab must be a different shape for the check to catch a letterboxed
+		// recording. The window opens in that shape: resizing it later takes a
+		// moment to reach the capture, which then starts at the old size.
 		extension = await launchExtensionContext({
 			tabCapture: true,
-			viewport: null,
+			windowSize: "700,900",
 		});
-		const screenPage = await extension.context.newPage();
-		const screenAspect = await screenPage.evaluate(
-			() => window.screen.width / window.screen.height,
-		);
-		await screenPage.close();
-		const tab = { width: 1000, height: 1000 };
-		expect(Math.abs(screenAspect - tab.width / tab.height)).toBeGreaterThan(
-			0.1,
-		);
 
 		const worker = await getServiceWorker(extension.context);
 		const { capturePage, messengerPage } = await startRecording(
@@ -1081,12 +1073,13 @@ test.describe("extension recording upload", () => {
 				mode: "tab",
 				systemAudio: true,
 				durationMs: 2_000,
-				viewport: tab,
 			},
 		);
-		await expect(
-			capturePage.evaluate(() => [window.innerWidth, window.innerHeight]),
-		).resolves.toEqual([tab.width, tab.height]);
+		const { tab, screen } = await capturePage.evaluate(() => ({
+			tab: window.innerWidth / window.innerHeight,
+			screen: window.screen.width / window.screen.height,
+		}));
+		expect(Math.abs(screen - tab)).toBeGreaterThan(0.1);
 		const stopResponse = await sendServiceWorkerMessage(messengerPage, {
 			target: "service-worker",
 			type: "stop-recording",
@@ -1095,7 +1088,7 @@ test.describe("extension recording upload", () => {
 		await expectSuccessfulUpload(messengerPage, mockServer.state);
 
 		const { video } = await probeUploadedRecording(mockServer.state);
-		expect(video.width / video.height).toBeCloseTo(tab.width / tab.height, 1);
+		expect(video.width / video.height).toBeCloseTo(tab, 1);
 	});
 
 	for (const options of [

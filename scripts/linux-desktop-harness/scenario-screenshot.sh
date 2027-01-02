@@ -71,14 +71,7 @@ if [[ -n ${AREA:-} ]]; then
   previous=""
   for attempt in $(seq 5); do
     python3 "$here/portal-shot.py" "$out/reference.png" 2>>"$out/actions.log" || { sleep 1; continue; }
-    current=$(python3 -c 'import hashlib, struct, sys
-data, position, digest = open(sys.argv[1], "rb").read(), 8, hashlib.sha256()
-while position < len(data):
-    length, kind = struct.unpack(">I4s", data[position : position + 8])
-    if kind == b"IDAT":
-        digest.update(data[position + 8 : position + 8 + length])
-    position += 12 + length
-print(digest.hexdigest())' "$out/reference.png")
+    current=$(python3 "$here/png-digest.py" "$out/reference.png")
     [[ $current == "$previous" ]] && break
     previous=$current
     sleep 1

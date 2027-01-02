@@ -1466,14 +1466,11 @@ async fn render_for_project(
             .await
     });
     loop {
-        let mut latest = None;
-        while let Ok(progress) = progress_rx.try_recv() {
-            latest = Some(progress);
-        }
+        let (latest, ended) = crate::editor_export::latest_progress(&progress_rx);
         if let Some((rendered, total)) = latest {
             update_stage(this, id, kind, Stage::Rendering { rendered, total }, cx);
         }
-        if progress_rx.is_disconnected() {
+        if ended {
             break;
         }
         cx.background_executor().timer(PROGRESS_POLL).await;
@@ -1529,10 +1526,7 @@ async fn share_recording(
         .await
     });
     loop {
-        let mut latest = None;
-        while let Ok(progress) = progress_rx.try_recv() {
-            latest = Some(progress);
-        }
+        let (latest, ended) = crate::editor_export::latest_progress(&progress_rx);
         if let Some(progress) = latest {
             update_stage(
                 this,
@@ -1542,7 +1536,7 @@ async fn share_recording(
                 cx,
             );
         }
-        if progress_rx.is_disconnected() {
+        if ended {
             break;
         }
         cx.background_executor().timer(PROGRESS_POLL).await;

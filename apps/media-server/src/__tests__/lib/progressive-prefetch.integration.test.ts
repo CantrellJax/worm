@@ -419,12 +419,30 @@ describe("validateVideoInput on a stream", () => {
 	}
 
 	test("reaches the verdict the file decode reaches", async () => {
-		const damaged = source.slice();
-		for (let offset = 40_000; offset < 40_400; offset++) damaged[offset] = 0;
-		const damagedPath = join(directory, "damaged.webm");
-		writeFileSync(damagedPath, damaged);
 		const cleanPath = join(directory, "clean.webm");
 		writeFileSync(cleanPath, source);
+		// Zero one whole video frame: every decoder refuses that, while damage
+		// inside a frame goes unnoticed by some FFmpeg versions. The frame starts
+		// after the WebM block's track number, timecode and flags.
+		const { packets } = JSON.parse(
+			execFileSync("ffprobe", [
+				"-v",
+				"error",
+				"-select_streams",
+				"v:0",
+				"-show_entries",
+				"packet=pos,size",
+				"-of",
+				"json",
+				cleanPath,
+			]).toString(),
+		) as { packets: { pos: string; size: string }[] };
+		const packet = packets[60];
+		if (!packet) throw new Error("The recording has too few video packets");
+		const frame = Number(packet.pos) + 4;
+		const damaged = source.slice().fill(0, frame, frame + Number(packet.size));
+		const damagedPath = join(directory, "damaged.webm");
+		writeFileSync(damagedPath, damaged);
 
 		expect(await validateVideoInput(streamOf(source))).toBe(
 			await validateVideoInput(cleanPath),

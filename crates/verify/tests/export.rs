@@ -44,7 +44,8 @@ fn run(
     determinism: bool,
 ) -> Vec<String> {
     run_project(
-        common::project(&spec),
+        &spec.name,
+        || common::project(&spec),
         variants,
         formats,
         decoders,
@@ -53,27 +54,32 @@ fn run(
     )
 }
 
+/// [`run`] for any project, loaded (or recorded) only when one of its cases
+/// runs in this job.
 fn run_project(
-    project: common::Project,
+    name: &str,
+    project: impl FnOnce() -> common::Project,
     variants: &[Variant],
     formats: &[(Format, u32)],
     decoders: &[Decoder],
     resolution: (u32, u32),
     determinism: bool,
 ) -> Vec<String> {
+    let project = std::cell::LazyCell::new(project);
     let rt = common::runtime();
     let mut failures = Vec::new();
     for variant in variants {
         for &(format, fps) in formats {
             for &decoder in decoders {
-                let id = case_id(&project.name, variant.edit, format, fps, decoder);
+                let id = case_id(name, variant.edit, format, fps, decoder);
                 if !report::selected(&id) {
                     continue;
                 }
+                let project = &*project;
                 let mut config = project.config();
                 (variant.apply)(&mut config);
                 let model = project.model(&config);
-                let Some(mut case) = common::begin(&id, &project, decoder) else {
+                let Some(mut case) = common::begin(&id, project, decoder) else {
                     continue;
                 };
                 let dir = common::scratch_dir(&id);
@@ -89,9 +95,9 @@ fn run_project(
                     format,
                     decoder,
                 };
-                rt.block_on(common::probe_decoders(&mut case, &project, decoder));
+                rt.block_on(common::probe_decoders(&mut case, project, decoder));
                 let first = dir.path().join(format!("a.{ext}"));
-                match rt.block_on(common::export(&project, config.clone(), &run, &first)) {
+                match rt.block_on(common::export(project, config.clone(), &run, &first)) {
                     Err(e) => case.problem("error", format!("export failed: {e}")),
                     Ok(path) => {
                         let frames =
@@ -122,7 +128,7 @@ fn run_project(
                             check_determinism(
                                 &mut case,
                                 &rt,
-                                (&project, &config, &run),
+                                (project, &config, &run),
                                 dir.path(),
                                 ext,
                                 first,
@@ -661,7 +667,14 @@ fn across_segments(config: &mut ProjectConfiguration) {
 #[test]
 #[ignore]
 fn prepare_recorded_fixtures() {
-    common::recorded(&catalog::recorded_studio(report::tier()));
+    // Each group of cases below shares one shard (scripts/verify/shards.py
+    // GROUPS), so the other shards have nothing to record.
+    if report::shard_runs_group("export/rec-studio/*") {
+        common::recorded(&catalog::recorded_studio(report::tier()));
+    }
+    if !report::shard_runs_group("export/instant*") {
+        return;
+    }
     for spec in catalog::instant_variants(report::tier()) {
         cap_verify::fixture::ensure_fixture_keyed(spec.cache_key(), |dir| {
             common::runtime().block_on(cap_verify::pipeline::record_instant(&spec, dir))
@@ -674,7 +687,8 @@ fn prepare_recorded_fixtures() {
 #[test]
 fn recorded_studio() {
     let failures = run_project(
-        common::recorded(&catalog::recorded_studio(report::tier())),
+        "rec-studio",
+        || common::recorded(&catalog::recorded_studio(report::tier())),
         &[
             Variant {
                 edit: "full",
