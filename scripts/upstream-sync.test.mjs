@@ -255,6 +255,7 @@ function fixture(t) {
 				);
 			}
 			passed(fetch());
+			rmSync(env.GITHUB_OUTPUT, { force: true });
 			return step("publish", commits);
 		},
 		run() {
@@ -263,6 +264,11 @@ function fixture(t) {
 			return passed(this.publish(commits));
 		},
 		branch: () => git(fork, "ls-remote", "origin", SYNC_REF),
+		// What the last publish told the workflow.
+		outputs: () =>
+			existsSync(env.GITHUB_OUTPUT)
+				? readFileSync(env.GITHUB_OUTPUT, "utf8")
+				: "",
 	};
 }
 
@@ -275,9 +281,15 @@ test("a conflict opens one issue, updates it, and closes it once the merge lands
 	assert.match(issue.body, /- `shared\.txt`/);
 	assert.doesNotMatch(issue.body, /Cargo\.lock/);
 	assert.equal(f.branch(), "");
+	assert.equal(f.outputs(), "needs_person=true\n");
 
 	f.advance({ "later.txt": "upstream\n" });
 	f.run();
+	assert.equal(
+		f.outputs(),
+		"needs_person=true\n",
+		"every run says so until the merge lands",
+	);
 	[issue, ...others] = f.state().issues;
 	assert.deepEqual(others, []);
 	assert.match(issue.body, /\(3 commits behind\)|\(2 commits behind\)/);
@@ -312,6 +324,7 @@ test("a conflict opens one issue, updates it, and closes it once the merge lands
 	f.git(f.fork, "push", "-q", "origin", "main");
 	assert.match(f.run(), /already contains/);
 	assert.equal(f.state().issues[0].open, false);
+	assert.equal(f.outputs(), "");
 });
 
 test("a clean merge is proposed with lockfiles regenerated and workflows left out", (t) => {
@@ -351,7 +364,7 @@ test("a clean merge is proposed with lockfiles regenerated and workflows left ou
 		f.git(f.fork, "ls-tree", "--name-only", head, ".github/workflows/"),
 		".github/workflows/kept.yml",
 	);
-	assert.match(readFileSync(f.env.GITHUB_OUTPUT, "utf8"), /pushed=true/);
+	assert.equal(f.outputs(), "pushed=true\n");
 });
 
 test("workflows with non-ASCII names are left out like any other", (t) => {
@@ -406,6 +419,7 @@ test("a failing branding guard is reported and nothing is pushed", (t) => {
 	assert.match(issue.title, /a check fails/);
 	assert.match(issue.body, /a name escaped/);
 	assert.equal(f.branch(), "");
+	assert.equal(f.outputs(), "needs_person=true\n");
 });
 
 test("a check's log cannot leave its code block", (t) => {
@@ -686,6 +700,11 @@ test("the workflow lets upstream's code write nothing and hand over two files on
 		"uses: actions/checkout@v4",
 	]);
 	assert.doesNotMatch(job("publish"), /rustup|cargo|node /);
+	assert.match(
+		job("publish"),
+		/if: steps\.proposal\.outputs\.needs_person == 'true'\n {8}run: \|\n.*\n {10}exit 1\n/,
+		"a run nobody has to look at is the only one that passes",
+	);
 	assert.deepEqual(permissions("dispatch"), ["actions: write"]);
 	assert.doesNotMatch(
 		workflow,

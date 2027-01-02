@@ -111,6 +111,11 @@ jobs:
           BASE_SHA: ${{ needs.canonical.outputs.base }}
           UPSTREAM_SHA: ${{ needs.canonical.outputs.upstream }}
         run: scripts/upstream-sync.sh publish "$RUNNER_TEMP/upstream-merge"
+      - name: Fail while the merge needs a person
+        if: steps.proposal.outputs.needs_person == 'true'
+        run: |
+          echo "::error::The upstream merge needs a person. The open issue labelled upstream-conflict says why."
+          exit 1
   dispatch:
     needs: publish
     if: needs.publish.outputs.pushed == 'true'

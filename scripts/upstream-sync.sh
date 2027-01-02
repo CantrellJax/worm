@@ -73,6 +73,7 @@ open_issue() {
 
 # One issue for whatever the sync needs a person for. Its body always holds the latest report; a
 # comment, which notifies, is added only when $3, the reason without the upstream commit, changes.
+# The needs_person output makes the workflow fail, since a passing run is one nobody looks at.
 report() {
 	local title="$1" key body issue previous
 	key="$(printf '%s' "$3" | git hash-object --stdin)"
@@ -80,6 +81,9 @@ report() {
 	if [ "$mode" != publish ]; then
 		printf 'would report "%s"\n%s\n' "$title" "$2"
 		return
+	fi
+	if [ -n "${GITHUB_OUTPUT:-}" ]; then
+		echo "needs_person=true" >>"$GITHUB_OUTPUT"
 	fi
 	gh label create "$LABEL" --color B60205 --description "The upstream merge needs a person" >/dev/null 2>&1 || true
 	issue="$(open_issue)"
