@@ -166,33 +166,38 @@ def shard_count(weights, platform, tier, suites, limit, target):
 
 
 def report_cases(directory):
-    """(test, case, seconds) of every case and unreported test of a report."""
-    tests = {}
-    for path in glob.glob(os.path.join(directory, "sentinel-*.log")):
-        with open(path, encoding="utf-8") as f:
-            first = json.loads(f.readline() or "{}")
-        name = next((a for a in first.get("args", []) if not a.startswith("-")), None)
-        if name:
-            tests[first["pid"]] = f"{first['exe'].rsplit('-', 1)[0]}:{name}"
-    for path in glob.glob(os.path.join(directory, "*.jsonl")):
-        pid = int(os.path.basename(path)[: -len(".jsonl")].rsplit("-", 1)[1])
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                record = json.loads(line)
+    """{case: (test or None, seconds)} of a report; a retry's times replace
+    those of the stalled attempt before it."""
+    out = {}
+    for attempt in (directory, os.path.join(directory, "retry")):
+        # Windows reuses process ids, and both files are named after one: a
+        # log of several processes names no test, and a case must start with
+        # its test binary's name.
+        tests = collections.defaultdict(set)
+        for path in glob.glob(os.path.join(attempt, "sentinel-*.log")):
+            with open(path, encoding="utf-8") as f:
+                headers = [json.loads(line) for line in f if line.startswith('{"args"')]
+            for header in headers:
+                name = next((a for a in header["args"] if not a.startswith("-")), None)
+                tests[header["pid"]].add(f"{header['exe'].rsplit('-', 1)[0]}:{name}")
+        for path in glob.glob(os.path.join(attempt, "*.jsonl")):
+            names = tests[int(os.path.basename(path)[: -len(".jsonl")].rsplit("-", 1)[1])]
+            with open(path, encoding="utf-8") as f:
+                records = [json.loads(line) for line in f]
+            for record in records:
                 case = record.get("case")
                 if case:
-                    # Windows reuses process ids, so the log can be another
-                    # process's: a case starts with its test binary's name.
-                    test = tests.get(pid, "")
+                    test = next(iter(names)) if len(names) == 1 else ""
                     known = test.split(":")[0] == case.split("/")[0]
-                    yield test if known else None, case, record.get("seconds") or 0.0
+                    out[case] = (test if known else None, record.get("seconds") or 0.0)
     junit = os.path.join(directory, "junit.xml")
     for node in ET.parse(junit).getroot().iter("testcase") if os.path.exists(junit) else []:
         test = f"{node.get('classname', '').split('::')[-1]}:{node.get('name')}"
         if test in UNREPORTED:
             # Every shard starts the test; only the one that runs the case
             # takes longer than starting the process does.
-            yield test, UNREPORTED[test], float(node.get("time") or 0.0)
+            out[UNREPORTED[test]] = (test, float(node.get("time") or 0.0))
+    return out
 
 
 def cmd_weights(args):
@@ -202,7 +207,7 @@ def cmd_weights(args):
         best = {}
         for directory in glob.glob(os.path.join(run, "verify-report-*")):
             platform, tier, _ = os.path.basename(directory)[len("verify-report-"):].rsplit("-", 2)
-            for test, case, secs in report_cases(directory):
+            for case, (test, secs) in report_cases(directory).items():
                 key = (case, f"{platform}-{tier}")
                 best[key] = max(best.get(key, 0.0), secs)
                 if test:
@@ -210,12 +215,13 @@ def cmd_weights(args):
         for (case, column), secs in best.items():
             samples[case][column].append(secs)
     columns = [f"{p}-{t}" for p in LANES for t in TIERS]
+    prefixes = [s["cases"]["prefix"] for s in load_suites().values() if s.get("cases")]
     rows = collections.defaultdict(lambda: collections.defaultdict(float))
     for case, seconds in samples.items():
         medians = {column: statistics.median(values) for column, values in seconds.items()}
         test = max(sorted(owners[case]), key=owners[case].get, default="/".join(case.split("/")[:2]))
         if max(medians.values()) < LISTED_SECS and group_of(case) is None:
-            case = case.split("/")[0] + "/*"
+            case = next((p for p in prefixes if case.startswith(p)), case.split("/")[0] + "/") + "*"
         for column, secs in medians.items():
             rows[case, test][column] += secs
     print("\t".join(["case", "test"] + columns))
@@ -281,6 +287,9 @@ def cmd_test(_args):
     ]:
         got = shard_count(fake, "macos", "full", [suites[n] for n in names], 6, target)
         check(got == expected, f"{names} within {target:.0f} s: {got} of at most 6 shards (expected {expected})")
+    prefixes = tuple(s["cases"]["prefix"] for s in suites.values() if s.get("cases"))
+    lost = {case for row in weights.values() for _, case in row if not case.startswith(prefixes)}
+    check(not lost, f"every weight belongs to a suite: {sorted(lost)}")
     with open(os.path.join(ROOT, "crates", "verify", "tests", "export.rs"), encoding="utf-8") as f:
         source = f.read()
     check(all(f'shard_runs_group("{globs[0]}")' in source for globs, _ in GROUPS), "export.rs records the same groups")

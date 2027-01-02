@@ -132,7 +132,7 @@ jobs:
         run: |
           set -euo pipefail
           # A file moved out of a crate changes that crate too.
-          names='.filename, (.previous_filename // empty)'
+          names='[.filename, .previous_filename // empty] | join("\t")'
           files="$RUNNER_TEMP/changed.txt"
           scope=files
           max=300

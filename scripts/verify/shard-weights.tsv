@@ -1,101 +1,100 @@
 case	test	macos-full	macos-fast	macos-vt-full	macos-vt-fast	linux-full	linux-fast	windows-full	windows-fast
-audio/*	audio:playback	2.1	1.3	4.8	3.5	2.7	1.7	2.4	1.5
+audio/*	audio:playback	2.1	1.2	5.1	3.2	2.7	1.7	2.4	1.5
 audio/*	audio:playback_multi_clip	0.1	0.1	0.2	0.2	0.1	0.1	0.1	0.1
 audio/*	audio:resampled_decode_tail	0	0	0	0	0	0	0	0
-audio/*	audio:timing_repair		0.1		0.2		0.1		0.1
+audio/*	audio:timing_repair	0.3	0.1	0.9	0.2	0.4	0.1	0.5	0.1
 audio/*	audio:transport	0.5	0.1	0.8	0.3	0.6	0.2	0.6	0.5
-audio/audio-mix-30s-a2-repair500/full/mp4-app30	audio:timing_repair	3.5		7.4		9.8		84.9	
-audio/audio-mix-30s-a2-repair500/full/mp4-plain30	audio:timing_repair	5.4		5.9		9.8		27.8	
-audio/audio-mix-30s-a2-repair500/full/playback	audio:timing_repair	0.3		1		0.4		0.4	
-audio/audio-mix-30s-a2/cuts/gif30	audio:export_other_formats	1.2		2.7		1.4		13.9	
-audio/audio-mix-30s-a2/cuts/mov30	audio:export_other_formats	1.8		2		1.3		5.1	
-audio/audio-mix-30s-a2/cuts/mp4-app30	audio:export_mp4	1		2.4		2.8		8	
-audio/audio-mix-30s-a2/cuts/mp4-plain30	audio:export_mp4	1		1.9		3.1		14.1	
-audio/audio-mix-30s-a2/encoder-fallback/mp4-app30	audio:encoder_fallback	3.5		10.9		12.5		44.7	
-audio/audio-mix-30s-a2/encoder-fallback/mp4-plain30	audio:encoder_fallback	4.5		9.6		12.4		48.5	
-audio/audio-mix-30s-a2/full/mp4-app30	audio:export_mp4	3.3		10.4		11.3		35.9	
-audio/audio-mix-30s-a2/full/mp4-plain30	audio:export_mp4	4.4		9.6		11.3		53.4	
-audio/audio-mix-30s-a2/full/preview-speed	audio:preview_speed_playback	2		4.2		2.3		2.1	
-audio/audio-mix-30s-a2/full/transport	audio:transport	0.4		1.1		0.6		0.5	
-audio/audio-mix-30s-a2/levels/mp4-app30	audio:export_mp4	0.9		2.6		3.4		8.1	
-audio/audio-mix-30s-a2/levels/mp4-plain30	audio:export_mp4	0.7		2.7		3.1		14.2	
-audio/audio-mix-30s-a2/long-crossfade/mp4-app30	audio:export_mp4	2.2		2.3		2.7		15	
-audio/audio-mix-30s-a2/long-crossfade/mp4-plain30	audio:export_mp4	2		2.1		2.6		27.3	
-audio/audio-mix-30s-a2/long-fade-black/mp4-app30	audio:export_mp4	1.4		2.1		2.9		3.4	
-audio/audio-mix-30s-a2/long-fade-black/mp4-plain30	audio:export_mp4	1.5		2.3		2.6		5.7	
-audio/audio-mix-30s-a2/music-cuts/mp4-app30	audio:export_mp4	2		3.9		3.3		10.1	
-audio/audio-mix-30s-a2/music-cuts/mp4-plain30	audio:export_mp4	0.9		3.8		3.4		12.2	
-audio/audio-mix-30s-a2/muted-music/mp4-app30	audio:export_mp4	4.5		9.1		12.6		71.8	
-audio/audio-mix-30s-a2/muted-music/mp4-plain30	audio:export_mp4	2.2		10.6		11		80	
-audio/audio-mix-30s-a2/oracle-self-check	audio:oracle_self_check	0.3		1.2		0.4		0.4	
-audio/audio-mix-30s-a2/speeds-match/mp4-app30	audio:export_mp4	1.6		2.1		2.9		4.4	
-audio/audio-mix-30s-a2/speeds-match/mp4-plain30	audio:export_mp4	1.7		1.7		2.8		8.2	
-audio/audio-mix-30s-a2/speeds-match/preview-speed	audio:preview_speed_playback	1.8		5.2		2.3		2.1	
-audio/audio-mix-30s-a2/speeds-muted/mp4-app30	audio:export_mp4	1.1		1.5		2.6		15.2	
-audio/audio-mix-30s-a2/speeds-muted/mp4-plain30	audio:export_mp4	0.9		1.7		2.7		7.7	
-audio/audio-mix-30s-a2/studio-sound-cuts/transport	audio:transport	1.2		2.3		1.4		1.4	
-audio/audio-mix-30s-a2/studio-sound-full/transport	audio:transport	1		2.4		1.3		1	
-audio/audio-mix-30s-a2/studio-sound-music/additive	audio:studio_sound_music_is_additive	0.9		3.4		0.7		0.7	
-audio/audio-mix-30s-a2/studio-sound-music/mp4-app10	audio:studio_sound_music	1.7		4.2		2.4		5.1	
-audio/audio-mix-30s-a2/studio-sound-music/mp4-app30	audio:studio_sound_music	3.3		5.5		4.9		41.8	
-audio/audio-mix-30s-a2/studio-sound-music/mp4-plain10	audio:studio_sound_music	2.6		5.1		2		4.9	
-audio/audio-mix-30s-a2/studio-sound-music/mp4-plain30	audio:studio_sound_music	2.4		4.2		5.1		18.4	
+audio/audio-mix-30s-a2-repair500/full/mp4-app30	audio:timing_repair	3.6		6.4		9.8		87.6	
+audio/audio-mix-30s-a2-repair500/full/mp4-plain30	audio:timing_repair	5.2		7.1		9.7		27.8	
+audio/audio-mix-30s-a2/cuts/gif30	audio:export_other_formats	1.2		2.8		1.4		10.4	
+audio/audio-mix-30s-a2/cuts/mov30	audio:export_other_formats	1.8		2		1.2		5.1	
+audio/audio-mix-30s-a2/cuts/mp4-app30	audio:export_mp4	1		2.7		2.8		7.8	
+audio/audio-mix-30s-a2/cuts/mp4-plain30	audio:export_mp4	0.8		2.1		3.1		12.6	
+audio/audio-mix-30s-a2/encoder-fallback/mp4-app30	audio:encoder_fallback	3.4		12.5		12.6		49.5	
+audio/audio-mix-30s-a2/encoder-fallback/mp4-plain30	audio:encoder_fallback	4.5		9.4		12.5		46.5	
+audio/audio-mix-30s-a2/full/mp4-app30	audio:export_mp4	3.3		11.9		11.4		38.5	
+audio/audio-mix-30s-a2/full/mp4-plain30	audio:export_mp4	4.3		9.3		11.4		56.5	
+audio/audio-mix-30s-a2/full/preview-speed	audio:preview_speed_playback	1.9		4.4		2.3		2.1	
+audio/audio-mix-30s-a2/full/transport	audio:transport	0.4		1		0.6		0.5	
+audio/audio-mix-30s-a2/levels/mp4-app30	audio:export_mp4	1		2.8		3.4		8.2	
+audio/audio-mix-30s-a2/levels/mp4-plain30	audio:export_mp4	0.7		2.2		3.1		13.4	
+audio/audio-mix-30s-a2/long-crossfade/mp4-app30	audio:export_mp4	2.1		2.5		2.6		15	
+audio/audio-mix-30s-a2/long-crossfade/mp4-plain30	audio:export_mp4	1.9		2.3		2.6		27.2	
+audio/audio-mix-30s-a2/long-fade-black/mp4-app30	audio:export_mp4	1.5		1.9		2.9		3.4	
+audio/audio-mix-30s-a2/long-fade-black/mp4-plain30	audio:export_mp4	1.5		2		2.6		5.3	
+audio/audio-mix-30s-a2/music-cuts/mp4-app30	audio:export_mp4	2.1		3.7		3.3		10.1	
+audio/audio-mix-30s-a2/music-cuts/mp4-plain30	audio:export_mp4	0.9		2.8		3.3		12.2	
+audio/audio-mix-30s-a2/muted-music/mp4-app30	audio:export_mp4	4.2		9.8		12.5		58.4	
+audio/audio-mix-30s-a2/muted-music/mp4-plain30	audio:export_mp4	2.2		9.9		11		80.2	
+audio/audio-mix-30s-a2/oracle-self-check	audio:oracle_self_check	0.4		1.1		0.4		0.4	
+audio/audio-mix-30s-a2/speeds-match/mp4-app30	audio:export_mp4	1.6		2.5		2.9		4.5	
+audio/audio-mix-30s-a2/speeds-match/mp4-plain30	audio:export_mp4	1.6		1.5		2.8		7.6	
+audio/audio-mix-30s-a2/speeds-match/preview-speed	audio:preview_speed_playback	1.8		4.7		2.3		2.1	
+audio/audio-mix-30s-a2/speeds-muted/mp4-app30	audio:export_mp4	1.1		1.7		2.6		14.3	
+audio/audio-mix-30s-a2/speeds-muted/mp4-plain30	audio:export_mp4	0.8		1.9		2.7		7.9	
+audio/audio-mix-30s-a2/studio-sound-cuts/transport	audio:transport	1.1		2.3		1.4		1.5	
+audio/audio-mix-30s-a2/studio-sound-full/transport	audio:transport	0.9		2.6		1.3		1	
+audio/audio-mix-30s-a2/studio-sound-music/additive	audio:studio_sound_music_is_additive	1		3.1		0.7		0.8	
+audio/audio-mix-30s-a2/studio-sound-music/mp4-app10	audio:studio_sound_music	1.7		3.7		2.3		4.9	
+audio/audio-mix-30s-a2/studio-sound-music/mp4-app30	audio:studio_sound_music	3.2		5.6		4.9		41.1	
+audio/audio-mix-30s-a2/studio-sound-music/mp4-plain10	audio:studio_sound_music	2.4		4.7		2		5.1	
+audio/audio-mix-30s-a2/studio-sound-music/mp4-plain30	audio:studio_sound_music	2.2		3.9		5.1		16	
 audio/audio-mix-30s-a2/studio-sound-music/playback	audio:studio_sound_music	0.6		1.2		0.6		0.7	
-audio/audio-mix-30s-a2/studio-sound-short-cut/mp4-app30	audio:export_mp4	1.5		1.9		2.6		17.4	
-audio/audio-mix-30s-a2/studio-sound-short-cut/mp4-plain30	audio:export_mp4	1.2		2.2		2.6		8.2	
-audio/audio-mix-30s-a2/studio-sound/mp4-app10	audio:export_studio_sound_low_fps	1		2		1.1		2.1	
-audio/audio-mix-30s-a2/studio-sound/mp4-app30	audio:export_mp4	2		4		2.7		10.9	
-audio/audio-mix-30s-a2/studio-sound/mp4-plain30	audio:export_mp4	2.2		2.9		2.9		4.1	
-audio/audio-mix-30s-a2/transition/mp4-app30	audio:export_mp4	1.9		2.5		2.8		2.9	
-audio/audio-mix-30s-a2/transition/mp4-plain30	audio:export_mp4	1		1.8		2.5		9.3	
-audio/audio-mix-8s-a2-repair500/full/mp4-app30	audio:timing_repair		1.3		2.3		2.7		13.7
+audio/audio-mix-30s-a2/studio-sound-short-cut/mp4-app30	audio:export_mp4	1.4		2.1		2.6		15.2	
+audio/audio-mix-30s-a2/studio-sound-short-cut/mp4-plain30	audio:export_mp4	1.2		2.4		2.7		8.5	
+audio/audio-mix-30s-a2/studio-sound/mp4-app10	audio:export_studio_sound_low_fps	1		2.2		1.1		2.1	
+audio/audio-mix-30s-a2/studio-sound/mp4-app30	audio:export_mp4	1.6		3.9		2.7		11.3	
+audio/audio-mix-30s-a2/studio-sound/mp4-plain30	audio:export_mp4	2		2.9		2.9		5.1	
+audio/audio-mix-30s-a2/transition/mp4-app30	audio:export_mp4	1.6		2.6		2.8		3	
+audio/audio-mix-30s-a2/transition/mp4-plain30	audio:export_mp4	1		2.2		2.5		9.7	
+audio/audio-mix-8s-a2-repair500/full/mp4-app30	audio:timing_repair		1.3		2.2		2.7		13.4
 audio/audio-mix-8s-a2-repair500/full/mp4-plain30	audio:timing_repair						2.7		
-audio/audio-mix-8s-a2/cuts/gif30	audio:export_other_formats						1.3		
-audio/audio-mix-8s-a2/cuts/mov30	audio:export_other_formats		0.8		2.4		1.2		
-audio/audio-mix-8s-a2/cuts/mp4-app30	audio:export_mp4		1.1		3.1		2.9		4.6
+audio/audio-mix-8s-a2/cuts/gif30	audio:export_other_formats						1.2		
+audio/audio-mix-8s-a2/cuts/mov30	audio:export_other_formats		0.9		2.4		1.2		
+audio/audio-mix-8s-a2/cuts/mp4-app30	audio:export_mp4		1.2		3.4		2.8		4.7
 audio/audio-mix-8s-a2/cuts/mp4-plain30	audio:export_mp4						2.7		
-audio/audio-mix-8s-a2/encoder-fallback/mp4-app30	audio:encoder_fallback		1.7		5.7		4.3		9.5
+audio/audio-mix-8s-a2/encoder-fallback/mp4-app30	audio:encoder_fallback		1.7		6.2		4.3		9.6
 audio/audio-mix-8s-a2/encoder-fallback/mp4-plain30	audio:encoder_fallback						4.1		
-audio/audio-mix-8s-a2/full/mp4-app30	audio:export_mp4		1.6		5.6		3.3		6
+audio/audio-mix-8s-a2/full/mp4-app30	audio:export_mp4		1.6		6.1		3.3		5.9
 audio/audio-mix-8s-a2/full/mp4-plain30	audio:export_mp4						3.1		
-audio/audio-mix-8s-a2/full/preview-speed	audio:preview_speed_playback		1.6		4.4		2.2		2
-audio/audio-mix-8s-a2/levels/mp4-app30	audio:export_mp4		0.5		1.5		3.2		6.5
+audio/audio-mix-8s-a2/full/preview-speed	audio:preview_speed_playback		1.7		4.4		2.2		2
+audio/audio-mix-8s-a2/levels/mp4-app30	audio:export_mp4		0.6		1.7		3.1		6.5
 audio/audio-mix-8s-a2/levels/mp4-plain30	audio:export_mp4						3		
-audio/audio-mix-8s-a2/long-crossfade/mp4-app30	audio:export_mp4		1.1		2.3		2.9		8.7
+audio/audio-mix-8s-a2/long-crossfade/mp4-app30	audio:export_mp4		1		2.5		2.9		9.8
 audio/audio-mix-8s-a2/long-crossfade/mp4-plain30	audio:export_mp4						2.8		
-audio/audio-mix-8s-a2/long-fade-black/mp4-app30	audio:export_mp4		1.1		2.2		3		12.9
+audio/audio-mix-8s-a2/long-fade-black/mp4-app30	audio:export_mp4		1.1		2.4		3		13.1
 audio/audio-mix-8s-a2/long-fade-black/mp4-plain30	audio:export_mp4						3.1		
-audio/audio-mix-8s-a2/music-cuts/mp4-app30	audio:export_mp4		1.5		3		2.9		7.4
-audio/audio-mix-8s-a2/music-cuts/mp4-plain30	audio:export_mp4						3.1		
-audio/audio-mix-8s-a2/muted-music/mp4-app30	audio:export_mp4		0.7		2		3.3		13.6
+audio/audio-mix-8s-a2/music-cuts/mp4-app30	audio:export_mp4		0.8		3.1		3		7.4
+audio/audio-mix-8s-a2/music-cuts/mp4-plain30	audio:export_mp4						3		
+audio/audio-mix-8s-a2/muted-music/mp4-app30	audio:export_mp4		0.8		2.4		3.3		13.2
 audio/audio-mix-8s-a2/muted-music/mp4-plain30	audio:export_mp4						3.7		
-audio/audio-mix-8s-a2/oracle-self-check	audio:oracle_self_check		0.4		1.2		0.4		0.4
-audio/audio-mix-8s-a2/speeds-match/mp4-app30	audio:export_mp4		0.6		1.8		2.7		4.4
+audio/audio-mix-8s-a2/oracle-self-check	audio:oracle_self_check		0.4		1.5		0.4		0.4
+audio/audio-mix-8s-a2/speeds-match/mp4-app30	audio:export_mp4		0.6		1.7		2.7		4.4
 audio/audio-mix-8s-a2/speeds-match/mp4-plain30	audio:export_mp4						2.8		
-audio/audio-mix-8s-a2/speeds-match/preview-speed	audio:preview_speed_playback		2.2		6.6		2.1		2.1
-audio/audio-mix-8s-a2/speeds-muted/mp4-app30	audio:export_mp4		0.7		2.1		2.5		5.6
+audio/audio-mix-8s-a2/speeds-match/preview-speed	audio:preview_speed_playback		2.2		6.2		2		2.1
+audio/audio-mix-8s-a2/speeds-muted/mp4-app30	audio:export_mp4		0.7		2.4		2.5		5.8
 audio/audio-mix-8s-a2/speeds-muted/mp4-plain30	audio:export_mp4						2.7		
-audio/audio-mix-8s-a2/studio-sound-full/transport	audio:transport		0.8		2.1		0.9		1.3
-audio/audio-mix-8s-a2/studio-sound-music/additive	audio:studio_sound_music_is_additive		1.1		2.9		0.7		0.7
-audio/audio-mix-8s-a2/studio-sound-music/mp4-app10	audio:studio_sound_music		2.3		3.4		2		5.9
-audio/audio-mix-8s-a2/studio-sound-music/mp4-app30	audio:studio_sound_music		2.9		4.4		4.9		9.1
-audio/audio-mix-8s-a2/studio-sound-music/mp4-plain10	audio:studio_sound_music		2.2		3.8		2		6
-audio/audio-mix-8s-a2/studio-sound-music/mp4-plain30	audio:studio_sound_music						4.6		
+audio/audio-mix-8s-a2/studio-sound-full/transport	audio:transport		0.8		2.2		0.9		1.3
+audio/audio-mix-8s-a2/studio-sound-music/additive	audio:studio_sound_music_is_additive		1.1		3.3		0.7		0.7
+audio/audio-mix-8s-a2/studio-sound-music/mp4-app10	audio:studio_sound_music		2.3		3.6		2		5.5
+audio/audio-mix-8s-a2/studio-sound-music/mp4-app30	audio:studio_sound_music		2.7		4.3		4.9		9.1
+audio/audio-mix-8s-a2/studio-sound-music/mp4-plain10	audio:studio_sound_music		2		4		2		6.1
+audio/audio-mix-8s-a2/studio-sound-music/mp4-plain30	audio:studio_sound_music						4.7		
 audio/audio-mix-8s-a2/studio-sound-music/playback	audio:studio_sound_music		0.4		1.1		0.5		0.6
-audio/audio-mix-8s-a2/studio-sound-short-cut/mp4-app30	audio:export_mp4		1.1		2.4		2.8		7.7
+audio/audio-mix-8s-a2/studio-sound-short-cut/mp4-app30	audio:export_mp4		1		2.3		2.8		8.1
 audio/audio-mix-8s-a2/studio-sound-short-cut/mp4-plain30	audio:export_mp4						2.9		
-audio/audio-mix-8s-a2/studio-sound/mp4-app10	audio:export_studio_sound_low_fps		0.8		2.1		1.1		1.8
-audio/audio-mix-8s-a2/studio-sound/mp4-app30	audio:export_mp4		1.3		3.1		3.3		7.7
+audio/audio-mix-8s-a2/studio-sound/mp4-app10	audio:export_studio_sound_low_fps		0.9		2.2		1.1		1.8
+audio/audio-mix-8s-a2/studio-sound/mp4-app30	audio:export_mp4		1		3.4		3.2		7.8
 audio/audio-mix-8s-a2/studio-sound/mp4-plain30	audio:export_mp4						2.9		
-audio/audio-mix-8s-a2/transition/mp4-app30	audio:export_mp4		1.1		3		2.7		6.7
+audio/audio-mix-8s-a2/transition/mp4-app30	audio:export_mp4		1.4		3.2		2.7		6.8
 audio/audio-mix-8s-a2/transition/mp4-plain30	audio:export_mp4						2.7		
-audio/audio-multi-a2/full/mp4-app30	audio:export_multi_clip	1.3	1.6	7.4	5.5	3.9	3.5	7.5	6
-audio/audio-multi-a2/full/mp4-plain30	audio:export_multi_clip	1.4		1.9		3.6	3.7	7.7	
-audio/audio-multi-a2/reorder/mp4-app30	audio:export_multi_clip	0.9	1	1.8	3.4	3.4	3.5	31.3	10.9
-audio/audio-multi-a2/reorder/mp4-plain30	audio:export_multi_clip	0.9		4		3.5	3.6	24	
-audio/stereo-left/full/mp4-app30	audio:stereo_channels	3.5	0.6	4.5	1.8	9.6	2.6	90.5	5.7
+audio/audio-multi-a2/full/mp4-app30	audio:export_multi_clip	1.3	1.6	6.7	5.9	3.9	3.5	7.2	6
+audio/audio-multi-a2/full/mp4-plain30	audio:export_multi_clip	1.3		2.1		3.5	3.6	7.8	
+audio/audio-multi-a2/reorder/mp4-app30	audio:export_multi_clip	1	0.8	1.9	3.7	3.4	3.5	29.8	10.7
+audio/audio-multi-a2/reorder/mp4-plain30	audio:export_multi_clip	1		3.5		3.4	3.6	19.8	
+audio/stereo-left/full/mp4-app30	audio:stereo_channels	3	0.6	4.9	1.8	9.6	2.6	88.6	5.7
 captions/*	captions:editor_open					0.4	0.4		
-captions/*	captions:legacy_migration					0.6	0		
+captions/*	captions:legacy_migration					0.5	0		
 captions/*	captions:legacy_migration_caption_at_timeline_end					0	0		
 captions/*	captions:projection_all					1	0.1		
 captions/*	captions:projection_cuts_speeds					0.9	0		
@@ -104,31 +103,31 @@ captions/*	captions:projection_holds					1	0.1
 captions/*	captions:projection_transitions					0.9	0		
 captions/*	captions:round_trip_on_disk					0.3	0		
 captions/*	captions:transcription_audio_words					0.1	0.1		
-captions/render/basic/back-to-back	captions:render_single_clip					7.3	7.9		
+captions/render/basic/back-to-back	captions:render_single_clip					7.3	7.8		
 captions/render/basic/cuts-speeds-reorder	captions:render_single_clip					6.5	6.9		
-captions/render/basic/full	captions:render_single_clip					7.3	7.3		
+captions/render/basic/full	captions:render_single_clip					7.2	7.3		
 captions/render/basic/slow	captions:render_single_clip					10.7	10.1		
 captions/render/basic/stale-track	captions:render_single_clip					6.9	7		
 captions/render/basic/transition	captions:render_single_clip					6.4	6.7		
-captions/render/multi-segment/reorder	captions:render_multi_clip					8.3	8.2		
-chaos/*	chaos:chaos_export	8.4	4.1						
-chaos/*	chaos:chaos_files	41.4	38.1						
-chaos/*	chaos:chaos_fragments	16.9	18						
-chaos/*	chaos:chaos_recording	34	22.5						
+captions/render/multi-segment/reorder	captions:render_multi_clip					8.3	8.3		
+chaos/*	chaos:chaos_export	9.5	4.1						
+chaos/*	chaos:chaos_files	41.3	37.6						
+chaos/*	chaos:chaos_fragments	17	18						
+chaos/*	chaos:chaos_recording	33	21.4						
 chaos/editor/poison/background-padding/inf	chaos:chaos_editor	1.5							
-chaos/editor/poison/background-padding/nan	chaos:chaos_editor	1.6	1.7						
+chaos/editor/poison/background-padding/nan	chaos:chaos_editor	1.6	1.6						
 chaos/editor/poison/background-padding/neg-inf	chaos:chaos_editor	1.5							
 chaos/editor/poison/background-rounding/inf	chaos:chaos_editor	1.5							
 chaos/editor/poison/background-rounding/nan	chaos:chaos_editor	1.5							
 chaos/editor/poison/background-rounding/neg-inf	chaos:chaos_editor	1.6							
 chaos/editor/poison/camera-size/inf	chaos:chaos_editor	1.5							
-chaos/editor/poison/camera-size/nan	chaos:chaos_editor	1.5							
+chaos/editor/poison/camera-size/nan	chaos:chaos_editor	1.6							
 chaos/editor/poison/camera-size/neg-inf	chaos:chaos_editor	1.6							
 chaos/editor/poison/caption-start/inf	chaos:chaos_editor	1.5							
 chaos/editor/poison/caption-start/nan	chaos:chaos_editor	1.5							
 chaos/editor/poison/caption-start/neg-inf	chaos:chaos_editor	1.7							
-chaos/editor/poison/clip-offset/inf	chaos:chaos_editor	1.6							
-chaos/editor/poison/clip-offset/nan	chaos:chaos_editor	1.6							
+chaos/editor/poison/clip-offset/inf	chaos:chaos_editor	1.5							
+chaos/editor/poison/clip-offset/nan	chaos:chaos_editor	1.5							
 chaos/editor/poison/clip-offset/neg-inf	chaos:chaos_editor	1.5							
 chaos/editor/poison/cursor-motion-blur/inf	chaos:chaos_editor	1.5							
 chaos/editor/poison/cursor-motion-blur/nan	chaos:chaos_editor	1.5							
@@ -143,7 +142,7 @@ chaos/editor/poison/scene-transition/inf	chaos:chaos_editor	1.5
 chaos/editor/poison/scene-transition/nan	chaos:chaos_editor	1.5							
 chaos/editor/poison/scene-transition/neg-inf	chaos:chaos_editor	1.5							
 chaos/editor/poison/screen-motion-blur/inf	chaos:chaos_editor	1.5							
-chaos/editor/poison/screen-motion-blur/nan	chaos:chaos_editor	1.5							
+chaos/editor/poison/screen-motion-blur/nan	chaos:chaos_editor	1.6							
 chaos/editor/poison/screen-motion-blur/neg-inf	chaos:chaos_editor	1.6							
 chaos/editor/poison/segment-end/inf	chaos:chaos_editor	1.5							
 chaos/editor/poison/segment-end/nan	chaos:chaos_editor	1.6	1.5						
@@ -152,11 +151,11 @@ chaos/editor/poison/segment-start/inf	chaos:chaos_editor	1.6
 chaos/editor/poison/segment-start/nan	chaos:chaos_editor	1.6							
 chaos/editor/poison/segment-start/neg-inf	chaos:chaos_editor	1.5							
 chaos/editor/poison/text-font-size/inf	chaos:chaos_editor	1.5							
-chaos/editor/poison/text-font-size/nan	chaos:chaos_editor	1.6							
+chaos/editor/poison/text-font-size/nan	chaos:chaos_editor	1.5							
 chaos/editor/poison/text-font-size/neg-inf	chaos:chaos_editor	1.5							
-chaos/editor/poison/timescale/inf	chaos:chaos_editor	2.2							
+chaos/editor/poison/timescale/inf	chaos:chaos_editor	1.8							
 chaos/editor/poison/timescale/nan	chaos:chaos_editor	1.5	2.4						
-chaos/editor/poison/timescale/neg-inf	chaos:chaos_editor	2.1							
+chaos/editor/poison/timescale/neg-inf	chaos:chaos_editor	1.6							
 chaos/editor/poison/transition-duration/inf	chaos:chaos_editor	1.5							
 chaos/editor/poison/transition-duration/nan	chaos:chaos_editor	1.5							
 chaos/editor/poison/transition-duration/neg-inf	chaos:chaos_editor	1.6							
@@ -165,115 +164,115 @@ chaos/editor/poison/zoom-amount/nan	chaos:chaos_editor	2.1	1.6
 chaos/editor/poison/zoom-amount/neg-inf	chaos:chaos_editor	1.5							
 chaos/editor/poison/zoom-start/inf	chaos:chaos_editor	1.6							
 chaos/editor/poison/zoom-start/nan	chaos:chaos_editor	1.6							
-chaos/editor/poison/zoom-start/neg-inf	chaos:chaos_editor	1.6							
-chaos/export/gif/control	chaos:chaos_export	1.3	1.2						
-chaos/export/gif/fps-240	chaos:chaos_export	2.5							
-chaos/export/gif/resolution-0x0	chaos:chaos_export	1.1	1						
-chaos/export/gif/resolution-1x1	chaos:chaos_export	1.1	0.9						
+chaos/editor/poison/zoom-start/neg-inf	chaos:chaos_editor	1.5							
+chaos/export/gif/control	chaos:chaos_export	1.4	1.1						
+chaos/export/gif/fps-240	chaos:chaos_export	2.2							
+chaos/export/gif/resolution-0x0	chaos:chaos_export	0.9	1.1						
+chaos/export/gif/resolution-1x1	chaos:chaos_export	1.2	1						
 chaos/export/mov/control	chaos:chaos_export	1.1	1.3						
-chaos/export/mov/resolution-0x0	chaos:chaos_export	1.2	1.3						
-chaos/export/mp4/bpp-inf	chaos:chaos_export	1.2	1.2						
+chaos/export/mov/resolution-0x0	chaos:chaos_export	1.1	1.2						
+chaos/export/mp4/bpp-inf	chaos:chaos_export	1.1	1.1						
 chaos/export/mp4/bpp-nan	chaos:chaos_export	1.3	1						
-chaos/export/mp4/bpp-negative	chaos:chaos_export	1.3	1						
+chaos/export/mp4/bpp-negative	chaos:chaos_export	1.4	0.9						
 chaos/export/mp4/bpp-zero	chaos:chaos_export	1.1	1.1						
-chaos/export/mp4/control	chaos:chaos_export	2.1	1.4						
-chaos/export/mp4/fps-240	chaos:chaos_export	2.3	2.3						
-chaos/export/mp4/resolution-0x0	chaos:chaos_export	1.2	1						
-chaos/export/mp4/resolution-16384	chaos:chaos_export	3.1							
-chaos/export/mp4/resolution-1x1	chaos:chaos_export	0.9	1.2						
-chaos/export/mp4/resolution-3x3	chaos:chaos_export	1	1.3						
-chaos/export/mp4/resolution-max	chaos:chaos_export	4.7	3.3						
+chaos/export/mp4/control	chaos:chaos_export	2	1.3						
+chaos/export/mp4/fps-240	chaos:chaos_export	2.3	2.2						
+chaos/export/mp4/resolution-0x0	chaos:chaos_export	1.2	1.1						
+chaos/export/mp4/resolution-16384	chaos:chaos_export	3.2							
+chaos/export/mp4/resolution-1x1	chaos:chaos_export	1	1.1						
+chaos/export/mp4/resolution-3x3	chaos:chaos_export	1.1	1.3						
+chaos/export/mp4/resolution-max	chaos:chaos_export	4.6	3.2						
 chaos/export/mp4/resolution-odd	chaos:chaos_export	1.2	1						
-chaos/export/mp4/resolution-tall	chaos:chaos_export	1.4	1						
-chaos/export/poison/background-padding/inf	chaos:chaos_export	1.1	1.4						
-chaos/export/poison/background-padding/nan	chaos:chaos_export	1.3	1.4						
+chaos/export/mp4/resolution-tall	chaos:chaos_export	1.5	1.1						
+chaos/export/poison/background-padding/inf	chaos:chaos_export	1.1	1.3						
+chaos/export/poison/background-padding/nan	chaos:chaos_export	1.3	1.5						
 chaos/export/poison/background-padding/neg-inf	chaos:chaos_export	1							
-chaos/export/poison/background-rounding/inf	chaos:chaos_export	1							
-chaos/export/poison/background-rounding/nan	chaos:chaos_export	1.3	1.4						
+chaos/export/poison/background-rounding/inf	chaos:chaos_export	1.2							
+chaos/export/poison/background-rounding/nan	chaos:chaos_export	1.2	1.3						
 chaos/export/poison/camera-size/inf	chaos:chaos_export	1.2							
-chaos/export/poison/camera-size/nan	chaos:chaos_export	1.3	1.2						
+chaos/export/poison/camera-size/nan	chaos:chaos_export	1.3	1.3						
 chaos/export/poison/caption-start/inf	chaos:chaos_export	1							
-chaos/export/poison/caption-start/nan	chaos:chaos_export	1.4	1.2						
+chaos/export/poison/caption-start/nan	chaos:chaos_export	1.3	1.1						
 chaos/export/poison/caption-start/neg-inf	chaos:chaos_export	1.2							
 chaos/export/poison/clip-offset/inf	chaos:chaos_export	1.9	2.4						
-chaos/export/poison/clip-offset/nan	chaos:chaos_export	1.1	1.3						
-chaos/export/poison/clip-offset/neg-inf	chaos:chaos_export	1.2							
-chaos/export/poison/cursor-motion-blur/inf	chaos:chaos_export	1.3							
-chaos/export/poison/cursor-motion-blur/nan	chaos:chaos_export	1.1	1.3						
+chaos/export/poison/clip-offset/nan	chaos:chaos_export	1.1	1.2						
+chaos/export/poison/clip-offset/neg-inf	chaos:chaos_export	1.3							
+chaos/export/poison/cursor-motion-blur/inf	chaos:chaos_export	1.1							
+chaos/export/poison/cursor-motion-blur/nan	chaos:chaos_export	1.2	1.3						
 chaos/export/poison/cursor-tension/inf	chaos:chaos_export	1.2							
-chaos/export/poison/cursor-tension/nan	chaos:chaos_export	1.1	1.4						
+chaos/export/poison/cursor-tension/nan	chaos:chaos_export	1.1	1.3						
 chaos/export/poison/cursor-tension/neg-inf	chaos:chaos_export	1.3							
 chaos/export/poison/mask-center/inf	chaos:chaos_export	1.2							
-chaos/export/poison/mask-center/nan	chaos:chaos_export	1.2	1.3						
-chaos/export/poison/mask-center/neg-inf	chaos:chaos_export	1.6							
+chaos/export/poison/mask-center/nan	chaos:chaos_export	1.2	1.2						
+chaos/export/poison/mask-center/neg-inf	chaos:chaos_export	1.5							
 chaos/export/poison/scene-transition/inf	chaos:chaos_export	1.3							
-chaos/export/poison/scene-transition/nan	chaos:chaos_export	1.3	1.4						
+chaos/export/poison/scene-transition/nan	chaos:chaos_export	1.3	1.3						
 chaos/export/poison/scene-transition/neg-inf	chaos:chaos_export	1.2							
 chaos/export/poison/screen-motion-blur/inf	chaos:chaos_export	1.2							
-chaos/export/poison/screen-motion-blur/nan	chaos:chaos_export	1.2	1.3						
-chaos/export/poison/screen-motion-blur/neg-inf	chaos:chaos_export	1							
-chaos/export/poison/segment-end/inf	chaos:chaos_export	1.3	1.5						
+chaos/export/poison/screen-motion-blur/nan	chaos:chaos_export	1.2	1.2						
+chaos/export/poison/segment-end/inf	chaos:chaos_export	1.5	1.5						
 chaos/export/poison/text-font-size/inf	chaos:chaos_export	1.1							
-chaos/export/poison/text-font-size/nan	chaos:chaos_export	1.5	1.5						
+chaos/export/poison/text-font-size/nan	chaos:chaos_export	1.5	1.4						
 chaos/export/poison/text-font-size/neg-inf	chaos:chaos_export	1.2							
-chaos/export/poison/transition-duration/inf	chaos:chaos_export	1.1							
-chaos/export/poison/transition-duration/nan	chaos:chaos_export	1.5	1.5						
-chaos/export/poison/transition-duration/neg-inf	chaos:chaos_export	1.4							
-chaos/export/poison/zoom-amount/inf	chaos:chaos_export	1.4							
-chaos/export/poison/zoom-amount/nan	chaos:chaos_export	0.9	1.6						
+chaos/export/poison/transition-duration/inf	chaos:chaos_export	1.4							
+chaos/export/poison/transition-duration/nan	chaos:chaos_export	1.4	1.5						
+chaos/export/poison/transition-duration/neg-inf	chaos:chaos_export	1.2							
+chaos/export/poison/zoom-amount/inf	chaos:chaos_export	1.3							
+chaos/export/poison/zoom-amount/nan	chaos:chaos_export	1	1.5						
 chaos/export/poison/zoom-amount/neg-inf	chaos:chaos_export	1.1							
 chaos/export/poison/zoom-start/inf	chaos:chaos_export	1.1							
-chaos/export/poison/zoom-start/nan	chaos:chaos_export	1.3	1.5						
+chaos/export/poison/zoom-start/nan	chaos:chaos_export	1.2	1.4						
 chaos/export/poison/zoom-start/neg-inf	chaos:chaos_export	1.4							
 chaos/files/annotations-hostile/editor	chaos:chaos_files	2.3							
-chaos/files/aspect-and-unicode/editor	chaos:chaos_files	2.2							
+chaos/files/aspect-and-unicode/editor	chaos:chaos_files	2.3							
 chaos/files/audio-config-hostile/editor	chaos:chaos_files	2.3							
-chaos/files/audio-config-hostile/export	chaos:chaos_files	1.1	0.7						
+chaos/files/audio-config-hostile/export	chaos:chaos_files	1	0.7						
 chaos/files/background-hostile/editor	chaos:chaos_files	2.4	2.2						
 chaos/files/camera-hostile/editor	chaos:chaos_files	2.4							
 chaos/files/camera-smashed/editor	chaos:chaos_files	2.3							
+chaos/files/camera-smashed/export	chaos:chaos_files	1	1						
 chaos/files/camera3d-hostile/editor	chaos:chaos_files	2.3							
-chaos/files/captions-hostile/editor	chaos:chaos_files	2.3	2.2						
+chaos/files/captions-hostile/editor	chaos:chaos_files	2.4	2.2						
 chaos/files/clips-hostile/editor	chaos:chaos_files	2.3							
 chaos/files/config-deeply-nested/editor	chaos:chaos_files	2.3							
 chaos/files/config-garbage/editor	chaos:chaos_files	2.3							
 chaos/files/config-missing/editor	chaos:chaos_files	2.3							
 chaos/files/config-wrong-types/editor	chaos:chaos_files	2.3							
 chaos/files/config-zero-bytes/editor	chaos:chaos_files	2.3							
-chaos/files/control/editor	chaos:chaos_files	3	2.8						
-chaos/files/control/export	chaos:chaos_files	2.2	1.4						
+chaos/files/control/editor	chaos:chaos_files	3	2.7						
+chaos/files/control/export	chaos:chaos_files	2	1.4						
 chaos/files/cursor-200k-moves/editor	chaos:chaos_files	2.7							
 chaos/files/cursor-200k-moves/export	chaos:chaos_files	1.6							
 chaos/files/cursor-config-hostile/editor	chaos:chaos_files	2.3							
 chaos/files/cursor-garbage/editor	chaos:chaos_files	2.3							
-chaos/files/cursor-garbage/export	chaos:chaos_files	1.1	1.2						
+chaos/files/cursor-garbage/export	chaos:chaos_files	1.1	1.1						
 chaos/files/cursor-hostile-values/editor	chaos:chaos_files	2.3	2.4						
 chaos/files/cursor-hostile-values/export	chaos:chaos_files	1.5	1.2						
 chaos/files/cursor-unsorted-duplicates/editor	chaos:chaos_files	2.3							
-chaos/files/cursor-unsorted-duplicates/export	chaos:chaos_files	1.1	1.1						
+chaos/files/cursor-unsorted-duplicates/export	chaos:chaos_files	1.1	1						
 chaos/files/cursor-wrong-types/editor	chaos:chaos_files	2.4							
 chaos/files/cursor-wrong-types/export	chaos:chaos_files	1.4	1.2						
 chaos/files/cursor-zero-bytes/editor	chaos:chaos_files	2.3							
-chaos/files/cursor-zero-bytes/export	chaos:chaos_files	1.3	2						
-chaos/files/display-smashed/editor	chaos:chaos_files	2.6	2.3						
-chaos/files/display-smashed/export	chaos:chaos_files	2	0.9						
+chaos/files/cursor-zero-bytes/export	chaos:chaos_files	1.3	1.7						
+chaos/files/display-smashed/editor	chaos:chaos_files	2.4	2.3						
+chaos/files/display-smashed/export	chaos:chaos_files	1.8	0.9						
 chaos/files/keyboard-hostile/editor	chaos:chaos_files	2.2							
-chaos/files/mask-hostile/editor	chaos:chaos_files	2.4	2.2						
+chaos/files/mask-hostile/editor	chaos:chaos_files	2.3	2.2						
 chaos/files/meta-camera-fps-0/editor	chaos:chaos_files	2.3							
-chaos/files/meta-camera-fps-0/export	chaos:chaos_files	1.3	1.3						
+chaos/files/meta-camera-fps-0/export	chaos:chaos_files	1.2	1.2						
 chaos/files/meta-camera-is-display/editor	chaos:chaos_files	2.4							
-chaos/files/meta-camera-is-display/export	chaos:chaos_files	1.3	1.2						
+chaos/files/meta-camera-is-display/export	chaos:chaos_files	1.2	1.2						
 chaos/files/meta-fps-0/editor	chaos:chaos_files	2.4	2.3						
-chaos/files/meta-fps-0/export	chaos:chaos_files	1.1	1.3						
+chaos/files/meta-fps-0/export	chaos:chaos_files	1	1.2						
 chaos/files/meta-fps-huge/editor	chaos:chaos_files	2.3	2.4						
-chaos/files/meta-fps-huge/export	chaos:chaos_files	1.1	1.5						
-chaos/files/meta-path-unicode/editor	chaos:chaos_files	2.4							
+chaos/files/meta-fps-huge/export	chaos:chaos_files	1.1	1.6						
+chaos/files/meta-path-unicode/editor	chaos:chaos_files	2.3							
 chaos/files/meta-segments-duplicated/editor	chaos:chaos_files	2.3							
-chaos/files/meta-segments-duplicated/export	chaos:chaos_files	1.5	1.2						
+chaos/files/meta-segments-duplicated/export	chaos:chaos_files	1.3	1.2						
 chaos/files/meta-single-segment-legacy/editor	chaos:chaos_files	2.3							
 chaos/files/meta-single-segment-legacy/export	chaos:chaos_files	1.2	1.1						
-chaos/files/meta-start-time-hostile/editor	chaos:chaos_files	2.5	2.3						
-chaos/files/meta-start-time-hostile/export	chaos:chaos_files	2.8	2.8						
+chaos/files/meta-start-time-hostile/editor	chaos:chaos_files	2.4	2.3						
+chaos/files/meta-start-time-hostile/export	chaos:chaos_files	2.6	2.7						
 chaos/files/mic-garbage/editor	chaos:chaos_files	2.3	2.3						
 chaos/files/mic-missing/editor	chaos:chaos_files	2.3							
 chaos/files/mic-smashed/editor	chaos:chaos_files	2.2							
@@ -286,11 +285,10 @@ chaos/files/segment-all-zero-length/editor	chaos:chaos_files	2.3
 chaos/files/segment-huge-end/editor	chaos:chaos_files	2.3							
 chaos/files/segment-negative-start/editor	chaos:chaos_files	2.3							
 chaos/files/segment-past-media/editor	chaos:chaos_files	2.3							
-chaos/files/segment-past-media/export	chaos:chaos_files	1	0.9						
+chaos/files/segment-past-media/export	chaos:chaos_files	1	1.1						
 chaos/files/segment-reversed/editor	chaos:chaos_files	2.3	2.4						
 chaos/files/segment-zero-length/editor	chaos:chaos_files	2.4							
 chaos/files/segments-overlapping/editor	chaos:chaos_files	2.3							
-chaos/files/segments-overlapping/export	chaos:chaos_files	1.1	0.8						
 chaos/files/style-image-hostile/editor	chaos:chaos_files	2.2							
 chaos/files/system-audio-truncated/editor	chaos:chaos_files	2.3							
 chaos/files/system-audio-zero-bytes/editor	chaos:chaos_files	2.3							
@@ -300,43 +298,43 @@ chaos/files/timeline-clip-huge/editor	chaos:chaos_files	2.3
 chaos/files/timeline-clip-out-of-range/editor	chaos:chaos_files	2.4	2.4						
 chaos/files/timeline-empty/editor	chaos:chaos_files	2.3	2.4						
 chaos/files/timeline-null/editor	chaos:chaos_files	2.3							
-chaos/files/timescale-0/editor	chaos:chaos_files	2.4	2.4						
-chaos/files/timescale-0/export	chaos:chaos_files	1.2	1						
+chaos/files/timescale-0/editor	chaos:chaos_files	2.4	2.3						
+chaos/files/timescale-0/export	chaos:chaos_files	1.1	1.2						
 chaos/files/timescale-huge/editor	chaos:chaos_files	2.3							
+chaos/files/timescale-huge/export	chaos:chaos_files	0.8	1						
 chaos/files/timescale-negative/editor	chaos:chaos_files	2.3							
-chaos/files/timescale-negative/export	chaos:chaos_files	0.8	1.1						
+chaos/files/timescale-negative/export	chaos:chaos_files	0.8	1.2						
 chaos/files/timescale-tiny/editor	chaos:chaos_files	2.3	2.4						
-chaos/files/timescale-tiny/export	chaos:chaos_files	1.2	1.1						
+chaos/files/timescale-tiny/export	chaos:chaos_files	1	1.2						
 chaos/files/transition-hostile/editor	chaos:chaos_files	2.4							
-chaos/files/transition-hostile/export	chaos:chaos_files	1.1	0.8						
+chaos/files/transition-hostile/export	chaos:chaos_files	1.3	0.8						
 chaos/files/transition-out-of-range/editor	chaos:chaos_files	2.3							
-chaos/files/transition-out-of-range/export	chaos:chaos_files	1	0.8						
 chaos/files/zoom-hostile/editor	chaos:chaos_files	2.4	2.3						
-chaos/fuzz/camera-mp4/export	chaos:chaos_fuzz	5.4	1.5						
-chaos/fuzz/cursor/export	chaos:chaos_fuzz	29.9	5.6						
-chaos/fuzz/display-mp4/export	chaos:chaos_fuzz	10.7	3.3						
-chaos/fuzz/display-mp4/open	chaos:chaos_fuzz	3.3	0.5						
+chaos/fuzz/camera-mp4/export	chaos:chaos_fuzz	5.4	1.6						
+chaos/fuzz/cursor/export	chaos:chaos_fuzz	23.3	5.7						
+chaos/fuzz/display-mp4/export	chaos:chaos_fuzz	10.5	3.4						
+chaos/fuzz/display-mp4/open	chaos:chaos_fuzz	3.2	0.5						
 chaos/fuzz/fragments/instant-finalize	chaos:chaos_fuzz	12.6	1.2						
-chaos/fuzz/fragments/recover	chaos:chaos_fuzz	10.2	1.1						
-chaos/fuzz/mic-ogg/export	chaos:chaos_fuzz	6.7	2.4						
+chaos/fuzz/fragments/recover	chaos:chaos_fuzz	9.9	1.1						
+chaos/fuzz/mic-ogg/export	chaos:chaos_fuzz	6.6	2.6						
 chaos/fuzz/project-config/editor	chaos:chaos_fuzz	41							
 chaos/fuzz/project-config/export	chaos:chaos_fuzz	7	1.3						
-chaos/fuzz/project-config/open	chaos:chaos_fuzz	7.2	1						
-chaos/fuzz/recording-meta/export	chaos:chaos_fuzz	2.2	1.2						
+chaos/fuzz/project-config/open	chaos:chaos_fuzz	7.4	1						
+chaos/fuzz/recording-meta/export	chaos:chaos_fuzz	2.3	1.4						
 chaos/fuzz/recording-meta/open	chaos:chaos_fuzz	2.7	0.6						
 chaos/record/actor/instant/camera-disconnects	chaos:chaos_recording	1.4							
 chaos/record/actor/instant/camera-format-changes	chaos:chaos_recording	1.3	1.3						
 chaos/record/actor/instant/camera-size-changes	chaos:chaos_recording	1.3							
-chaos/record/actor/instant/camera-stalls	chaos:chaos_recording	1.4							
+chaos/record/actor/instant/camera-stalls	chaos:chaos_recording	1.5							
 chaos/record/actor/instant/camera-ts-backwards	chaos:chaos_recording	1.2							
-chaos/record/actor/instant/control	chaos:chaos_recording	1.4	1.5						
+chaos/record/actor/instant/control	chaos:chaos_recording	1.4	1.4						
 chaos/record/actor/instant/mic-disconnects	chaos:chaos_recording	1.4							
-chaos/record/actor/instant/mic-stalls	chaos:chaos_recording	1.5							
+chaos/record/actor/instant/mic-stalls	chaos:chaos_recording	1.4							
 chaos/record/actor/instant/pause-before-first-frame	chaos:chaos_recording	1.4							
 chaos/record/actor/studio/camera-disconnects	chaos:chaos_recording	1.4	1.4						
 chaos/record/actor/studio/camera-format-changes	chaos:chaos_recording	1.3	1.3						
 chaos/record/actor/studio/camera-info-fps-1000	chaos:chaos_recording	1.3	1.3						
-chaos/record/actor/studio/camera-size-changes	chaos:chaos_recording	1.3	1.4						
+chaos/record/actor/studio/camera-size-changes	chaos:chaos_recording	1.3	1.3						
 chaos/record/actor/studio/camera-stalls	chaos:chaos_recording	1.5	1.4						
 chaos/record/actor/studio/camera-ts-backwards	chaos:chaos_recording	1.3	1.3						
 chaos/record/actor/studio/control	chaos:chaos_recording	1.5	1.5						
@@ -346,11 +344,12 @@ chaos/record/actor/studio/pause-before-first-frame	chaos:chaos_recording	1.8	1.8
 chaos/record/actor/studio/resume-without-pause	chaos:chaos_recording	1.3	1.3						
 chaos/record/actor/studio/stop-before-first-frame	chaos:chaos_recording	1.3	1.2						
 chaos/record/actor/studio/stop-twice	chaos:chaos_recording	1.3	1.3						
-chaos/record/audio/dash/channels-0	chaos:chaos_recording	1.8	1.7						
+chaos/record/audio/dash/channels-0	chaos:chaos_recording	1.7	1.7						
 chaos/record/audio/dash/channels-3	chaos:chaos_recording	1.7	1.7						
 chaos/record/audio/dash/channels-32	chaos:chaos_recording	1.8							
-chaos/record/audio/dash/channels-8	chaos:chaos_recording	1.7							
+chaos/record/audio/dash/channels-8	chaos:chaos_recording	1.8							
 chaos/record/audio/dash/control	chaos:chaos_recording	1.8	1.8						
+chaos/record/audio/dash/empty-buffers	chaos:chaos_recording	1	1						
 chaos/record/audio/dash/format-changes	chaos:chaos_recording	2.3	2.4						
 chaos/record/audio/dash/huge-values	chaos:chaos_recording	1.2							
 chaos/record/audio/dash/inf	chaos:chaos_recording	1.2							
@@ -358,7 +357,7 @@ chaos/record/audio/dash/nan	chaos:chaos_recording	1.2	1.2
 chaos/record/audio/dash/odd-lengths	chaos:chaos_recording	1.2	1.3						
 chaos/record/audio/dash/rate-1	chaos:chaos_recording	1.7							
 chaos/record/audio/dash/rate-384000	chaos:chaos_recording	1.8							
-chaos/record/audio/dash/rate-44101	chaos:chaos_recording	1.7							
+chaos/record/audio/dash/rate-44101	chaos:chaos_recording	1.8							
 chaos/record/audio/dash/rate-8000	chaos:chaos_recording	1.7							
 chaos/record/audio/dash/stall	chaos:chaos_recording	5							
 chaos/record/audio/dash/ts-backwards	chaos:chaos_recording	1.1	1.1						
@@ -367,9 +366,9 @@ chaos/record/audio/dash/ts-jump-hours	chaos:chaos_recording	1.1
 chaos/record/audio/dash/ts-repeat	chaos:chaos_recording	1.1							
 chaos/record/audio/dash/ts-wallclock-past	chaos:chaos_recording	1.1							
 chaos/record/audio/fragmented-m4a/channels-0	chaos:chaos_recording	1.7	1.7						
-chaos/record/audio/fragmented-m4a/channels-3	chaos:chaos_recording	1.7	1.7						
+chaos/record/audio/fragmented-m4a/channels-3	chaos:chaos_recording	1.8	1.7						
 chaos/record/audio/fragmented-m4a/channels-32	chaos:chaos_recording	1.7							
-chaos/record/audio/fragmented-m4a/channels-8	chaos:chaos_recording	1.8							
+chaos/record/audio/fragmented-m4a/channels-8	chaos:chaos_recording	1.7							
 chaos/record/audio/fragmented-m4a/control	chaos:chaos_recording	1.8	1.7						
 chaos/record/audio/fragmented-m4a/format-changes	chaos:chaos_recording	2.3	2.4						
 chaos/record/audio/fragmented-m4a/huge-values	chaos:chaos_recording	1.2							
@@ -379,7 +378,7 @@ chaos/record/audio/fragmented-m4a/odd-lengths	chaos:chaos_recording	1.2	1.2
 chaos/record/audio/fragmented-m4a/rate-1	chaos:chaos_recording	1.7							
 chaos/record/audio/fragmented-m4a/rate-384000	chaos:chaos_recording	1.7							
 chaos/record/audio/fragmented-m4a/rate-44101	chaos:chaos_recording	1.7							
-chaos/record/audio/fragmented-m4a/rate-8000	chaos:chaos_recording	1.8							
+chaos/record/audio/fragmented-m4a/rate-8000	chaos:chaos_recording	1.7							
 chaos/record/audio/fragmented-m4a/stall	chaos:chaos_recording	4.9							
 chaos/record/audio/fragmented-m4a/ts-backwards	chaos:chaos_recording	1.1	1.1						
 chaos/record/audio/fragmented-m4a/ts-before-epoch	chaos:chaos_recording	1.1							
@@ -392,7 +391,7 @@ chaos/record/audio/mixed/channels-3	chaos:chaos_recording	2.8	2.8
 chaos/record/audio/mixed/channels-32	chaos:chaos_recording	2.8							
 chaos/record/audio/mixed/channels-8	chaos:chaos_recording	2.8							
 chaos/record/audio/mixed/control	chaos:chaos_recording	2.8	2.7						
-chaos/record/audio/mixed/empty-buffers	chaos:chaos_recording	2.1	2						
+chaos/record/audio/mixed/empty-buffers	chaos:chaos_recording	2	2						
 chaos/record/audio/mixed/format-changes	chaos:chaos_recording	3.3	3.4						
 chaos/record/audio/mixed/huge-buffer	chaos:chaos_recording	1.8							
 chaos/record/audio/mixed/huge-values	chaos:chaos_recording	1.4							
@@ -405,7 +404,7 @@ chaos/record/audio/mixed/rate-384000	chaos:chaos_recording	2.7
 chaos/record/audio/mixed/rate-44101	chaos:chaos_recording	2.8							
 chaos/record/audio/mixed/rate-8000	chaos:chaos_recording	2.8							
 chaos/record/audio/mixed/stall	chaos:chaos_recording	6							
-chaos/record/audio/mixed/ts-backwards	chaos:chaos_recording	2.1	2.2						
+chaos/record/audio/mixed/ts-backwards	chaos:chaos_recording	2.2	2.2						
 chaos/record/audio/mixed/ts-before-epoch	chaos:chaos_recording	2.2							
 chaos/record/audio/mixed/ts-jump-hours	chaos:chaos_recording	2.1							
 chaos/record/audio/mixed/ts-repeat	chaos:chaos_recording	2.2							
@@ -421,16 +420,16 @@ chaos/record/audio/ogg/inf	chaos:chaos_recording	1.2	1.2
 chaos/record/audio/ogg/nan	chaos:chaos_recording	1.2	1.2						
 chaos/record/audio/ogg/odd-lengths	chaos:chaos_recording	1.2	1.2						
 chaos/record/audio/ogg/rate-1	chaos:chaos_recording	1.6	1.7						
-chaos/record/audio/ogg/rate-384000	chaos:chaos_recording	1.6	1.7						
+chaos/record/audio/ogg/rate-384000	chaos:chaos_recording	1.7	1.7						
 chaos/record/audio/ogg/rate-44101	chaos:chaos_recording	1.7	1.7						
 chaos/record/audio/ogg/rate-8000	chaos:chaos_recording	1.7	1.7						
 chaos/record/audio/ogg/stall	chaos:chaos_recording	4.9	4.9						
 chaos/record/audio/ogg/ts-backwards	chaos:chaos_recording	1.1	1.1						
 chaos/record/audio/ogg/ts-before-epoch	chaos:chaos_recording	1.1	1.1						
-chaos/record/audio/ogg/ts-jump-hours	chaos:chaos_recording	1	1.1						
+chaos/record/audio/ogg/ts-jump-hours	chaos:chaos_recording	1.1	1.1						
 chaos/record/audio/ogg/ts-repeat	chaos:chaos_recording	1.1	1.1						
 chaos/record/audio/ogg/ts-wallclock-past	chaos:chaos_recording	1.1	1.1						
-chaos/record/mic/fragmented-m4a/channels-0	chaos:chaos_recording	1.6							
+chaos/record/mic/fragmented-m4a/channels-0	chaos:chaos_recording	1.7							
 chaos/record/mic/fragmented-m4a/channels-3	chaos:chaos_recording	1.7							
 chaos/record/mic/fragmented-m4a/channels-32	chaos:chaos_recording	1.6							
 chaos/record/mic/fragmented-m4a/channels-8	chaos:chaos_recording	1.7							
@@ -442,26 +441,26 @@ chaos/record/mic/fragmented-m4a/inf	chaos:chaos_recording	1.7
 chaos/record/mic/fragmented-m4a/nan	chaos:chaos_recording	1.7							
 chaos/record/mic/fragmented-m4a/odd-byte-lengths	chaos:chaos_recording	1.6							
 chaos/record/mic/fragmented-m4a/rate-0	chaos:chaos_recording	1.7							
-chaos/record/mic/fragmented-m4a/rate-1	chaos:chaos_recording	1.7							
+chaos/record/mic/fragmented-m4a/rate-1	chaos:chaos_recording	1.6							
 chaos/record/mic/fragmented-m4a/rate-384000	chaos:chaos_recording	1.7							
 chaos/record/mic/fragmented-m4a/rate-44101	chaos:chaos_recording	1.7							
 chaos/record/mic/fragmented-m4a/rate-8000	chaos:chaos_recording	1.7							
 chaos/record/mic/ogg/channels-0	chaos:chaos_recording	1.7	1.7						
-chaos/record/mic/ogg/channels-3	chaos:chaos_recording	1.6	1.7						
+chaos/record/mic/ogg/channels-3	chaos:chaos_recording	1.6	1.6						
 chaos/record/mic/ogg/channels-32	chaos:chaos_recording	1.7	1.6						
-chaos/record/mic/ogg/channels-8	chaos:chaos_recording	1.6	1.6						
+chaos/record/mic/ogg/channels-8	chaos:chaos_recording	1.6	1.7						
 chaos/record/mic/ogg/control	chaos:chaos_recording	1.7	1.7						
 chaos/record/mic/ogg/empty-callbacks	chaos:chaos_recording	1.6	1.7						
 chaos/record/mic/ogg/format-changes	chaos:chaos_recording	1.7	1.7						
 chaos/record/mic/ogg/huge-callback	chaos:chaos_recording	1.7	1.6						
 chaos/record/mic/ogg/inf	chaos:chaos_recording	1.6	1.6						
-chaos/record/mic/ogg/nan	chaos:chaos_recording	1.7	1.6						
+chaos/record/mic/ogg/nan	chaos:chaos_recording	1.6	1.6						
 chaos/record/mic/ogg/odd-byte-lengths	chaos:chaos_recording	1.7	1.6						
-chaos/record/mic/ogg/rate-0	chaos:chaos_recording	1.7	1.7						
+chaos/record/mic/ogg/rate-0	chaos:chaos_recording	1.6	1.6						
 chaos/record/mic/ogg/rate-1	chaos:chaos_recording	1.7	1.6						
-chaos/record/mic/ogg/rate-384000	chaos:chaos_recording	1.7	1.7						
+chaos/record/mic/ogg/rate-384000	chaos:chaos_recording	1.7	1.6						
 chaos/record/mic/ogg/rate-44101	chaos:chaos_recording	1.7	1.7						
-chaos/record/mic/ogg/rate-8000	chaos:chaos_recording	1.7	1.6						
+chaos/record/mic/ogg/rate-8000	chaos:chaos_recording	1.6	1.7						
 chaos/record/video/mac-avf-mp4/burst	chaos:chaos_recording	2.5							
 chaos/record/video/mac-avf-mp4/control	chaos:chaos_recording	3.2	3.2						
 chaos/record/video/mac-avf-mp4/fps-1	chaos:chaos_recording	12.5							
@@ -475,11 +474,11 @@ chaos/record/video/mac-avf-mp4/pause-resume-hostile	chaos:chaos_recording	3.6
 chaos/record/video/mac-avf-mp4/size-changes	chaos:chaos_recording	3.4	3.4						
 chaos/record/video/mac-avf-mp4/stall	chaos:chaos_recording	7.6							
 chaos/record/video/mac-avf-mp4/ts-backwards	chaos:chaos_recording	2.9	2.9						
-chaos/record/video/mac-avf-mp4/ts-before-epoch	chaos:chaos_recording	3							
+chaos/record/video/mac-avf-mp4/ts-before-epoch	chaos:chaos_recording	2.9							
 chaos/record/video/mac-avf-mp4/ts-jump-hours	chaos:chaos_recording	2.9	2.9						
 chaos/record/video/mac-avf-mp4/ts-mixed-clocks	chaos:chaos_recording	2.9							
 chaos/record/video/mac-avf-mp4/ts-repeat	chaos:chaos_recording	3							
-chaos/record/video/mac-avf-mp4/ts-wallclock-past	chaos:chaos_recording	2.7	2.7						
+chaos/record/video/mac-avf-mp4/ts-wallclock-past	chaos:chaos_recording	2.8	2.7						
 chaos/record/video/mac-avf-mp4/wrong-format	chaos:chaos_recording	2.9	2.8						
 chaos/record/video/mac-fragmented/burst	chaos:chaos_recording	2.4							
 chaos/record/video/mac-fragmented/control	chaos:chaos_recording	3.2	3.2						
@@ -500,7 +499,7 @@ chaos/record/video/mac-fragmented/ts-mixed-clocks	chaos:chaos_recording	2.9
 chaos/record/video/mac-fragmented/ts-repeat	chaos:chaos_recording	3							
 chaos/record/video/mac-fragmented/ts-wallclock-past	chaos:chaos_recording	2.8	2.7						
 chaos/record/video/mac-fragmented/wrong-format	chaos:chaos_recording	2.9	2.8						
-chaos/record/video/mac-oop/burst	chaos:chaos_recording	2.5							
+chaos/record/video/mac-oop/burst	chaos:chaos_recording	2.4							
 chaos/record/video/mac-oop/control	chaos:chaos_recording	3.2	3.2						
 chaos/record/video/mac-oop/fps-0	chaos:chaos_recording	12.5	12.5						
 chaos/record/video/mac-oop/fps-1	chaos:chaos_recording	12.5							
@@ -511,7 +510,7 @@ chaos/record/video/mac-oop/odd-size	chaos:chaos_recording	2.8
 chaos/record/video/mac-oop/one-pixel	chaos:chaos_recording	2.8							
 chaos/record/video/mac-oop/pause-resume-hostile	chaos:chaos_recording	3.5							
 chaos/record/video/mac-oop/size-changes	chaos:chaos_recording	3.3	3.3						
-chaos/record/video/mac-oop/stall	chaos:chaos_recording	7.6							
+chaos/record/video/mac-oop/stall	chaos:chaos_recording	7.7							
 chaos/record/video/mac-oop/ts-backwards	chaos:chaos_recording	2.9	2.9						
 chaos/record/video/mac-oop/ts-before-epoch	chaos:chaos_recording	2.8							
 chaos/record/video/mac-oop/ts-jump-hours	chaos:chaos_recording	2.9	2.9						
@@ -530,7 +529,7 @@ chaos/record/video/mp4/odd-size	chaos:chaos_recording	2.8
 chaos/record/video/mp4/one-pixel	chaos:chaos_recording	2.8							
 chaos/record/video/mp4/pause-resume-hostile	chaos:chaos_recording	3.6							
 chaos/record/video/mp4/size-changes	chaos:chaos_recording	1.3	1.3						
-chaos/record/video/mp4/stall	chaos:chaos_recording	7.7							
+chaos/record/video/mp4/stall	chaos:chaos_recording	7.6							
 chaos/record/video/mp4/ts-backwards	chaos:chaos_recording	2.9	2.9						
 chaos/record/video/mp4/ts-before-epoch	chaos:chaos_recording	2.9							
 chaos/record/video/mp4/ts-jump-hours	chaos:chaos_recording	2.9	2.9						
@@ -538,10 +537,10 @@ chaos/record/video/mp4/ts-mixed-clocks	chaos:chaos_recording	2.9
 chaos/record/video/mp4/ts-repeat	chaos:chaos_recording	2.9							
 chaos/record/video/mp4/ts-wallclock-past	chaos:chaos_recording	2.8	2.7						
 chaos/record/video/segmented/burst	chaos:chaos_recording	2.4							
-chaos/record/video/segmented/control	chaos:chaos_recording	3.3	3.3						
+chaos/record/video/segmented/control	chaos:chaos_recording	3.2	3.3						
 chaos/record/video/segmented/fps-0	chaos:chaos_recording	12.5	12.5						
 chaos/record/video/segmented/fps-1	chaos:chaos_recording	12.5							
-chaos/record/video/segmented/fps-1000	chaos:chaos_recording	2.6							
+chaos/record/video/segmented/fps-1000	chaos:chaos_recording	2.5							
 chaos/record/video/segmented/huge-frames	chaos:chaos_recording	3.1							
 chaos/record/video/segmented/no-frames	chaos:chaos_recording	2.4	2.4						
 chaos/record/video/segmented/odd-size	chaos:chaos_recording	2.8							
@@ -551,22 +550,22 @@ chaos/record/video/segmented/size-changes	chaos:chaos_recording	3.3	3.4
 chaos/record/video/segmented/stall	chaos:chaos_recording	7.6							
 chaos/record/video/segmented/ts-backwards	chaos:chaos_recording	2.8	2.9						
 chaos/record/video/segmented/ts-before-epoch	chaos:chaos_recording	2.9							
-chaos/record/video/segmented/ts-jump-hours	chaos:chaos_recording	2.9	3						
+chaos/record/video/segmented/ts-jump-hours	chaos:chaos_recording	2.9	2.9						
 chaos/record/video/segmented/ts-mixed-clocks	chaos:chaos_recording	2.9							
 chaos/record/video/segmented/ts-repeat	chaos:chaos_recording	2.9							
 chaos/record/video/segmented/ts-wallclock-past	chaos:chaos_recording	2.8	2.8						
-chaos/record/video/segmented/wrong-format	chaos:chaos_recording	2.8	2.8						
+chaos/record/video/segmented/wrong-format	chaos:chaos_recording	2.8	2.9						
 crash/equality	crash:crash_safety	18	18						
 crash/muxer-kill/oop	crash:crash_safety	9.4	9.4						
 crash/oop-overhead	crash:crash_safety	61							
-crash/recorder-kill/inproc/finalize+0ms	crash:crash_safety	9.3	9.3			10	10	9.8	9.8
+crash/recorder-kill/inproc/finalize+0ms	crash:crash_safety	9.3	9.3			10	10	9.9	9.9
 crash/recorder-kill/inproc/finalize+40ms	crash:crash_safety	9.4	9.3			10.1	10.1	9.9	9.9
 crash/recorder-kill/inproc/random0	crash:crash_safety	6.6	6.7			7.1	7.1	7	7
 crash/recorder-kill/inproc/random1	crash:crash_safety	7.4				8.2		8	
-crash/recorder-kill/inproc/rollover+0	crash:crash_safety	4.5	4.5			4.7	4.7	4.7	4.7
+crash/recorder-kill/inproc/rollover+0	crash:crash_safety	4.6	4.5			4.7	4.7	4.7	4.7
 crash/recorder-kill/inproc/rollover+2	crash:crash_safety	4.6	4.6			5.6	5.6	5.5	5.5
 crash/recorder-kill/inproc/rollover+5	crash:crash_safety	5.1	5.1			5.7	5.7	5.6	5.6
-crash/recorder-kill/inproc/static-screen	crash:crash_safety	11.4	11.3			11.8	11.8	11.7	11.7
+crash/recorder-kill/inproc/static-screen	crash:crash_safety	11.3	11.3			11.8	11.8	11.7	11.7
 crash/recorder-kill/oop/finalize+0ms	crash:crash_safety	9.6	9.6						
 crash/recorder-kill/oop/finalize+40ms	crash:crash_safety	9.6	9.6						
 crash/recorder-kill/oop/random0	crash:crash_safety	7.1	7						
@@ -576,46 +575,44 @@ crash/recorder-kill/oop/rollover+2	crash:crash_safety	5.1	5
 crash/recorder-kill/oop/rollover+5	crash:crash_safety	5.2	5.1						
 crash/recorder-kill/oop/static-screen	crash:crash_safety	11.3	11.3						
 crash/writer-latency/inproc	crash:crash_safety	60.5				63.2		62.4	
-crash/writer-latency/oop	crash:crash_safety	61.1							
-decoder-model/*	decoder-model/avf	3.8	3.5						
-decoder-model/*	decoder-model/ffmpeg					11.3	11.4		
-decoder-model/avf/camera-fast/random-seeks/playback	decoder-model/avf	1.3	1.8						
-decoder-model/avf/camera-fast/sequential/export	decoder-model/avf	2.2	3.1						
-decoder-model/avf/camera-fast/sequential/playback	decoder-model/avf	4.3	3.1						
-decoder-model/avf/camera/sequential/export	decoder-model/avf	1	1.1						
-decoder-model/avf/camera/sequential/playback	decoder-model/avf	0.9	1.1						
-decoder-model/avf/cfr/keyframe-seeks/playback	decoder-model/avf	1.8	1.5						
-decoder-model/avf/cfr/random-seeks/playback	decoder-model/avf	8.8	6						
-decoder-model/avf/cfr/scrub/playback	decoder-model/avf	2.1	2						
-decoder-model/avf/cfr/sequential/export	decoder-model/avf	2.1	2.4						
-decoder-model/avf/cfr/sequential/playback	decoder-model/avf	3.9	2.8						
-decoder-model/avf/cfr/timeline/export	decoder-model/avf	5.5	6.2						
-decoder-model/avf/cfr/transition/export	decoder-model/avf	1.3	0.8						
-decoder-model/avf/cfr/transition/playback	decoder-model/avf	1.2	0.8						
-decoder-model/avf/dense/random-seeks/playback	decoder-model/avf	3.3	4.1						
-decoder-model/avf/dense/sequential/export	decoder-model/avf	1	0.8						
-decoder-model/avf/halfgrid/back-into-old-gap/export	decoder-model/avf	5	4.3						
-decoder-model/avf/halfgrid/back-into-old-gap/playback	decoder-model/avf	7.2	5.4						
-decoder-model/avf/halfgrid/sequential/export	decoder-model/avf	2.6	2.7						
-decoder-model/avf/late-start/random-seeks/playback	decoder-model/avf	1.9	1.7						
-decoder-model/avf/late-start/sequential/playback	decoder-model/avf	1.5	1.4						
-decoder-model/avf/syn/edlist/export	decoder-model/avf	1	0.8						
-decoder-model/avf/vfr/random-seeks/playback	decoder-model/avf	4.1	4.1						
+crash/writer-latency/oop	crash:crash_safety	61							
+decoder-model/avf/*	decoder-model/avf	5.5	5.5						
+decoder-model/avf/camera-fast/random-seeks/playback	decoder-model/avf	1.3	1.5						
+decoder-model/avf/camera-fast/sequential/export	decoder-model/avf	2.3	3.2						
+decoder-model/avf/camera-fast/sequential/playback	decoder-model/avf	4.2	3.6						
+decoder-model/avf/camera/sequential/export	decoder-model/avf	0.9	1.1						
+decoder-model/avf/camera/sequential/playback	decoder-model/avf	1	1.1						
+decoder-model/avf/cfr/keyframe-seeks/playback	decoder-model/avf	1.8	1.6						
+decoder-model/avf/cfr/random-seeks/playback	decoder-model/avf	8.7	7.3						
+decoder-model/avf/cfr/scrub/playback	decoder-model/avf	2	2.3						
+decoder-model/avf/cfr/sequential/export	decoder-model/avf	2.2	2.4						
+decoder-model/avf/cfr/sequential/playback	decoder-model/avf	3.8	3.1						
+decoder-model/avf/cfr/timeline/export	decoder-model/avf	5.1	6						
+decoder-model/avf/cfr/transition/export	decoder-model/avf	1.2	0.8						
+decoder-model/avf/dense/random-seeks/playback	decoder-model/avf	3.7	4.4						
+decoder-model/avf/halfgrid/back-into-old-gap/export	decoder-model/avf	5.1	4.3						
+decoder-model/avf/halfgrid/back-into-old-gap/playback	decoder-model/avf	6.7	5.6						
+decoder-model/avf/halfgrid/sequential/export	decoder-model/avf	2.6	2.8						
+decoder-model/avf/late-start/random-seeks/playback	decoder-model/avf	2	1.8						
+decoder-model/avf/late-start/sequential/playback	decoder-model/avf	1.4	1.7						
+decoder-model/avf/syn/edlist/export	decoder-model/avf	1.1	0.9						
+decoder-model/avf/vfr/random-seeks/playback	decoder-model/avf	3.9	4.1						
 decoder-model/avf/vfr/scrub/playback	decoder-model/avf	1.1	1.1						
-decoder-model/avf/vfr/sequential/export	decoder-model/avf	8.7	7.8						
-decoder-model/avf/vfr/sequential/playback	decoder-model/avf	6.7	6.5						
-decoder-model/avf/vfr/timeline/export	decoder-model/avf	3.7	3.5						
+decoder-model/avf/vfr/sequential/export	decoder-model/avf	9.1	8						
+decoder-model/avf/vfr/sequential/playback	decoder-model/avf	7.5	6.6						
+decoder-model/avf/vfr/timeline/export	decoder-model/avf	4	3.5						
+decoder-model/ffmpeg/*	decoder-model/ffmpeg					11.1	11.5		
 decoder-model/ffmpeg/cfr/keyframe-seeks/playback	decoder-model/ffmpeg					0.9	1.1		
 decoder-model/ffmpeg/cfr/random-seeks/playback	decoder-model/ffmpeg					2.3	2.9		
 decoder-model/ffmpeg/cfr/scrub/playback	decoder-model/ffmpeg					1.3	1.5		
 decoder-model/ffmpeg/cfr/timeline/export	decoder-model/ffmpeg					1.4	1.4		
 decoder-model/ffmpeg/dense/random-seeks/playback	decoder-model/ffmpeg					1.4	1.9		
 decoder-model/ffmpeg/halfgrid/back-into-old-gap/export	decoder-model/ffmpeg					1.5	1.4		
-decoder-model/ffmpeg/halfgrid/back-into-old-gap/playback	decoder-model/ffmpeg					1.6	1.4		
+decoder-model/ffmpeg/halfgrid/back-into-old-gap/playback	decoder-model/ffmpeg					1.5	1.4		
 decoder-model/ffmpeg/vfr/random-seeks/playback	decoder-model/ffmpeg					1.8	1.6		
 decoder-model/ffmpeg/vfr/sequential/export	decoder-model/ffmpeg					2	2.4		
 decoder-model/ffmpeg/vfr/sequential/playback	decoder-model/ffmpeg					2.2	2.2		
-decoder-model/ffmpeg/vfr/timeline/export	decoder-model/ffmpeg					1.2	1		
+decoder-model/ffmpeg/vfr/timeline/export	decoder-model/ffmpeg					1.2	1.1		
 editing/*	editing:export_multi_clip					6.5	0.8		
 editing/*	editing:export_single_clip					6.3	0.8		
 editing/export/basic/seed-0	editing:export_single_clip					1.2	1.2		
@@ -631,15 +628,15 @@ editing/export/basic/seed-18	editing:export_single_clip					1.5
 editing/export/basic/seed-19	editing:export_single_clip					1.3			
 editing/export/basic/seed-2	editing:export_single_clip					1.6	1.6		
 editing/export/basic/seed-20	editing:export_single_clip					1.4			
-editing/export/basic/seed-21	editing:export_single_clip					1.2			
-editing/export/basic/seed-22	editing:export_single_clip					1.8			
+editing/export/basic/seed-21	editing:export_single_clip					1.1			
+editing/export/basic/seed-22	editing:export_single_clip					1.7			
 editing/export/basic/seed-23	editing:export_single_clip					1.3			
 editing/export/basic/seed-25	editing:export_single_clip					2.4			
 editing/export/basic/seed-28	editing:export_single_clip					3.3			
 editing/export/basic/seed-29	editing:export_single_clip					1.8			
 editing/export/basic/seed-3	editing:export_single_clip					1.6	1.5		
 editing/export/basic/seed-31	editing:export_single_clip					1.2			
-editing/export/basic/seed-32	editing:export_single_clip					1.3			
+editing/export/basic/seed-32	editing:export_single_clip					1.2			
 editing/export/basic/seed-33	editing:export_single_clip					2.2			
 editing/export/basic/seed-34	editing:export_single_clip					1.1			
 editing/export/basic/seed-36	editing:export_single_clip					2.5			
@@ -657,24 +654,24 @@ editing/export/multi-segment/seed-12	editing:export_multi_clip					1.2
 editing/export/multi-segment/seed-14	editing:export_multi_clip					1.5			
 editing/export/multi-segment/seed-15	editing:export_multi_clip					1.3			
 editing/export/multi-segment/seed-16	editing:export_multi_clip					1.3			
-editing/export/multi-segment/seed-18	editing:export_multi_clip					1.9			
-editing/export/multi-segment/seed-19	editing:export_multi_clip					1.9			
+editing/export/multi-segment/seed-18	editing:export_multi_clip					2			
+editing/export/multi-segment/seed-19	editing:export_multi_clip					2			
 editing/export/multi-segment/seed-2	editing:export_multi_clip					1.3	1.2		
 editing/export/multi-segment/seed-21	editing:export_multi_clip					1.8			
-editing/export/multi-segment/seed-22	editing:export_multi_clip					3.1			
+editing/export/multi-segment/seed-22	editing:export_multi_clip					3			
 editing/export/multi-segment/seed-23	editing:export_multi_clip					2			
 editing/export/multi-segment/seed-26	editing:export_multi_clip					2.6			
 editing/export/multi-segment/seed-27	editing:export_multi_clip					1.6			
 editing/export/multi-segment/seed-28	editing:export_multi_clip					2.5			
 editing/export/multi-segment/seed-29	editing:export_multi_clip					3.3			
 editing/export/multi-segment/seed-3	editing:export_multi_clip					2.6	2.7		
-editing/export/multi-segment/seed-5	editing:export_multi_clip					3.7	3.8		
+editing/export/multi-segment/seed-5	editing:export_multi_clip					3.7	3.7		
 editing/export/multi-segment/seed-7	editing:export_multi_clip					2.6			
-editing/export/multi-segment/seed-9	editing:export_multi_clip					2			
-editing/export/same-clip-transition/backward/ffmpeg	editing:same_clip_transition_export					1.7	1.9		
+editing/export/multi-segment/seed-9	editing:export_multi_clip					2.1			
+editing/export/same-clip-transition/backward/ffmpeg	editing:same_clip_transition_export					1.8	1.9		
 editing/export/same-clip-transition/forward/ffmpeg	editing:same_clip_transition_export					1.8	1.9		
 editing/mapping/all	editing:mapping_all					8.1	0.4		
-editing/mapping/cuts-speeds	editing:mapping_cuts_speeds					7.6	0.4		
+editing/mapping/cuts-speeds	editing:mapping_cuts_speeds					7.4	0.4		
 editing/mapping/duration-covered	editing:mapping_duration_covered					4.8	0.2		
 editing/mapping/holds	editing:mapping_holds					7.1	0.4		
 editing/mapping/transitions	editing:mapping_transitions					7.7	0.4		
@@ -682,198 +679,198 @@ export/*	export:aspect_frame_size	0	0	0	0	0	0	0	0
 export/*	export:backward_hold							0.1	
 export/*	export:basic							0.4	0.2
 export/*	export:camera_offset							0.1	0.1
-export/*	export:colour							0.2	0.1
+export/*	export:colour							0.2	0.2
 export/*	export:gif							0.1	0.1
 export/*	export:mov							0.1	0.1
 export/*	export:multi_segment							0.1	0
 export/*	export:recorded_epoch_audio_head	0.9	0.9	0.9	0.9	0.9	0.9	0.9	1
-export/*	export:start_offsets							0.6	0.3
-export/*	export:turbo	0.6	0.6	1.5	1.7			0.5	0.4
-export/*	export:uhd							0.4	
+export/*	export:start_offsets							0.5	0.3
+export/*	export:turbo	0.6	0.8	1.5	1.6			0.4	0.4
+export/*	export:uhd							0.3	
 export/*	export:vfr_holds							0.7	0.2
-export/backward-hold/backward-jumps/mp430/avf	export:backward_hold	11		24.7					
-export/backward-hold/backward-jumps/mp430/ffmpeg	export:backward_hold	12.3		25.4		34.7	34.5	164.7	
-export/backward-hold/backward-jumps/mp460/avf	export:backward_hold	23.3	23.5	36.1	40.1				
-export/backward-hold/backward-jumps/mp460/ffmpeg	export:backward_hold	35.7		48.7		54.3	60	140.9	
-export/basic/camera-hidden/mp430/avf	export:basic	1	1.4	3	1.8				
-export/basic/camera-hidden/mp430/ffmpeg	export:basic	1.3		4.3		4.3	4.3	16.8	8.8
-export/basic/camera-hidden/mp460/avf	export:basic	2.2	1.9	5.8	3.6				
-export/basic/camera-hidden/mp460/ffmpeg	export:basic	4.4		4.5		8.2	7.4	23.1	
-export/basic/camera-user-offset/mp430/avf	export:camera_offset	2.3	2.5	2.3	2.3				
-export/basic/camera-user-offset/mp430/ffmpeg	export:camera_offset	3.6		2.7		4.5	4.6	8.6	9.9
-export/basic/colour-black/mp430/avf	export:colour	0.7	1.5	1.4	1.2				
+export/backward-hold/backward-jumps/mp430/avf	export:backward_hold	11		24.3					
+export/backward-hold/backward-jumps/mp430/ffmpeg	export:backward_hold	12.5		26.6		34.6	34.7	161.9	
+export/backward-hold/backward-jumps/mp460/avf	export:backward_hold	23.1	20.8	36.5	40.8				
+export/backward-hold/backward-jumps/mp460/ffmpeg	export:backward_hold	30.7		48.2		54.4	59.8	144.9	
+export/basic/camera-hidden/mp430/avf	export:basic	0.9	1.5	3.4	1.8				
+export/basic/camera-hidden/mp430/ffmpeg	export:basic	1.4		4		4.4	4.3	15.6	9
+export/basic/camera-hidden/mp460/avf	export:basic	2.1	1.9	5.6	3.8				
+export/basic/camera-hidden/mp460/ffmpeg	export:basic	3.6		5.4		8.1	7.3	21.5	
+export/basic/camera-user-offset/mp430/avf	export:camera_offset	2	2.5	2.4	2.5				
+export/basic/camera-user-offset/mp430/ffmpeg	export:camera_offset	3.5		2.7		4.5	4.6	9	10.2
+export/basic/colour-black/mp430/avf	export:colour	0.9	1.6	1.7	1.2				
 export/basic/colour-black/mp430/ffmpeg	export:colour					3.7	3.7		
-export/basic/colour-red/mp430/avf	export:colour	1.1	1.5	1.6	1.6				
+export/basic/colour-red/mp430/avf	export:colour	0.8	1.4	1.6	1.6				
 export/basic/colour-red/mp430/ffmpeg	export:colour					3.6	3.7		
-export/basic/colour-white/mp430/avf	export:colour	0.9	1.3	1.6	1.3				
-export/basic/colour-white/mp430/ffmpeg	export:colour					3.7	3.7		
-export/basic/crop/mp430/avf	export:crop	1.3	1.8	2.8	3.3				
+export/basic/colour-white/mp430/avf	export:colour	1	1.3	1.5	1				
+export/basic/colour-white/mp430/ffmpeg	export:colour					3.6	3.7		
+export/basic/crop/mp430/avf	export:crop	1.3	1.7	2.6	3.2				
 export/basic/crop/mp430/ffmpeg	export:crop					4.3	4.2		
-export/basic/crop/mp430/mf	export:crop							12.8	13.1
+export/basic/crop/mp430/mf	export:crop							12.7	13.1
 export/basic/cuts-speeds-reorder/gif15/avf	export:gif	1.1	1.6	2	2				
 export/basic/cuts-speeds-reorder/gif15/ffmpeg	export:gif					1.1	1.1		
-export/basic/cuts-speeds-reorder/mov30/avf	export:mov	2	2.3	2.6	3.8				
+export/basic/cuts-speeds-reorder/mov30/avf	export:mov	2	2.3	2.7	3.4				
 export/basic/cuts-speeds-reorder/mov30/ffmpeg	export:mov					2.4	2.3		
-export/basic/cuts-speeds-reorder/mp4-turbo-fallback30/avf	export:turbo	1.1	1.4	2.1	3				
+export/basic/cuts-speeds-reorder/mp4-turbo-fallback30/avf	export:turbo	1.1	1.4	2.2	3				
 export/basic/cuts-speeds-reorder/mp4-turbo-fallback30/ffmpeg	export:turbo					4.7	3.4		
-export/basic/cuts-speeds-reorder/mp4-turbo30/avf	export:turbo	1.6	1.4	3.5	3.1				
-export/basic/cuts-speeds-reorder/mp4-turbo30/ffmpeg	export:turbo	1.2		3.3		3.2	3.1	16.4	10.2
-export/basic/cuts-speeds-reorder/mp4-turbo60/avf	export:turbo	1.9	2.3	4.7	4.5				
+export/basic/cuts-speeds-reorder/mp4-turbo30/avf	export:turbo	1.5	1.4	3.1	3.3				
+export/basic/cuts-speeds-reorder/mp4-turbo30/ffmpeg	export:turbo	1.3		3		3.2	3.1	16.2	10.2
+export/basic/cuts-speeds-reorder/mp4-turbo60/avf	export:turbo	2.1	2.4	4.4	4.6				
 export/basic/cuts-speeds-reorder/mp4-turbo60/ffmpeg	export:turbo	2.1		4.5		5.2	5.1	34.4	
-export/basic/cuts-speeds-reorder/mp430/avf	export:basic	1	1.9	2.5	3.8				
-export/basic/cuts-speeds-reorder/mp430/ffmpeg	export:basic	1.6		4.3		4	3.9	19.2	19.5
-export/basic/cuts-speeds-reorder/mp460/avf	export:basic	4.2	2.8	4.6	4.6				
-export/basic/cuts-speeds-reorder/mp460/ffmpeg	export:basic	4.4		6		7.6	7.8	24	
-export/basic/even-padding/mp430/avf	export:even_padding	1.3	2.6	2.7	3				
+export/basic/cuts-speeds-reorder/mp430/avf	export:basic	1	1.9	2.7	3.6				
+export/basic/cuts-speeds-reorder/mp430/ffmpeg	export:basic	1.7		3.6		4	3.9	18.4	19.4
+export/basic/cuts-speeds-reorder/mp460/avf	export:basic	4.1	3	4.6	4.8				
+export/basic/cuts-speeds-reorder/mp460/ffmpeg	export:basic	4		5.5		7.5	7.7	24	
+export/basic/even-padding/mp430/avf	export:even_padding	1.3	2.5	2.8	2.9				
 export/basic/even-padding/mp430/ffmpeg	export:even_padding					6.7	7.1		
-export/basic/even-padding/mp430/mf	export:even_padding							37.1	17.9
-export/basic/full/mp4-turbo30/avf	export:turbo	1.2	1.6	2.4	3				
-export/basic/full/mp4-turbo30/ffmpeg	export:turbo	1.3		3.7		3.3	3.1	18.5	12.8
-export/basic/full/mp4-turbo60/avf	export:turbo	1.8	2	5.1	4.5				
-export/basic/full/mp4-turbo60/ffmpeg	export:turbo	2.6		6		5.8	6.1	26.3	
-export/basic/full/mp430/avf	export:basic	2.4	2.5	4.9	4.3				
-export/basic/full/mp430/ffmpeg	export:basic	3.3		5.6		4.4	4.4	11	16
-export/basic/full/mp460/avf	export:basic	2.5	3.8	4.7	7.4				
-export/basic/full/mp460/ffmpeg	export:basic	2.4		4.6		8.2	7.9	28.2	
-export/basic/hide-camera-scene/mp4-turbo30/avf	export:turbo	1.1	1	1.6	2.8				
-export/basic/hide-camera-scene/mp4-turbo30/ffmpeg	export:turbo	1		2.8		3	3	32.4	11.9
-export/basic/hide-camera-scene/mp4-turbo60/avf	export:turbo	1.6	1.4	3.1	4.3				
-export/basic/hide-camera-scene/mp4-turbo60/ffmpeg	export:turbo	1.7		3.7		5.2	5.1	45.2	
-export/basic/hide-camera-scene/mp430/avf	export:basic	1.9	1.6	2.3	2.4				
-export/basic/hide-camera-scene/mp430/ffmpeg	export:basic	1.6		2.6		4.5	4.9	19.2	13.1
-export/basic/hide-camera-scene/mp460/avf	export:basic	1.8	2.5	3.5	3.7				
-export/basic/hide-camera-scene/mp460/ffmpeg	export:basic	2.6		3.4		7.4	8.3	59.2	
-export/basic/transition/mp4-turbo30/avf	export:turbo	2	1.4	1.9	2.9				
-export/basic/transition/mp4-turbo30/ffmpeg	export:turbo	1.5		2.4		2.6	2.6	25.4	16.9
-export/basic/transition/mp4-turbo60/avf	export:turbo	1.5	1.5	2.6	4.1				
-export/basic/transition/mp4-turbo60/ffmpeg	export:turbo	2.4		3.4		5	4.4	25.3	
-export/basic/transition/mp430/avf	export:basic	2.1	2.2	2.8	2.5				
-export/basic/transition/mp430/ffmpeg	export:basic	4.4		2.5		3.7	3.7	12.2	8.6
-export/basic/transition/mp460/avf	export:basic	2.1	2.5	3.2	3.5				
-export/basic/transition/mp460/ffmpeg	export:basic	2.6		3.6		6	6.4	25.1	
-export/basic/uhd-short-cut/mp430/avf	export:uhd	3	3.2	7.2	6.6				
-export/basic/uhd-short-cut/mp430/ffmpeg	export:uhd	3.5		7.2		42.4	46.4	66.6	
-export/basic/uhd-short-cut/mp460/avf	export:uhd	4.7		11.1					
-export/basic/uhd-short-cut/mp460/ffmpeg	export:uhd	3.9		8.5		79.7		130.5	
-export/camera-pts-late/full/mp430/avf	export:start_offsets	1.3	1.2	2	3.1				
-export/camera-pts-late/full/mp430/ffmpeg	export:start_offsets	2.7		3.4		5	4.6	16.7	10.3
-export/early-camera/full/mp430/avf	export:start_offsets	1.4	1	1.6	2.5				
-export/early-camera/full/mp430/ffmpeg	export:start_offsets	1.6		2.4		4.6	4.4	21.6	8
-export/instant-gated-mic-only/output/mp4/native	export:instant_output	0.1	0.1	0.3	0.2	0.1	0.1	0.1	0.1
-export/instant-gated-system-continuous-mic-late/output/mp4/native	export:instant_output	0.1	0.1	0.5	0.3	0.2	0.2	0.1	0.1
-export/instant-gated-system-only/output/mp4/native	export:instant_output	0.1	0.1	0.3	0.2	0.1	0.2	0.1	0.2
-export/instant-ungated-mic-late/output/mp4/native	export:instant_output	0.1	0.2	0.4	0.3	0.2	0.2	0.1	0.2
-export/instant-ungated-system-continuous-mic-late/output/mp4/native	export:instant_output	0.2	0.1	0.5	0.3	0.2	0.2	0.2	0.2
-export/instant-ungated-system-loopback/output/mp4/native	export:instant_output	0.1	0.1	0.3	0.4	0.2	0.2	0.2	0.1
+export/basic/even-padding/mp430/mf	export:even_padding							36.2	17.7
+export/basic/full/mp4-turbo30/avf	export:turbo	1.3	1.6	2.3	2.8				
+export/basic/full/mp4-turbo30/ffmpeg	export:turbo	1.3		3.3		3.3	3.1	18.1	13.1
+export/basic/full/mp4-turbo60/avf	export:turbo	1.7	2.2	5	4.5				
+export/basic/full/mp4-turbo60/ffmpeg	export:turbo	2.2		5.1		5.9	6	24.5	
+export/basic/full/mp430/avf	export:basic	2.2	2	5.2	4.3				
+export/basic/full/mp430/ffmpeg	export:basic	2.7		5.9		4.4	4.4	11.5	15.8
+export/basic/full/mp460/avf	export:basic	2.4	3.4	5.2	6.9				
+export/basic/full/mp460/ffmpeg	export:basic	2.3		4.9		8.1	7.9	28.8	
+export/basic/hide-camera-scene/mp4-turbo30/avf	export:turbo	1.1	1.1	1.7	2.2				
+export/basic/hide-camera-scene/mp4-turbo30/ffmpeg	export:turbo	1.1		2.9		3	3	27.8	13.3
+export/basic/hide-camera-scene/mp4-turbo60/avf	export:turbo	1.6	1.3	3.5	3.8				
+export/basic/hide-camera-scene/mp4-turbo60/ffmpeg	export:turbo	1.7		3.9		5.2	5	42.5	
+export/basic/hide-camera-scene/mp430/avf	export:basic	1.8	1.5	2.7	2.5				
+export/basic/hide-camera-scene/mp430/ffmpeg	export:basic	1.4		2.6		4.5	4.8	15.4	13.3
+export/basic/hide-camera-scene/mp460/avf	export:basic	1.7	2.3	3.6	4				
+export/basic/hide-camera-scene/mp460/ffmpeg	export:basic	2.4		3.6		7.5	8.2	57.1	
+export/basic/transition/mp4-turbo30/avf	export:turbo	1.6	1.3	2.1	3				
+export/basic/transition/mp4-turbo30/ffmpeg	export:turbo	1.4		2.7		2.6	2.6	24.7	17.1
+export/basic/transition/mp4-turbo60/avf	export:turbo	1.6	1.5	2.6	3.9				
+export/basic/transition/mp4-turbo60/ffmpeg	export:turbo	2.3		3.6		5	4.5	25	
+export/basic/transition/mp430/avf	export:basic	2	2.1	2.5	2.7				
+export/basic/transition/mp430/ffmpeg	export:basic	4.2		2.6		3.7	3.7	9.9	8.8
+export/basic/transition/mp460/avf	export:basic	2.1	2.4	3.4	3.6				
+export/basic/transition/mp460/ffmpeg	export:basic	2.3		3.7		6	6.4	24	
+export/basic/uhd-short-cut/mp430/avf	export:uhd	2.9	3.1	7.2	6.7				
+export/basic/uhd-short-cut/mp430/ffmpeg	export:uhd	3.4		6.8		42.5	46.5	67.3	
+export/basic/uhd-short-cut/mp460/avf	export:uhd	4.8		12.2					
+export/basic/uhd-short-cut/mp460/ffmpeg	export:uhd	4		9.1		79.7		129.2	
+export/camera-pts-late/full/mp430/avf	export:start_offsets	1.4	1.2	1.9	3.7				
+export/camera-pts-late/full/mp430/ffmpeg	export:start_offsets	2.7		3.4		5	4.6	16.4	10.2
+export/early-camera/full/mp430/avf	export:start_offsets	1.3	1	1.6	2.6				
+export/early-camera/full/mp430/ffmpeg	export:start_offsets	1.5		2.6		4.6	4.4	18.2	8.1
+export/instant-gated-mic-only/output/mp4/native	export:instant_output	0.1	0.1	0.3	0.3	0.1	0.1	0.1	0.1
+export/instant-gated-system-continuous-mic-late/output/mp4/native	export:instant_output	0.1	0.1	0.4	0.3	0.2	0.2	0.1	0.1
+export/instant-gated-system-only/output/mp4/native	export:instant_output	0.1	0.1	0.2	0.2	0.1	0.1	0.1	0.2
+export/instant-ungated-mic-late/output/mp4/native	export:instant_output	0.1	0.2	0.3	0.4	0.2	0.2	0.1	0.2
+export/instant-ungated-system-continuous-mic-late/output/mp4/native	export:instant_output	0.2	0.1	0.3	0.4	0.2	0.2	0.2	0.2
+export/instant-ungated-system-loopback/output/mp4/native	export:instant_output	0.1	0.1	0.3	0.7	0.2	0.2	0.2	0.1
 export/instant/output/mp4/native	export:instant_output	0.1	0.1	0.4	0.3	0.2	0.2	0.1	0.2
-export/jitter-camera-120s/full/mp460/avf	export:jitter_camera	63.2		139					
-export/jitter-camera-120s/full/mp460/ffmpeg	export:jitter_camera	59.9		119.8		229.2			
-export/jitter-camera-40s/full/mp460/avf	export:jitter_camera		12.3		26.8				
-export/jitter-camera-40s/full/mp460/ffmpeg	export:jitter_camera						49.5		
-export/late-camera/full/mp430/avf	export:start_offsets	2.5	1.4	2	2.7				
-export/late-camera/full/mp430/ffmpeg	export:start_offsets	2		2.5		4.5	4.8	15.4	9.8
-export/multi-segment/camera-blur-twice	export:camera_blur_exports_twice_in_one_process	40	45.9	128.1	137.2	84.7	83.7	153.7	118
-export/multi-segment/full/mp430/avf	export:multi_segment	2.5	3.6	4.7	7.6				
-export/multi-segment/full/mp430/ffmpeg	export:multi_segment	2.8		5.9		10.3	10	40.2	20.7
-export/rec-studio/across-segments/mp430/avf	export:recorded_studio	1.2	1	1.8	2.6				
-export/rec-studio/across-segments/mp430/ffmpeg	export:recorded_studio	3.2		2.5		4.4	4.1	10.7	7.2
-export/rec-studio/across-segments/mp430/mf	export:recorded_studio							0.5	0
-export/rec-studio/across-segments/mp460/avf	export:recorded_studio	2.3	2	3.4	4.4				
-export/rec-studio/across-segments/mp460/ffmpeg	export:recorded_studio	2.2		5.3		7.9	7.6	26.5	
-export/rec-studio/across-segments/mp460/mf	export:recorded_studio							0.3	
-export/rec-studio/full-audio/mp430/avf	export:recorded_studio_audio	2	2.1	3.2	4.4				
-export/rec-studio/full-audio/mp430/ffmpeg	export:recorded_studio_audio					7.3	7.6		
-export/rec-studio/full-audio/mp430/mf	export:recorded_studio_audio							16	29.1
-export/rec-studio/full/mp430/avf	export:recorded_studio	2	2.3	3.2	4.1				
-export/rec-studio/full/mp430/ffmpeg	export:recorded_studio	2.8		3.7		7.1	6.8	49.1	18
+export/jitter-camera-120s/full/mp460/avf	export:jitter_camera	55.2		143.9					
+export/jitter-camera-120s/full/mp460/ffmpeg	export:jitter_camera	60.2		128.2		229			
+export/jitter-camera-40s/full/mp460/avf	export:jitter_camera		12.7		27.8				
+export/jitter-camera-40s/full/mp460/ffmpeg	export:jitter_camera						49.3		
+export/late-camera/full/mp430/avf	export:start_offsets	2	1.4	2.3	3				
+export/late-camera/full/mp430/ffmpeg	export:start_offsets	2		2.8		4.4	4.7	14.8	9.8
+export/multi-segment/camera-blur-twice	export:camera_blur_exports_twice_in_one_process	40.3	44.7	133.1	135.9	84.2	83.4	154.2	118.1
+export/multi-segment/full/mp430/avf	export:multi_segment	2.5	3.7	4.5	7.9				
+export/multi-segment/full/mp430/ffmpeg	export:multi_segment	2.8		5.9		10.3	10	36.8	20.8
+export/rec-studio/across-segments/mp430/avf	export:recorded_studio	1.1	1	1.7	2.3				
+export/rec-studio/across-segments/mp430/ffmpeg	export:recorded_studio	2.3		2.4		4.3	4.1	10.6	7.4
+export/rec-studio/across-segments/mp430/mf	export:recorded_studio							0.4	0
+export/rec-studio/across-segments/mp460/avf	export:recorded_studio	2.3	1.8	3.7	3.9				
+export/rec-studio/across-segments/mp460/ffmpeg	export:recorded_studio	2.2		5.3		7.9	7.6	26.3	
+export/rec-studio/across-segments/mp460/mf	export:recorded_studio							0.2	
+export/rec-studio/full-audio/mp430/avf	export:recorded_studio_audio	1.9	2.1	3.2	4.4				
+export/rec-studio/full-audio/mp430/ffmpeg	export:recorded_studio_audio					7.4	7.5		
+export/rec-studio/full-audio/mp430/mf	export:recorded_studio_audio							16.1	29.1
+export/rec-studio/full/mp430/avf	export:recorded_studio	2	2.3	3.2	4				
+export/rec-studio/full/mp430/ffmpeg	export:recorded_studio	2.8		3.7		7.3	6.8	48.3	21.5
 export/rec-studio/full/mp430/mf	export:recorded_studio							0.2	0.1
-export/rec-studio/full/mp460/avf	export:recorded_studio	5.1	2.7	4.4	5.7				
-export/rec-studio/full/mp460/ffmpeg	export:recorded_studio	3.6		5.3		13.8	13.4	49.1	
+export/rec-studio/full/mp460/avf	export:recorded_studio	5.1	2.8	4.8	5				
+export/rec-studio/full/mp460/ffmpeg	export:recorded_studio	3.6		5		13.8	13.4	51.2	
 export/rec-studio/full/mp460/mf	export:recorded_studio							0.1	
 export/rec-studio/recording/emitted-frames	export:recorded_studio_coverage	0	0	0	0	0	0	0	0
-export/rec-wireless-microphones/full-audio/mp430/avf	export:wireless_microphones_in_export	1.3	2	4.5	4.6				
+export/rec-wireless-microphones/full-audio/mp430/avf	export:wireless_microphones_in_export	1.5	2	4.1	4.6				
 export/rec-wireless-microphones/full-audio/mp430/ffmpeg	export:wireless_microphones_in_export					5.4	6.5		
-export/rec-wireless-microphones/full-audio/mp430/mf	export:wireless_microphones_in_export							19.5	14.4
+export/rec-wireless-microphones/full-audio/mp430/mf	export:wireless_microphones_in_export							19.5	14.6
 export/recorded-epoch-audio/head-300ms	export:recorded_epoch_audio_head	1.2	1.2	1.2	1.2	1.2	1.2	1.2	1.2
-export/vfr-holds/full/mp4-turbo60/avf	export:turbo	3.4	3	6.9	7.5				
-export/vfr-holds/full/mp4-turbo60/ffmpeg	export:turbo	3.5		7.4		8.3	10.1	55.5	
-export/vfr-holds/full/mp430/avf	export:vfr_holds	2.6	4.1	4.1	6.2				
-export/vfr-holds/full/mp430/ffmpeg	export:vfr_holds	3.5		6.1		9.8	9.5	41.7	21.2
-export/vfr-holds/full/mp460/avf	export:vfr_holds	5.1	4.5	7.9	10.4				
-export/vfr-holds/full/mp460/ffmpeg	export:vfr_holds	4.7		8.7		17.8	18.9	50	
+export/vfr-holds/full/mp4-turbo60/avf	export:turbo	3.5	3.1	7	7.5				
+export/vfr-holds/full/mp4-turbo60/ffmpeg	export:turbo	3.8		7.6		8.3	10.1	60.1	
+export/vfr-holds/full/mp430/avf	export:vfr_holds	2.6	3.8	4.7	6.8				
+export/vfr-holds/full/mp430/ffmpeg	export:vfr_holds	3.5		6.6		9.9	9.6	37.7	21.2
+export/vfr-holds/full/mp460/avf	export:vfr_holds	5.5	4	8	9.6				
+export/vfr-holds/full/mp460/ffmpeg	export:vfr_holds	4.5		9.1		17.7	19	50.2	
 export/vfr-holds/turbo-cancel-flag/ffmpeg	export:turbo					1.4	0.7	4.8	8.1
-export/vfr-holds/turbo-cancel-progress/ffmpeg	export:turbo					1.3	1.4	8.1	4.7
-export/vfr-holds/turbo-cancel-taken-failed/avf	export:turbo	1.6	1.5	4.2	4.1				
-export/vfr-holds/turbo-cancel-taken-failed/ffmpeg	export:turbo					12.4	13	30.4	20.9
-export/vfr-holds/turbo-cancel-taken/avf	export:turbo	1.2	1.1	3.7	3.7				
-export/vfr-holds/turbo-cancel-taken/ffmpeg	export:turbo					7.2	8.1	31.9	20.9
+export/vfr-holds/turbo-cancel-progress/ffmpeg	export:turbo					1.3	1.4	7.8	4.8
+export/vfr-holds/turbo-cancel-taken-failed/avf	export:turbo	1.6	1.7	4.2	4.1				
+export/vfr-holds/turbo-cancel-taken-failed/ffmpeg	export:turbo					12.4	13.1	30.1	20.9
+export/vfr-holds/turbo-cancel-taken/avf	export:turbo	1.3	1.2	3.8	3.7				
+export/vfr-holds/turbo-cancel-taken/ffmpeg	export:turbo					7.2	8.1	33.2	21
 native/*	native/rendering	0	0						
 playback/*	playback:backward_jumps_sequential							0.5	
 playback/*	playback:basic_sequential							0.7	
-playback/*	playback:edits_sequential	1.6	1.6					1.3	
+playback/*	playback:edits_sequential	1.6	1.7					1.2	
 playback/*	playback:multi_segment_sequential							0.6	
-playback/*	playback:play_from_middle	1.8	1.4					0.7	
+playback/*	playback:play_from_middle	1.7	1.5					0.8	
 playback/*	playback:realtime_loop							0	
-playback/*	playback:vfr_holds_sequential							0.5	
-playback/backward-hold/backward-jumps/seq30-from0/avf	playback:backward_jumps_sequential	8.5	7.1						
-playback/backward-hold/backward-jumps/seq30-from0/ffmpeg	playback:backward_jumps_sequential	9.6				20.6	23.5	132.1	
-playback/basic/camera-hidden/seq30-from0/ffmpeg	playback:edits_sequential	1				2.9	2.9	25.4	
-playback/basic/camera-hidden/seq60-from0/avf	playback:edits_sequential	1.6	1.5						
-playback/basic/camera-hidden/seq60-from0/ffmpeg	playback:edits_sequential	1.9				4.3	4.7	18	
-playback/basic/cuts-speeds-reorder/realtime30-from25/avf	playback:realtime_loop	5.3	5.2						
+playback/*	playback:vfr_holds_sequential							0.4	
+playback/backward-hold/backward-jumps/seq30-from0/avf	playback:backward_jumps_sequential	8.3	7						
+playback/backward-hold/backward-jumps/seq30-from0/ffmpeg	playback:backward_jumps_sequential	9.6				20.6	23.6	136.2	
+playback/basic/camera-hidden/seq30-from0/ffmpeg	playback:edits_sequential	1.1				2.9	2.9	25.2	
+playback/basic/camera-hidden/seq60-from0/avf	playback:edits_sequential	1.6	1.6						
+playback/basic/camera-hidden/seq60-from0/ffmpeg	playback:edits_sequential	1.9				4.3	4.6	19.1	
+playback/basic/cuts-speeds-reorder/realtime30-from25/avf	playback:realtime_loop	5.4	5.2						
 playback/basic/cuts-speeds-reorder/realtime30-from25/ffmpeg	playback:realtime_loop	5.4				5.9	5.6	5.8	
-playback/basic/cuts-speeds-reorder/seq60-from0/avf	playback:basic_sequential	1.7	1.5						
-playback/basic/cuts-speeds-reorder/seq60-from0/ffmpeg	playback:basic_sequential	1.9				4.9	5.4	53.4	
-playback/basic/full/realtime30-from0/avf	playback:realtime_loop	8.3	8.3						
+playback/basic/cuts-speeds-reorder/seq60-from0/avf	playback:basic_sequential	1.7	1.6						
+playback/basic/cuts-speeds-reorder/seq60-from0/ffmpeg	playback:basic_sequential	1.9				4.9	5.4	55.2	
+playback/basic/full/realtime30-from0/avf	playback:realtime_loop	8.3	8.2						
 playback/basic/full/realtime30-from0/ffmpeg	playback:realtime_loop	8.3				8	8.1	8.2	
-playback/basic/full/seq30-from0/avf	playback:basic_sequential	1	1						
-playback/basic/full/seq30-from0/ffmpeg	playback:basic_sequential	1.6				4.9	4.7	20.8	
-playback/basic/full/seq30-from21/ffmpeg	playback:play_from_middle	1				2.8	2.9	35.6	
-playback/basic/full/seq30-from38/ffmpeg	playback:play_from_middle	0.9				1.9	2.1	22.5	
-playback/basic/hide-camera-scene/seq30-from0/ffmpeg	playback:edits_sequential	1.3				3	3.2	14.7	
+playback/basic/full/seq30-from0/avf	playback:basic_sequential	1.1	1						
+playback/basic/full/seq30-from0/ffmpeg	playback:basic_sequential	1.5				4.9	4.5	20.7	
+playback/basic/full/seq30-from21/ffmpeg	playback:play_from_middle	1				2.8	2.9	35.3	
+playback/basic/full/seq30-from38/ffmpeg	playback:play_from_middle	0.9				2	2.1	21.3	
+playback/basic/hide-camera-scene/seq30-from0/ffmpeg	playback:edits_sequential	1.3				3	3.1	15.2	
 playback/basic/hide-camera-scene/seq60-from0/avf	playback:edits_sequential	1.9	1.6						
-playback/basic/hide-camera-scene/seq60-from0/ffmpeg	playback:edits_sequential	2				6.7	5.3	31.4	
+playback/basic/hide-camera-scene/seq60-from0/ffmpeg	playback:edits_sequential	2				6.6	5.3	31.8	
 playback/basic/transition/realtime30-from20/avf	playback:realtime_loop	4.9	4.8						
 playback/basic/transition/realtime30-from20/ffmpeg	playback:realtime_loop	4.9				5.1	5.1	5.5	
-playback/basic/transition/seq30-from0/avf	playback:edits_sequential	1.2	0.9						
-playback/basic/transition/seq30-from0/ffmpeg	playback:edits_sequential	1.2				4	3.2	38.9	
-playback/basic/transition/seq60-from0/avf	playback:edits_sequential	2.6	1.3						
-playback/basic/transition/seq60-from0/ffmpeg	playback:edits_sequential	1.5				4.7	5.5	54	
-playback/jitter-camera-120s/full/seq60-from0/avf	playback:jitter_camera_sequential	31.9							
-playback/jitter-camera-120s/full/seq60-from0/ffmpeg	playback:jitter_camera_sequential	37.8				84.8			
-playback/jitter-camera-40s/full/seq30-from0/avf	playback:jitter_camera_sequential		5.4						
-playback/jitter-camera-40s/full/seq30-from0/ffmpeg	playback:jitter_camera_sequential						18.1		
+playback/basic/transition/seq30-from0/avf	playback:edits_sequential	1.1	0.9						
+playback/basic/transition/seq30-from0/ffmpeg	playback:edits_sequential	1.3				4	3.2	38.4	
+playback/basic/transition/seq60-from0/avf	playback:edits_sequential	2.4	1.3						
+playback/basic/transition/seq60-from0/ffmpeg	playback:edits_sequential	1.6				4.7	4.9	53.3	
+playback/jitter-camera-120s/full/seq60-from0/avf	playback:jitter_camera_sequential	31.5							
+playback/jitter-camera-120s/full/seq60-from0/ffmpeg	playback:jitter_camera_sequential	37.7				84.1			
+playback/jitter-camera-40s/full/seq30-from0/avf	playback:jitter_camera_sequential		5.3						
+playback/jitter-camera-40s/full/seq30-from0/ffmpeg	playback:jitter_camera_sequential						18		
 playback/multi-segment/full/seq30-from0/avf	playback:multi_segment_sequential	1.2	1.1						
-playback/multi-segment/full/seq30-from0/ffmpeg	playback:multi_segment_sequential	1.4				4.1	3.9	22.9	
-playback/rec-studio/full/seq60-from0/avf	playback:recorded_studio_sequential	3	2.8						
-playback/rec-studio/full/seq60-from0/ffmpeg	playback:recorded_studio_sequential	3.5				8.3	8.4	32.4	
-playback/rec-studio/full/seq60-from0/mf	playback:recorded_studio_sequential							0.7	
+playback/multi-segment/full/seq30-from0/ffmpeg	playback:multi_segment_sequential	1.4				4.1	3.9	22.5	
+playback/rec-studio/full/seq60-from0/avf	playback:recorded_studio_sequential	2.9	2.8						
+playback/rec-studio/full/seq60-from0/ffmpeg	playback:recorded_studio_sequential	3.5				8.3	8.4	32.9	
+playback/rec-studio/full/seq60-from0/mf	playback:recorded_studio_sequential							0.8	
 playback/vfr-holds/full/seq30-from0/avf	playback:vfr_holds_sequential	2.1	2.1						
-playback/vfr-holds/full/seq30-from0/ffmpeg	playback:vfr_holds_sequential	2.7				6.4	7	41.1	
-playback/vfr-holds/full/seq60-from30/avf	playback:play_from_middle	2.7	2.7						
-playback/vfr-holds/full/seq60-from30/ffmpeg	playback:play_from_middle	3.5				9.2	8.6	48.1	
-seek/*	seek:cold_open	0.5	0.4					0.7	
-seek/*	seek:home_then_play	0.9	0.9					0.2	
-seek/*	seek:keyframe_seeks							0.9	
+playback/vfr-holds/full/seq30-from0/ffmpeg	playback:vfr_holds_sequential	2.7				6.4	7	41.9	
+playback/vfr-holds/full/seq60-from30/avf	playback:play_from_middle	2.6	2.7						
+playback/vfr-holds/full/seq60-from30/ffmpeg	playback:play_from_middle	3.4				9.1	8.6	49.1	
+seek/*	seek:cold_open	0.4	0.4					0.6	
+seek/*	seek:home_then_play	0.9	0.8					0.2	
+seek/*	seek:keyframe_seeks							0.8	
 seek/*	seek:scrub							0.7	
-seek/*	seek:seek_into_holds	0.8	0.6					0.5	
+seek/*	seek:seek_into_holds	0.8	0.7					0.4	
 seek/basic/paused-end30/editor	seek:paused_preview_at_timeline_end	0.5	0.5			0.4	0.4	1.6	
-seek/seek-gop/cold-open30/ffmpeg	seek:cold_open	0.2				0.9	0.9	6.1	
-seek/seek-gop/home-then-play30/ffmpeg	seek:home_then_play	1.1				2.4	2.4	26.2	
-seek/seek-gop/keyframes60/avf	seek:keyframe_seeks	1.4	1.4						
-seek/seek-gop/keyframes60/ffmpeg	seek:keyframe_seeks	2.2				1.3	1.6	7.9	
+seek/seek-gop/cold-open30/ffmpeg	seek:cold_open	0.2				0.9	0.9	5.7	
+seek/seek-gop/home-then-play30/ffmpeg	seek:home_then_play	1.1				2.4	2.4	26.1	
+seek/seek-gop/keyframes60/avf	seek:keyframe_seeks	1.3	1.6						
+seek/seek-gop/keyframes60/ffmpeg	seek:keyframe_seeks	2.2				1.4	1.5	7.9	
 seek/seek-gop/scrub30/avf	seek:scrub	1.2	1.3						
-seek/seek-gop/scrub30/ffmpeg	seek:scrub	1.3				2.1	2.6	23.2	
-seek/seek-gop/storm30/avf	seek:storm_seek_gop	83.6	4.1						
-seek/seek-gop/storm30/ffmpeg	seek:storm_seek_gop	134.2				98.2	6		
-seek/seek-native/keyframes60/avf	seek:keyframe_seeks	1.6	1.2						
-seek/seek-native/keyframes60/ffmpeg	seek:keyframe_seeks	2.3				0.8	0.8	8.9	
-seek/seek-native/storm30/avf	seek:storm_seek_native	71	3.9						
-seek/seek-native/storm30/ffmpeg	seek:storm_seek_native	136				98.4	6.3		
-seek/vfr-holds/into-holds60/avf	seek:seek_into_holds	1.4	1.5						
-seek/vfr-holds/into-holds60/ffmpeg	seek:seek_into_holds	1.9				3.3	3.3	21.8	
-seek/vfr-holds/revisit60/ffmpeg	seek:seek_into_holds	0.7				1.8	1.9	20.2	
-seek/vfr-holds/scrub60/avf	seek:scrub	3	2.5						
-seek/vfr-holds/scrub60/ffmpeg	seek:scrub	3				3.9	3.8	18.8	
-seek/vfr-holds/storm60/avf	seek:storm_vfr_holds	128.7	6						
-seek/vfr-holds/storm60/ffmpeg	seek:storm_vfr_holds	216.9				67.8	5.3		
+seek/seek-gop/scrub30/ffmpeg	seek:scrub	1.4				2.1	2.5	23.1	
+seek/seek-gop/storm30/avf	seek:storm_seek_gop	84.4	3.9						
+seek/seek-gop/storm30/ffmpeg	seek:storm_seek_gop	127.3				97	6		
+seek/seek-native/keyframes60/avf	seek:keyframe_seeks	1.5	1.3						
+seek/seek-native/keyframes60/ffmpeg	seek:keyframe_seeks	2.5				0.7	0.8	8.5	
+seek/seek-native/storm30/avf	seek:storm_seek_native	70.5	3.7						
+seek/seek-native/storm30/ffmpeg	seek:storm_seek_native	135				98.1	6.3		
+seek/vfr-holds/into-holds60/avf	seek:seek_into_holds	1.4	1.6						
+seek/vfr-holds/into-holds60/ffmpeg	seek:seek_into_holds	1.8				3.3	3.4	20.2	
+seek/vfr-holds/revisit60/ffmpeg	seek:seek_into_holds	0.7				1.8	1.8	20.2	
+seek/vfr-holds/scrub60/avf	seek:scrub	2.9	2.6						
+seek/vfr-holds/scrub60/ffmpeg	seek:scrub	2.9				3.9	3.8	18.6	
+seek/vfr-holds/storm60/avf	seek:storm_vfr_holds	117.7	6						
+seek/vfr-holds/storm60/ffmpeg	seek:storm_vfr_holds	212				67.8	5.3		

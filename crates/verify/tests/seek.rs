@@ -126,7 +126,6 @@ fn run(
     edit: fn(&mut ProjectConfiguration),
     make: &dyn Fn(u32, &common::Project) -> Vec<Request>,
 ) -> Vec<String> {
-    // Written only when one of the cases runs in this job.
     let project = std::cell::LazyCell::new(|| common::project(&spec));
     let rt = common::runtime();
     let mut failures = Vec::new();

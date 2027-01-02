@@ -355,16 +355,23 @@ def load_metadata(path):
     return json.loads(out)
 
 
+def changed_files(path):
+    """(paths, entries) of a list with one changed file per line; a renamed
+    file's old path follows its new one after a tab and counts as changed."""
+    with open(path) as f:
+        entries = [line.strip() for line in f if line.strip()]
+    return [name for entry in entries for name in entry.split("\t")], len(entries)
+
+
 def cmd_changes(args):
     config = load_config()
     files = None
     if args.all:
         names, reason = [s["name"] for s in config["suites"]], "full run"
     else:
-        with open(args.files) as f:
-            files = [line.strip() for line in f if line.strip()]
-        if len(files) >= args.max_files:
-            names, reason = [s["name"] for s in config["suites"]], f"{len(files)} changed files (list may be truncated)"
+        files, entries = changed_files(args.files)
+        if entries >= args.max_files:
+            names, reason = [s["name"] for s in config["suites"]], f"{entries} changed files (list may be truncated)"
             files = None
         else:
             names, reason = affected(config, files, load_metadata(args.metadata), args.tier)
@@ -491,8 +498,7 @@ def cmd_perf(args):
 
 
 def cmd_risk(args):
-    with open(args.files) as f:
-        files = [line.strip() for line in f if line.strip()]
+    files, _ = changed_files(args.files)
     regions, touched = risk(files)
     md, notes = risk_report(regions, touched)
     if args.summary and md:
