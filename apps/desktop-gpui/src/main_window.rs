@@ -1496,6 +1496,8 @@ struct RecordingStartState {
     cancelled: Cell<bool>,
     /// A link's question is on screen for this start.
     asking: Cell<bool>,
+    /// The outside walk (`ux_walk::external`) this start is for, if any.
+    outside: std::cell::OnceCell<String>,
     resolution_prompt: std::cell::OnceCell<crate::upload::bandwidth::Suggestion>,
     dismiss_prompt: Cell<Option<tokio::sync::oneshot::Sender<()>>>,
 }
@@ -1538,6 +1540,14 @@ impl RecordingStartPermit {
 
     pub(crate) fn answered(&self) {
         self.0.asking.set(false);
+    }
+
+    pub(crate) fn for_outside(&self, id: &str) {
+        let _ = self.0.outside.set(id.to_string());
+    }
+
+    fn outside(&self) -> Option<&str> {
+        self.0.outside.get().map(String::as_str)
     }
 
     fn prompt_cancellation(&self) -> tokio::sync::oneshot::Receiver<()> {
@@ -3717,6 +3727,9 @@ impl MainWindow {
         permit: RecordingStartPermit,
         cx: &mut Context<Self>,
     ) {
+        if let Some(id) = ux_walk::outside_caller(&config) {
+            permit.for_outside(id);
+        }
         if should_confirm_microphone(
             config.microphone.as_deref(),
             &self.devices.microphones,
@@ -3770,6 +3783,7 @@ impl MainWindow {
         self.checking_storage
             || self.walk.opening
             || self.walk.awaiting_devices
+            || self.walk.outside.is_some()
             || self.deep_link_start.is_some()
             || self.device_format_pending.is_some()
     }
@@ -3908,7 +3922,7 @@ impl MainWindow {
 
     fn dismiss_microphone_warning(&mut self, cx: &mut Context<Self>) {
         if let Some(warning) = &self.microphone_warning {
-            ux_walk::called_off(&warning.config);
+            ux_walk::called_off(&warning.config, cx);
         }
         self.cancel_deep_link_start();
         cx.defer(app_windows::restore_arranged_windows_if_idle);
@@ -3987,7 +4001,7 @@ impl MainWindow {
                     return;
                 }
                 let Some(answer @ (0 | 1)) = choice else {
-                    ux_walk::called_off(&config);
+                    ux_walk::called_off(&config, cx);
                     this.finish_recording_start(&permit);
                     cx.defer(app_windows::restore_arranged_windows_if_idle);
                     cx.notify();
@@ -4109,7 +4123,7 @@ impl MainWindow {
                         "Recording preparation is no longer current."
                     ));
                 }
-                ux_walk::asks_about_storage(&config, can_start, &detail);
+                ux_walk::asks_about_storage(&config, can_start, &detail, cx);
                 app_windows::show_main_window(cx);
                 cx.activate(true);
                 main.update(cx, |_, window, cx| {
@@ -4135,7 +4149,7 @@ impl MainWindow {
                     ux_walk::asks(&config, None);
                     this.check_storage_before_start(config, true, permit, cx);
                 } else {
-                    ux_walk::called_off(&config);
+                    ux_walk::called_off(&config, cx);
                     this.finish_recording_start(&permit);
                     cx.defer(app_windows::restore_arranged_windows_if_idle);
                     if this.session.read(cx).editor_recording_target().is_some() {

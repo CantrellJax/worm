@@ -621,9 +621,9 @@ pub fn restore(item: &HistoryItem, cx: &mut App) {
 }
 
 /// L: a link for a screenshot or a recording. A recording's saved link goes
-/// straight to the clipboard. A screenshot always goes to the card stack,
-/// which reuses a saved link only when it was made from the current edit,
-/// so a link made before a redaction is never handed out.
+/// straight to the clipboard when it shows the current edit. A screenshot
+/// always goes to the card stack, which asks the same of its link. So a link
+/// made before a redaction is never handed out.
 fn get_link(item: &HistoryItem, cx: &mut App) {
     tracing::info!(path = %item.bundle.display(), kind = ?item.kind, "capture history get link");
     if item.kind == Kind::Screenshot {
@@ -4199,6 +4199,59 @@ mod tests {
         });
         assert_eq!(*handed.borrow(), vec![bundle]);
         assert!(cx.read_from_clipboard().is_none());
+    }
+
+    /// The corner card's Share asks the same question, `saved_recording_link`.
+    #[gpui::test]
+    fn get_link_never_hands_out_a_link_from_before_an_edit(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("Demo.cap");
+        std::fs::create_dir_all(bundle.join("output")).unwrap();
+        std::fs::write(
+            bundle.join("recording-meta.json"),
+            r#"{"pretty_name":"Demo","display":{"path":"display.mp4","fps":30}}"#,
+        )
+        .unwrap();
+        let mut edit = cap_project::ProjectConfiguration::default();
+        edit.write(&bundle).unwrap();
+        let mut meta = cap_project::RecordingMeta::load_for_project(&bundle).unwrap();
+        std::fs::write(meta.output_path(), b"video").unwrap();
+        cap_export::shown_edit::ShownEdit::new(&meta, &edit).note(&meta.output_path());
+        let link = "https://example.invalid/s/demo";
+        meta.sharing = Some(cap_project::SharingMeta {
+            id: "demo".into(),
+            link: link.into(),
+            content_hash: cap_export::shown_edit::exported(&meta),
+        });
+        meta.save_for_project().unwrap();
+        let recording = HistoryItem {
+            kind: Kind::Studio,
+            bundle: bundle.clone(),
+            path: bundle.clone(),
+            created_millis: NOW,
+            thumbnail: None,
+            name: "Demo".into(),
+        };
+        let shared_anew = std::rc::Rc::new(std::cell::Cell::new(0));
+        cx.update(|cx| {
+            let shared_anew = shared_anew.clone();
+            set_link_handler(move |_, _| shared_anew.set(shared_anew.get() + 1), cx);
+            get_link(&recording, cx);
+        });
+        cx.run_until_parked();
+        let copied = |cx: &mut gpui::TestAppContext| {
+            cx.read_from_clipboard().and_then(|copied| copied.text())
+        };
+        assert_eq!(copied(cx).as_deref(), Some(link));
+        assert_eq!(shared_anew.get(), 0);
+
+        edit.camera.hide = true;
+        edit.write(&bundle).unwrap();
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+        cx.update(|cx| get_link(&recording, cx));
+        cx.run_until_parked();
+        assert_eq!(copied(cx).as_deref(), Some("before"));
+        assert_eq!(shared_anew.get(), 1);
     }
 
     fn screenshot_item(dir: &Path, name: &str) -> HistoryItem {

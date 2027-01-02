@@ -114,9 +114,9 @@ pub fn menu_bar_title(event: &model::EventSummary, now: DateTime<Utc>) -> Option
 }
 
 pub fn state(cx: &App) -> MeetingMenu {
-    // Notes are always there; the next-meeting row only when meeting
-    // detection and calendars are on.
-    let Some(settings) = live::settings(cx) else {
+    // Where Notes are offered they are always there; the next-meeting row only
+    // when meeting detection and calendars are on.
+    let Some(settings) = live::settings(cx).filter(|_| crate::fork_policy::notes()) else {
         return MeetingMenu::default();
     };
     let now = Utc::now();

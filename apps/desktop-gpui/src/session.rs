@@ -546,6 +546,8 @@ pub struct RecordingSession {
     /// Teardown of a cancelled primed start still releasing its devices; the
     /// next start waits for it before locking the mic and camera again.
     discarding: Option<Task<Result<(), tokio::task::JoinError>>>,
+    /// Captures being opened, or closed again after a cancelled start.
+    settling_captures: usize,
     pause_control: PauseControlState,
     pause_control_error: Option<String>,
     marker_count: usize,
@@ -619,6 +621,7 @@ impl RecordingSession {
             primed: None,
             primed_ready: None,
             discarding: None,
+            settling_captures: 0,
             pause_control: PauseControlState::default(),
             pause_control_error: None,
             marker_count: 0,
@@ -1332,6 +1335,7 @@ impl RecordingSession {
             }
             start.await
         });
+        self.settling_captures += 1;
         cx.spawn(async move |this, cx| {
             let result = task.await;
             #[cfg(target_os = "linux")]
@@ -1350,6 +1354,7 @@ impl RecordingSession {
                 false
             };
             this.update(cx, |this, cx| {
+                this.capture_settled(cx);
                 #[cfg(target_os = "linux")]
                 if this.finish_cancelled_share(generation, cx) {
                     if let Ok(Ok(active)) = result {
@@ -1505,6 +1510,15 @@ impl RecordingSession {
     }
 
     fn activate(&mut self, active: ActiveRecording, cx: &mut Context<Self>) {
+        if self
+            .last_config
+            .as_ref()
+            .is_some_and(StartConfig::called_off)
+        {
+            self.discard_stale_start(active, cx);
+            self.finish(cx);
+            return;
+        }
         tracing::info!(dir = %active.project_dir.display(), "recording started");
         if let Some(video_id) = active.instant_video_id().map(str::to_owned) {
             cx.background_spawn(async move {
@@ -1563,11 +1577,31 @@ impl RecordingSession {
         }
     }
 
+    /// Whether a capture is still being opened, or closed and deleted because its start was
+    /// cancelled. The session is idle by then, and the capture may still hold the screen, the
+    /// microphone and its folder.
+    pub(crate) fn capture_settling(&self) -> bool {
+        self.settling_captures > 0
+    }
+
+    fn capture_settled(&mut self, cx: &mut Context<Self>) {
+        self.settling_captures -= 1;
+        cx.notify();
+    }
+
     fn discard_stale_start(&mut self, active: ActiveRecording, cx: &mut Context<Self>) {
         let previous = self.discarding.take();
         let video_id = active.instant_video_id().map(str::to_owned);
+        let (discarded, gone) = tokio::sync::oneshot::channel::<()>();
+        self.settling_captures += 1;
+        cx.spawn(async move |this, cx| {
+            let _ = gone.await;
+            this.update(cx, |this, cx| this.capture_settled(cx)).ok();
+        })
+        .detach();
         let discard = gpui_tokio::Tokio::spawn(cx, async move {
             use crate::upload::instant_cleanup::{self, CleanupReason};
+            let _discarded = discarded;
             if let Some(video_id) = &video_id {
                 instant_cleanup::abandon(video_id, CleanupReason::StartCancelled, None);
             }
@@ -2928,6 +2962,7 @@ impl RecordingSession {
     }
 
     fn finish(&mut self, cx: &mut Context<Self>) {
+        self.walk_start_cancelled(cx);
         self.walk_abort();
         self.abort_start_cue();
         self.discard_primed(cx);

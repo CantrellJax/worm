@@ -1022,7 +1022,9 @@ fn quit_now(source: QuitSource, cx: &mut App) {
     }
     let phase = session.read(cx).phase;
     let ui_cleanup_pending = app_windows::clean_capture_owned(cx);
-    let finishing = ui_cleanup_pending || crate::recording::studio_thumbnails_pending();
+    let finishing = ui_cleanup_pending
+        || crate::recording::studio_thumbnails_pending()
+        || session.read(cx).capture_settling();
     let Some((generation, action)) = cx
         .global_mut::<QuitCoordinator>()
         .gate
@@ -1073,6 +1075,11 @@ fn quit_now(source: QuitSource, cx: &mut App) {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn quit_is_certain(cx: &App) -> bool {
+    cx.global::<QuitCoordinator>().gate.exit_committed
+}
+
 pub(crate) fn recheck_pending_quit(cx: &mut App) {
     let Some(generation) = cx
         .try_global::<QuitCoordinator>()
@@ -1088,7 +1095,10 @@ fn advance_pending_quit(generation: u64, timed_out: bool, cx: &mut App) {
     let session = RecordingSession::global(cx);
     let phase = quit_phase(
         session.read(cx).phase,
-        app_windows::clean_capture_owned(cx) || crate::recording::studio_thumbnails_pending(),
+        app_windows::clean_capture_owned(cx)
+            || crate::recording::studio_thumbnails_pending()
+            // A cancelled start leaves no folder behind, unless its capture never lets go.
+            || !timed_out && session.read(cx).capture_settling(),
     );
     let failed = quit_stop_failed(
         session.read(cx).error.as_deref(),

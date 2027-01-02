@@ -82,6 +82,43 @@ async fn mp4_export_returns_the_path_it_wrote() {
     }
 }
 
+#[tokio::test]
+#[ignore = "requires ffmpeg and a wgpu adapter"]
+async fn an_export_into_the_project_is_current_until_the_next_edit() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = directory.path().join("project.cap");
+    create_project(&project);
+    let mut edit = ProjectConfiguration::default();
+    edit.write(&project).unwrap();
+    let meta = cap_project::RecordingMeta::load_for_project(&project).unwrap();
+    let current = || cap_export::shown_edit::current_video(&meta);
+
+    export(&project, &directory.path().join("elsewhere.mp4"))
+        .await
+        .unwrap();
+    assert_eq!(current(), None);
+    for turbo in [false, true] {
+        let base = Box::pin(
+            ExporterBase::builder(project.clone())
+                .with_screen_enhancement(turbo)
+                .build_for_mp4(Default::default()),
+        )
+        .await
+        .unwrap();
+        if turbo {
+            let options = cap_export::mp4::turbo::TurboOptions::default();
+            Box::pin(settings().export_prepared_turbo(base, options, |_| true)).await
+        } else {
+            Box::pin(settings().export_prepared(base, |_| true)).await
+        }
+        .unwrap();
+        assert_eq!(current(), Some(meta.output_path()), "turbo: {turbo}");
+        edit.background.padding += 1.0;
+        edit.write(&project).unwrap();
+        assert_eq!(current(), None, "turbo: {turbo}");
+    }
+}
+
 fn assert_rendered(output: &Path, total: u32) {
     let decoded = Command::new("ffmpeg")
         .args(["-v", "error", "-xerror", "-i"])

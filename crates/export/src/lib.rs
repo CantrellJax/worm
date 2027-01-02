@@ -6,6 +6,7 @@ pub mod mov;
 pub mod mp4;
 pub mod preview;
 pub mod settings;
+pub mod shown_edit;
 pub mod still;
 pub mod tracks;
 
@@ -186,6 +187,7 @@ impl ExporterBuilder {
             cap_editor::release_playback_audio_caches();
         }
         let mut project_config = self.load_project_config()?;
+        let edit = project_config.clone();
         if let Some(enhance) = self.screen_enhancement {
             project_config.screen_enhancement = if enhance {
                 cap_project::ScreenEnhancement::on()
@@ -338,6 +340,7 @@ impl ExporterBuilder {
         }
 
         Ok(ExporterBase {
+            shown_edit: shown_edit::ShownEdit::new(&recording_meta, &edit),
             output_path,
             reserved_encoder_path,
             studio_meta: studio_meta.clone(),
@@ -669,6 +672,7 @@ impl Mp4ExporterBase {
 
 pub struct ExporterBase {
     project_path: PathBuf,
+    shown_edit: shown_edit::ShownEdit,
     recording_meta: RecordingMeta,
     project_config: ProjectConfiguration,
     studio_meta: StudioRecordingMeta,

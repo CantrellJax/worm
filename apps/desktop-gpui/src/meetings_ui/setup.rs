@@ -134,7 +134,7 @@ pub fn open_for_recording(source: StartSource, cx: &mut App) {
 }
 
 fn open_setup(step: Option<Step>, recording: Option<StartSource>, cx: &mut App) {
-    if Meetings::try_global(cx).is_none() {
+    if Meetings::try_global(cx).is_none() || !crate::fork_policy::notes() {
         return;
     }
     #[cfg(test)]

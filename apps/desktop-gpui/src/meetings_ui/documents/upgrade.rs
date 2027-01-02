@@ -349,6 +349,9 @@ struct UpgradeWindowSlot(Option<gpui::WindowHandle<UpgradeWindow>>);
 impl gpui::Global for UpgradeWindowSlot {}
 
 pub fn open_window(cx: &mut App) {
+    if !crate::fork_policy::notes() {
+        return;
+    }
     if let Some(handle) = cx.try_global::<UpgradeWindowSlot>().and_then(|s| s.0)
         && handle
             .update(cx, |_, window, _| window.activate_window())

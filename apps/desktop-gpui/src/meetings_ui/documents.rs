@@ -210,6 +210,9 @@ fn recording_note_missing(source: &crate::meetings::StartSource, store: &store::
 /// "start" entry point (the main window, setup's first run, the tray) should
 /// go through here so they all end in the same place.
 pub fn start_listening(source: crate::meetings::StartSource, cx: &mut App) {
+    if !crate::fork_policy::notes() {
+        return;
+    }
     if !crate::meetings_ui::live::can_record(cx) {
         crate::meetings_ui::setup::open_for_recording(source, cx);
         return;

@@ -75,14 +75,14 @@ impl Request {
 
     pub(super) fn start(self, cx: &mut App) -> Result<(), String> {
         let Self {
+            id,
             mode,
             topic,
             url,
             requested_here,
             permission,
-            ..
         } = self;
-        let mut permission = permission?;
+        let mut permission = permission?.unless_called_off()?;
         if requested_here {
             return begin(permission, mode, topic, url, cx);
         }
@@ -112,6 +112,7 @@ impl Request {
         };
         permission.asking();
         permit.ask();
+        permit.for_outside(&id);
         app_windows::show_main_window(cx);
         cx.activate(true);
         let answer = main.update(cx, |_, window, cx| {

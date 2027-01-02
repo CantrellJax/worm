@@ -114,6 +114,13 @@ fn unresolved_portal_window(target: &ScreenCaptureTarget, uses_portal: bool) -> 
 }
 
 impl StartConfig {
+    /// Whether this is an outside walk that was stopped while it was being prepared.
+    pub(crate) fn called_off(&self) -> bool {
+        self.ux_walk
+            .as_ref()
+            .is_some_and(|walk| crate::ux_walk::external::called_off(walk.external.as_deref()))
+    }
+
     fn window_only(&self, settings: &crate::store::GeneralSettings) -> bool {
         matches!(self.target, ScreenCaptureTarget::Window { .. })
             && !(self.mode == RecordingMode::Instant && self.camera_picture.is_some())
@@ -1856,6 +1863,17 @@ impl ActiveRecording {
                 }
             }
         };
+        // A start cancelled before its first frame has nothing to finish, which the engine reports
+        // as a failed recording. With the capture stopped there is nothing to keep either.
+        let result = result.or_else(|error| {
+            let stopped = matches!(self.handle, Handle::Studio(_))
+                || cap_recording::instant_recording::capture_stopped_after_failure(&error);
+            if superseded && stopped {
+                tracing::info!(%error, "deleting a cancelled start that had not finished");
+                return Ok(());
+            }
+            Err(error)
+        });
         #[cfg(windows)]
         drop(self.hidden_icons);
         let guarded = superseded && matches!(self.handle, Handle::Instant(_));

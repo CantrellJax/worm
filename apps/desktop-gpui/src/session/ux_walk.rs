@@ -402,13 +402,35 @@ impl RecordingSession {
         }
     }
 
-    /// The outside caller's id for the walk being recorded, if another app started it.
-    pub fn walk_external_id(&self) -> Option<String> {
-        self.walk
+    /// The id of the walk this start or recording is, if another app asked for it.
+    fn outside_walk(&self) -> Option<&str> {
+        self.last_config
+            .as_ref()?
+            .ux_walk
+            .as_ref()?
+            .external
+            .as_deref()
+    }
+
+    /// Whether this outside walk is starting, recording or stopping here, a restart included.
+    pub(crate) fn holds_walk(&self, id: &str) -> bool {
+        self.phase != Phase::Idle && self.outside_walk() == Some(id)
+    }
+
+    /// A start that ends here never became a recording, whoever ended it: Stop, the bar's Cancel
+    /// or quitting.
+    pub(super) fn walk_start_cancelled(&self, cx: &mut Context<Self>) {
+        let recorded = self
+            .walk
             .journal
             .as_ref()
-            .filter(|walk| walk.state == "recording")
-            .and_then(|walk| walk.request.external.clone())
+            .is_some_and(|walk| walk.state == "recording");
+        if self.phase == Phase::Starting
+            && !recorded
+            && let Some(id) = self.outside_walk()
+        {
+            crate::ux_walk::stop::call_off(id, crate::ux_walk::stop::STOPPED, cx);
+        }
     }
 
     pub fn add_walk_event(
@@ -700,6 +722,26 @@ impl RecordingSession {
             .ok();
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+impl RecordingSession {
+    /// The start makes no sound.
+    pub(crate) fn silence_start_cue(&mut self) {
+        self.start_cue = None;
+    }
+
+    pub(crate) fn end_countdown(&mut self) {
+        self.countdown_remaining = None;
+    }
+
+    pub(crate) fn capture_ready(&self) -> bool {
+        self.primed.is_some()
+    }
+
+    pub(crate) fn has_recording(&self) -> bool {
+        self.active.is_some()
     }
 }
 

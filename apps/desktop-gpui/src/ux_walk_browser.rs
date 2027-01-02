@@ -29,6 +29,8 @@ mod owned {
 
     struct Browser {
         capture_id: String,
+        /// The outside walk (`ux_walk::external`) this Chrome was opened for, if any.
+        outside: Option<String>,
         window_id: Option<String>,
         journal: Option<PathBuf>,
         child: Option<Child>,
@@ -40,7 +42,9 @@ mod owned {
         fn drop(&mut self) {
             self.input.take();
             if let Some(mut child) = self.child.take() {
+                let closing = self.outside.take().map(Closing::of);
                 std::thread::spawn(move || {
+                    let _closing = closing;
                     for _ in 0..100 {
                         if child.try_wait().ok().flatten().is_some() {
                             return;
@@ -50,6 +54,32 @@ mod owned {
                     let _ = child.kill();
                     let _ = child.wait();
                 });
+            }
+        }
+    }
+
+    /// An outside walk whose Chrome has been told to close and has not gone yet.
+    struct Closing(String);
+
+    impl Closing {
+        fn walks() -> std::sync::MutexGuard<'static, Vec<String>> {
+            static WALKS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+            WALKS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        }
+
+        fn of(walk: String) -> Self {
+            Self::walks().push(walk.clone());
+            Self(walk)
+        }
+    }
+
+    impl Drop for Closing {
+        fn drop(&mut self) {
+            let mut walks = Self::walks();
+            if let Some(index) = walks.iter().position(|walk| *walk == self.0) {
+                walks.swap_remove(index);
             }
         }
     }
@@ -278,6 +308,7 @@ mod owned {
         });
         let mut browser = Browser {
             capture_id,
+            outside: None,
             window_id: None,
             journal: None,
             child: Some(child),
@@ -306,8 +337,12 @@ mod owned {
         Ok(browser)
     }
 
-    /// A fresh Chrome window for a walk, at `start` or else the start page in settings.
-    pub fn open(start: Option<&str>) -> Result<crate::devices::WindowOption, String> {
+    /// A fresh Chrome window for a walk, at `start` or else the start page in settings. `outside`
+    /// names the outside walk it is for.
+    pub fn open(
+        start: Option<&str>,
+        outside: Option<&str>,
+    ) -> Result<crate::devices::WindowOption, String> {
         let settings = crate::ux_walk::load()?;
         let url = match start {
             Some(start) => reqwest::Url::parse(start)
@@ -324,6 +359,7 @@ mod owned {
             .map(|window| window.id().to_string())
             .collect();
         let mut browser = spawn()?;
+        browser.outside = outside.map(str::to_string);
         let marker = format!("UX Walk {}", browser.capture_id);
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(15) {
@@ -508,6 +544,16 @@ mod owned {
         if let Ok(mut browsers) = browsers().lock() {
             release_window(&mut browsers, id);
         }
+    }
+
+    /// Closes the Chrome that was opened for an outside walk. True once it is gone.
+    pub fn close_for_walk(walk: &str) -> bool {
+        let Ok(mut browsers) = browsers().lock() else {
+            return true;
+        };
+        browsers.retain(|browser| browser.outside.as_deref() != Some(walk));
+        drop(browsers);
+        !Closing::walks().iter().any(|closing| closing == walk)
     }
 
     pub fn window_is_owned(id: &str) -> bool {
@@ -695,6 +741,44 @@ EOF
         }
 
         #[test]
+        fn a_walk_called_off_closes_its_own_chrome_and_waits_for_it() {
+            for walk in ["called-off", "recorded"] {
+                // Ends a moment after its input is closed, as the collector does.
+                let mut child = Command::new("/bin/sh")
+                    .args(["-c", "cat; sleep 0.3"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .spawn()
+                    .unwrap();
+                let (_send, replies) = mpsc::channel();
+                browsers().lock().unwrap().push(Browser {
+                    capture_id: walk.into(),
+                    outside: Some(walk.into()),
+                    window_id: None,
+                    journal: None,
+                    input: child.stdin.take(),
+                    child: Some(child),
+                    replies,
+                });
+            }
+            assert!(
+                !close_for_walk("called-off"),
+                "it has only been told to close"
+            );
+            let started = Instant::now();
+            while !close_for_walk("called-off") {
+                assert!(started.elapsed() < Duration::from_secs(20));
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let open = |walk: &str| {
+                let browsers = browsers().lock().unwrap();
+                browsers.iter().any(|browser| browser.capture_id == walk)
+            };
+            assert!(!open("called-off") && open("recorded"));
+            close_for_walk("recorded");
+        }
+
+        #[test]
         fn exited_collector_marks_partial_without_touching_media_or_notes() {
             let unique = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -733,6 +817,7 @@ EOF
             let (_send, replies) = mpsc::channel();
             browsers().lock().unwrap().push(Browser {
                 capture_id: "test".into(),
+                outside: None,
                 window_id: Some("17".into()),
                 journal: Some(journal.file()),
                 child: Some(child),
@@ -763,12 +848,15 @@ EOF
 
 #[cfg(target_os = "macos")]
 pub use owned::{
-    begin, clock, close_prepared, close_window, end_walk, finish, health, interrupt, open,
-    window_is_owned,
+    begin, clock, close_for_walk, close_prepared, close_window, end_walk, finish, health,
+    interrupt, open, window_is_owned,
 };
 
 #[cfg(not(target_os = "macos"))]
-pub fn open(_start: Option<&str>) -> Result<crate::devices::WindowOption, String> {
+pub fn open(
+    _start: Option<&str>,
+    _outside: Option<&str>,
+) -> Result<crate::devices::WindowOption, String> {
     Err("Automatic browser windows are available on macOS.".into())
 }
 
@@ -794,6 +882,11 @@ pub fn close_prepared() {}
 
 #[cfg(not(target_os = "macos"))]
 pub fn close_window(_id: &str) {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn close_for_walk(_walk: &str) -> bool {
+    true
+}
 
 #[cfg(not(target_os = "macos"))]
 pub fn window_is_owned(_id: &str) -> bool {

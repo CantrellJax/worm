@@ -9,6 +9,9 @@ pub(crate) mod external;
 #[path = "ux_walk/notes.rs"]
 pub(crate) mod notes;
 
+#[path = "ux_walk/stop.rs"]
+pub(crate) mod stop;
+
 pub fn start(cx: &mut gpui::App) {
     let main = cx.global::<crate::app_windows::AppWindows>().main;
     main.update(cx, |view, _, cx| view.set_ux_walk(cx)).ok();

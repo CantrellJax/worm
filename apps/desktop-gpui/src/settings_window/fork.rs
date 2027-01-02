@@ -321,12 +321,7 @@ impl SettingsWindow {
             self.set_page(Page::Sharing, window, cx);
             return;
         }
-        if !revoke
-            && cap_project::RecordingMeta::load_for_project(&path).is_ok_and(|meta| {
-                matches!(meta.inner, cap_project::RecordingMetaInner::Studio(_))
-                    && !meta.output_path().is_file()
-            })
-        {
+        if !revoke && crate::automation::needs_render_before_upload(&path) {
             self.recordings.fork.notice = Some(
                 "Export this recording in the editor, then choose Create shareable link.".into(),
             );

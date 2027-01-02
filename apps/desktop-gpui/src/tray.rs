@@ -743,7 +743,7 @@ fn decorate_accelerators(entries: &mut [Entry], cx: &App) {
     }
 }
 
-fn current_menu_entries(cx: &App, mode: Mode) -> Vec<Entry> {
+pub(crate) fn current_menu_entries(cx: &App, mode: Mode) -> Vec<Entry> {
     if crate::app_windows::onboarding_is_open(cx) && !crate::permissions::necessary_granted() {
         return build_onboarding_menu(crate::menus::app_version());
     }

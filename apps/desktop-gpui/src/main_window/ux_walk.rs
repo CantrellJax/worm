@@ -14,7 +14,7 @@ use crate::{
     session::Phase,
     theme::Theme,
     ui,
-    ux_walk::{external, notes},
+    ux_walk::{external, notes, stop},
     ux_walk_journal::Request,
 };
 
@@ -25,6 +25,8 @@ pub(super) struct RecorderWalk {
     pub(super) opening: bool,
     /// A diatribe was asked for and the devices are not listed yet, as right after launch.
     pub(super) awaiting_devices: bool,
+    /// The outside walk whose Chrome, devices or microphone are being looked up.
+    pub(super) outside: Option<String>,
     replacing_window: bool,
     window_id: Option<String>,
     generation: u64,
@@ -225,6 +227,7 @@ impl RecorderWalk {
             diatribe: crate::store::ux_walk_diatribe(),
             opening: false,
             awaiting_devices: false,
+            outside: None,
             replacing_window: false,
             window_id: None,
             generation: 0,
@@ -405,7 +408,7 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { crate::ux_walk_browser::open(None) })
+                .spawn(async move { crate::ux_walk_browser::open(None, None) })
                 .await;
             let unused = result.as_ref().ok().map(|window| window.id.to_string());
             let close_unused = move || {
@@ -622,17 +625,20 @@ impl MainWindow {
         };
         cx.defer(app_windows::dismiss_target_overlays);
         self.walk.awaiting_devices = true;
+        self.walk.outside = request.external.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let listed = Self::devices_listed(&this, cx).await;
+            let listed = Self::devices_listed(&this, request.external.as_deref(), cx).await;
             let Ok(Some(selected)) = this.update(cx, |this, cx| {
                 this.walk.awaiting_devices = false;
                 cx.notify();
                 let caller = request.external.as_deref();
-                if external::ended(caller) {
+                if external::called_off(caller) {
+                    this.outside_prepared(caller);
                     return None;
                 }
                 if !listed {
+                    this.outside_prepared(caller);
                     let error = devices_late();
                     external::fail(caller, &error);
                     this.session.update(cx, |session, cx| {
@@ -666,13 +672,43 @@ impl MainWindow {
     }
 
     /// Until the devices are listed the recorder does not know which microphone was chosen, and
-    /// starts nothing.
-    async fn devices_listed(this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp) -> bool {
+    /// starts nothing. An outside walk that was called off waits no longer.
+    async fn devices_listed(
+        this: &gpui::WeakEntity<Self>,
+        outside: Option<&str>,
+        cx: &mut gpui::AsyncApp,
+    ) -> bool {
         until(super::LINK_START_DEVICE_WAIT, cx, |cx| {
-            this.update(cx, |this, _| !this.devices_pending())
-                .unwrap_or(true)
+            external::called_off(outside)
+                || this
+                    .update(cx, |this, _| !this.devices_pending())
+                    .unwrap_or(true)
         })
         .await
+    }
+
+    /// The look-ups for this outside walk are over, whatever they found.
+    fn outside_prepared(&mut self, id: Option<&str>) {
+        self.walk.outside.take_if(|walk| Some(walk.as_str()) == id);
+    }
+
+    /// Whether the recorder still prepares this outside walk or asks the person about it.
+    pub(crate) fn prepares_outside(&self, id: &str) -> bool {
+        self.walk.outside.as_deref() == Some(id) || self.asks_for_outside(id)
+    }
+
+    fn asks_for_outside(&self, id: &str) -> bool {
+        self.deep_link_start
+            .as_ref()
+            .and_then(RecordingStartPermit::outside)
+            == Some(id)
+    }
+
+    /// Takes back the question or the check of this outside walk. Anybody else's stays.
+    pub(crate) fn cancel_outside_start(&mut self, id: &str) {
+        if self.asks_for_outside(id) {
+            self.cancel_deep_link_start();
+        }
     }
 
     /// The title of the question before a recording without a microphone.
@@ -688,7 +724,8 @@ impl MainWindow {
         target: Option<(ScreenCaptureTarget, Vec<scap_targets::WindowId>)>,
         cx: &mut Context<Self>,
     ) {
-        if self.diatribe_blocked(cx) || external::ended(request.external.as_deref()) {
+        self.outside_prepared(request.external.as_deref());
+        if self.diatribe_blocked(cx) || external::called_off(request.external.as_deref()) {
             return;
         }
         let Some((microphone, selected)) = microphone else {
@@ -805,24 +842,24 @@ impl MainWindow {
                     request.url = url.clone();
                 }
                 self.walk.opening = true;
+                self.walk.outside = Some(id.clone());
                 cx.notify();
                 cx.spawn(async move |this, cx| {
-                    let opened = cx
-                        .background_executor()
-                        .spawn(async move { crate::ux_walk_browser::open(url.as_deref()) })
-                        .await;
-                    let unused = opened.as_ref().ok().map(|window| window.id.to_string());
-                    let listed = Self::devices_listed(&this, cx).await;
+                    let walk = id.clone();
+                    let opened =
+                        cx.background_executor()
+                            .spawn(async move {
+                                crate::ux_walk_browser::open(url.as_deref(), Some(&walk))
+                            })
+                            .await;
+                    let listed = Self::devices_listed(&this, Some(&id), cx).await;
                     let started = this.update(cx, |this, cx| {
                         this.external_walk_opened(request, opened, listed, cx)
                     });
                     if let Err(error) =
                         started.unwrap_or_else(|_| Err(format!("{} closed.", fork_brand::APP_NAME)))
                     {
-                        if let Some(id) = &unused {
-                            crate::ux_walk_browser::close_window(id);
-                        }
-                        external::fail(Some(&id), &error);
+                        cx.update(|cx| stop::call_off(&id, &error, cx));
                     }
                 })
                 .detach();
@@ -832,7 +869,7 @@ impl MainWindow {
     }
 
     /// Records the walk in the Chrome window that was opened for it. On an error nobody uses that
-    /// window.
+    /// window, and the walk is called off.
     fn external_walk_opened(
         &mut self,
         request: Request,
@@ -841,10 +878,11 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.walk.opening = false;
+        self.outside_prepared(request.external.as_deref());
         cx.notify();
         let window = opened?;
-        if external::ended(request.external.as_deref()) {
-            return Err("Stopped before it started.".into());
+        if external::called_off(request.external.as_deref()) {
+            return Err(stop::STOPPED.into());
         }
         if !listed {
             return Err(devices_late());
@@ -961,8 +999,8 @@ impl MainWindow {
     }
 
     /// An outside start that never reaches the recording (devices busy, a dismissed prompt,
-    /// a failed start) would otherwise stay "starting" forever: once the recorder is idle
-    /// again with nothing preparing, the walk is reported as failed with the recorder's error.
+    /// a failed start) would otherwise stay "starting" forever: once neither the session nor the
+    /// recorder has it any more, it is called off with the recorder's error.
     fn watch_external_start(&mut self, id: String, cx: &mut Context<Self>) {
         // An error already showing belongs to an earlier recording, not this start.
         let earlier = self.session.read(cx).error.clone();
@@ -979,7 +1017,7 @@ impl MainWindow {
                 }
                 let Ok(idle) = this.update(cx, |this, cx| {
                     let session = this.session.read(cx);
-                    (session.phase == Phase::Idle && !this.is_preparing_recording()).then(|| {
+                    (!session.holds_walk(&id) && !this.prepares_outside(&id)).then(|| {
                         session
                             .error
                             .clone()
@@ -1003,7 +1041,7 @@ impl MainWindow {
                             app = fork_brand::APP_NAME
                         )
                     });
-                    external::fail(Some(&id), &error);
+                    cx.update(|cx| stop::call_off(&id, &error, cx));
                     return;
                 }
             }
@@ -1536,20 +1574,23 @@ pub(super) fn asks_about_storage(
     config: &crate::recording::StartConfig,
     can_start: bool,
     detail: &str,
+    cx: &mut gpui::App,
 ) {
     if can_start {
         asks(config, Some(crate::i18n::tr::main::storage::title()));
-    } else {
-        external::fail(outside_caller(config), detail);
+    } else if let Some(id) = outside_caller(config) {
+        stop::call_off(id, detail, cx);
     }
 }
 
 /// The person went back instead of answering. Does nothing once the start has failed.
-pub(super) fn called_off(config: &crate::recording::StartConfig) {
-    external::fail(outside_caller(config), "You chose not to start it.");
+pub(super) fn called_off(config: &crate::recording::StartConfig, cx: &mut gpui::App) {
+    if let Some(id) = outside_caller(config) {
+        stop::call_off(id, "You chose not to start it.", cx);
+    }
 }
 
-fn outside_caller(config: &crate::recording::StartConfig) -> Option<&str> {
+pub(super) fn outside_caller(config: &crate::recording::StartConfig) -> Option<&str> {
     config.ux_walk.as_ref()?.external.as_deref()
 }
 
@@ -1602,6 +1643,11 @@ fn external_start_blocked(start: Option<&RecordingStartPermit>, busy: bool) -> O
     }
     busy.then(|| "Another recording is in progress. Finish it, then try again.".into())
 }
+
+#[cfg(test)]
+mod notes_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod stop_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1699,13 +1745,13 @@ mod tests {
     }
 
     /// The recorder window with its devices listed, no microphone wanted, and settings of its own.
-    struct Recorder {
+    pub(super) struct Recorder {
         window: gpui::WindowHandle<MainWindow>,
-        settings: tempfile::TempDir,
+        pub(super) settings: tempfile::TempDir,
     }
 
     impl Recorder {
-        fn open(cx: &mut gpui::TestAppContext) -> Self {
+        pub(super) fn open(cx: &mut gpui::TestAppContext) -> Self {
             let settings = tempfile::tempdir().unwrap();
             crate::ux_walk_preferences::TEST_CONFIG_DIRECTORY
                 .set(Some(settings.path().join("ux-walk")));
@@ -1730,7 +1776,7 @@ mod tests {
             recorder
         }
 
-        fn update<R>(
+        pub(super) fn update<R>(
             &self,
             cx: &mut gpui::TestAppContext,
             change: impl FnOnce(&mut MainWindow, &mut Context<MainWindow>) -> R,
@@ -1741,7 +1787,7 @@ mod tests {
         }
 
         /// A walk another app asked for, whose Chrome window has just opened.
-        fn walk(&self, id: &str) -> (Request, crate::devices::WindowOption) {
+        pub(super) fn walk(&self, id: &str) -> (Request, crate::devices::WindowOption) {
             let status = external::Status::starting(id, external::Mode::Walk, "Pricing");
             external::write_in(&external::directory(), &status).unwrap();
             let request = Request {

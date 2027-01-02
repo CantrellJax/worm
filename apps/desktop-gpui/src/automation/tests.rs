@@ -1788,7 +1788,7 @@ async fn a_folder_left_blank_or_relative_is_refused() {
 }
 
 #[test]
-fn a_studio_recording_is_rendered_before_upload_only_when_it_has_no_export() {
+fn a_studio_recording_is_rendered_before_upload_unless_its_export_shows_the_latest_edit() {
     let root = tempfile::tempdir().unwrap();
     let project = root.path().join("rec.cap");
     std::fs::create_dir(&project).unwrap();
@@ -1806,7 +1806,17 @@ fn a_studio_recording_is_rendered_before_upload_only_when_it_has_no_export() {
     let output = meta.output_path();
     std::fs::create_dir_all(output.parent().unwrap()).unwrap();
     std::fs::write(&output, b"rendered").unwrap();
+    assert!(
+        needs_render_before_upload(&project),
+        "nobody knows its edit"
+    );
+    let mut edit = cap_project::ProjectConfiguration::default();
+    edit.write(&project).unwrap();
+    cap_export::shown_edit::ShownEdit::new(&meta, &edit).note(&output);
     assert!(!needs_render_before_upload(&project));
+    edit.camera.hide = true;
+    edit.write(&project).unwrap();
+    assert!(needs_render_before_upload(&project), "edited since");
 
     let profile = upload_render_profile();
     assert_eq!(profile.format, ExportFormat::Mp4);

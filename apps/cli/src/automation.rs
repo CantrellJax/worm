@@ -247,13 +247,12 @@ impl AutomationHost for CliAutomationHost {
 
         let meta = cap_project::RecordingMeta::load_for_project(project_path)
             .map_err(|e| format!("Failed to load project: {e}"))?;
-        let output = meta.output_path();
-        if !output.exists() {
-            return Err(format!(
-                "No exported video at {}; add an Export action before Upload",
-                output.display()
-            ));
-        }
+        let output = cap_export::shown_edit::current_video(&meta).ok_or_else(|| {
+            format!(
+                "No exported video of the latest edit at {}; add an Export action before Upload",
+                meta.output_path().display()
+            )
+        })?;
 
         let link = crate::upload::upload_video_path(
             &output,
@@ -1027,6 +1026,32 @@ mod tests {
                 assert!(results[0].action_results[0].success);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn an_upload_rule_never_shares_an_export_from_before_an_edit() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::create_dir(project.path().join("output")).unwrap();
+        std::fs::write(
+            project.path().join("recording-meta.json"),
+            r#"{"pretty_name":"Demo","display":{"path":"display.mp4","fps":30}}"#,
+        )
+        .unwrap();
+        let mut edit = cap_project::ProjectConfiguration::default();
+        let meta = cap_project::RecordingMeta::load_for_project(project.path()).unwrap();
+        std::fs::write(meta.output_path(), b"video").unwrap();
+        cap_export::shown_edit::ShownEdit::new(&meta, &edit).note(&meta.output_path());
+        edit.camera.hide = true;
+        edit.write(project.path()).unwrap();
+        let ctx = TriggerContext {
+            project_path: Some(project.path().to_path_buf()),
+            ..TriggerContext::new()
+        };
+        let error = CliAutomationHost
+            .upload(&ctx, None, false, false)
+            .await
+            .unwrap_err();
+        assert!(error.contains("the latest edit"), "{error}");
     }
 
     #[tokio::test]

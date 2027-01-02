@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use cap_export::shown_edit::ShownEdit;
 use cap_project::{BackgroundSource, ProjectConfiguration, RecordingMeta, StudioRecordingMeta};
 
 #[cfg(unix)]
@@ -73,6 +74,7 @@ impl ExportStage {
 
 pub(super) struct StudioOutput {
     destination: PathBuf,
+    shown: ShownEdit,
     stage: Stage,
     existing: Option<Existing>,
     allow_streaming: bool,
@@ -86,6 +88,7 @@ impl StudioOutput {
         output: Option<PathBuf>,
         extension: &str,
     ) -> Result<Self, String> {
+        let shown = ShownEdit::new(meta, config);
         let mut destination = output.unwrap_or_else(|| meta.output_path());
         let mp4_path = destination.extension().is_some_and(|ext| ext == "mp4");
         if !destination.set_extension(extension) {
@@ -99,6 +102,7 @@ impl StudioOutput {
         if let Some(stage) = ExportStage::worker(&destination).map_err(error)? {
             return Ok(Self {
                 destination,
+                shown,
                 stage,
                 existing: None,
                 allow_streaming: mp4_path,
@@ -114,6 +118,7 @@ impl StudioOutput {
         Ok(Self {
             allow_streaming: mp4_path && existing.is_none(),
             destination,
+            shown,
             stage,
             existing,
             worker: false,
@@ -178,6 +183,7 @@ impl StudioOutput {
                 .map_err(error)?;
         }
         stage.publish(&destination, replace).map_err(error)?;
+        self.shown.note(&destination);
         Ok(destination)
     }
 }
@@ -445,6 +451,24 @@ mod tests {
         .unwrap();
         let meta = RecordingMeta::load_for_project(root.path()).unwrap();
         (root, meta)
+    }
+
+    #[test]
+    fn an_export_into_the_project_is_noted_as_its_edit() {
+        let (root, meta) = project();
+        let mut edit = ProjectConfiguration::default();
+        edit.write(root.path()).unwrap();
+        let current = || cap_export::shown_edit::current_video(&meta).is_some();
+        for (output, noted) in [(Some(root.path().join("other.mp4")), false), (None, true)] {
+            let output = StudioOutput::new(&meta, &edit, output, "mp4").unwrap();
+            let staged = output.stage.path().to_owned();
+            fs::write(&staged, b"rendered").unwrap();
+            output.publish(staged, 1, 1).unwrap();
+            assert_eq!(current(), noted);
+        }
+        edit.camera.hide = true;
+        edit.write(root.path()).unwrap();
+        assert!(!current());
     }
 
     #[test]
