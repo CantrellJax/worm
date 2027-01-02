@@ -18,9 +18,9 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 SUITES = [
     ("apps/chrome-extension/src/*", "ci.yml", "bun run --cwd apps/chrome-extension test"),
-    ("apps/chrome-extension/e2e/*", "chrome-extension-e2e.yml", "playwright test"),
+    ("apps/chrome-extension/e2e/*", "chrome-extension-e2e.yml", "bunx playwright test"),
     ("apps/discord-bot/*", "ci.yml", "bun run --cwd apps/discord-bot test"),
-    ("apps/media-server/src/*.test.ts", "docker-build-media-server.yml", "scripts/ci/media_server_tests.py"),
+    ("apps/media-server/src/*.test.ts", "docker-build-media-server.yml", "python3 scripts/ci/media_server_tests.py"),
     ("apps/render-farm/*", "ci.yml", "bun test apps/render-farm"),
     ("apps/status/tests/*", "status.yml", "bun run --cwd apps/status test"),
     ("apps/web/__tests__/unit/*.test.ts*", "ci.yml", "bun run --cwd apps/web test __tests__/unit"),
