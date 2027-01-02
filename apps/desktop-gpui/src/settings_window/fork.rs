@@ -39,6 +39,11 @@ impl RecordingsFork {
         self.sharing_busy.contains(path)
     }
 
+    #[cfg(test)]
+    pub(super) fn notice_text(&self) -> String {
+        self.notice.clone().unwrap_or_default()
+    }
+
     pub(super) fn notice(&self, theme: &Theme) -> Option<Div> {
         self.notice.clone().map(|notice| {
             div()
@@ -317,16 +322,11 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !cap_cloud_sharing::load().is_ok_and(|settings| settings.enabled) {
+        if !crate::fork_sharing::enabled() {
             self.set_page(Page::Sharing, window, cx);
             return;
         }
-        if !revoke
-            && cap_project::RecordingMeta::load_for_project(&path).is_ok_and(|meta| {
-                matches!(meta.inner, cap_project::RecordingMetaInner::Studio(_))
-                    && !meta.output_path().is_file()
-            })
-        {
+        if !revoke && crate::automation::needs_render_before_upload(&path) {
             self.recordings.fork.notice = Some(
                 "Export this recording in the editor, then choose Create shareable link.".into(),
             );

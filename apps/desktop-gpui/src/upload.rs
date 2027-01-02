@@ -1831,6 +1831,7 @@ async fn upload_exported_video_inner(
         return Err("Failed to upload video: Rendered video not found".into());
     }
 
+    let edit = cap_export::shown_edit::exported(&meta);
     let metadata = build_video_meta(&file_path)?;
     if !crate::store::auth_snapshot().is_upgraded() && metadata.duration_in_secs > 300.0 {
         return Ok((UploadResult::UpgradeRequired, None));
@@ -1936,7 +1937,7 @@ async fn upload_exported_video_inner(
             meta.sharing = Some(SharingMeta {
                 link: link.clone(),
                 id: s3_config.id.clone(),
-                content_hash: None,
+                content_hash: edit,
             });
             save_upload(&meta)
                 .map_err(|error| format!("Failed to persist sharing state: {error}"))?;

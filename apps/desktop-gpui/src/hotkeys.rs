@@ -1598,7 +1598,11 @@ fn selected_mode(action: HotkeyAction, cx: &mut App) -> Mode {
     .unwrap_or_else(|_| Mode::from_store())
 }
 
-fn dispatch_without_mode(action: HotkeyAction, pressed_at: std::time::Instant, cx: &mut App) {
+pub(crate) fn dispatch_without_mode(
+    action: HotkeyAction,
+    pressed_at: std::time::Instant,
+    cx: &mut App,
+) {
     match action {
         #[cfg(all(target_os = "macos", feature = "ux-walk"))]
         HotkeyAction::OpenUxWalk => crate::ux_walk::start(cx),

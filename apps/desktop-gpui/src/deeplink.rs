@@ -507,6 +507,13 @@ pub(crate) fn submit_action(action: DeepLinkAction) {
     }
 }
 
+/// A walk link from another app, once links are allowed.
+#[cfg(all(test, feature = "ux-walk"))]
+pub(crate) fn start_walk_link(id: &str, cx: &mut App) -> Result<(), String> {
+    let mode = crate::ux_walk::external::Mode::Diatribe;
+    walk::Request::new(id.into(), mode, "Pricing".into(), None, None).start(cx)
+}
+
 pub(crate) fn submit_url_action(action: UrlAction) {
     match action {
         UrlAction::Action(action) => submit_action(action),
@@ -988,26 +995,7 @@ impl DeepLinkAction {
             }
             #[cfg(feature = "ux-walk")]
             DeepLinkAction::StopWalk { id } => {
-                let session = RecordingSession::global(cx);
-                let current = session.read(cx).walk_external_id();
-                if current.as_deref() != Some(id.as_str()) {
-                    // Not recording it (any more): a start still preparing is called off, a
-                    // walk already stopping or done is left to finish.
-                    if crate::ux_walk::external::read(&id).is_some_and(|status| {
-                        status.state == crate::ux_walk::external::State::Starting
-                    }) {
-                        let main = cx.global::<app_windows::AppWindows>().main;
-                        let _ = main.update(cx, |view, _, cx| {
-                            view.cancel_deep_link_start();
-                            cx.notify();
-                        });
-                        crate::ux_walk::external::fail(Some(&id), "Stopped before it started.");
-                    }
-                    return Ok(());
-                }
-                if matches!(session.read(cx).phase, Phase::Recording { .. }) {
-                    session.update(cx, |session, cx| session.stop(cx));
-                }
+                crate::ux_walk::stop::stop(&id, cx);
                 Ok(())
             }
             DeepLinkAction::StopRecording => Err("An external stop requires confirmation".into()),

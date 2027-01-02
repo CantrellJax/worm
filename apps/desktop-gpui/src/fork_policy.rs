@@ -17,6 +17,21 @@ pub const LINKS_FOLLOW_EDITS: bool = !FORK || cfg!(test);
 /// account and paid plan. Upstream's tests keep upstream's answer.
 pub const NOTES: bool = !FORK || cfg!(test);
 
+/// [`NOTES`] at each door into it: the menu bar, and the functions that open its windows or start
+/// it, so a caller nobody thought of finds them closed too. A test closes them as the fork does.
+pub fn notes() -> bool {
+    #[cfg(test)]
+    if TEST_NOTES_OFF.get() {
+        return false;
+    }
+    NOTES
+}
+
+#[cfg(test)]
+thread_local! {
+    pub static TEST_NOTES_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Whether Settings offers to connect coding agents to the `mcp` server of
 /// upstream's command line, which this fork's command line leaves out.
 /// Upstream's tests keep upstream's answer.

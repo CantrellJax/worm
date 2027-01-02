@@ -1334,7 +1334,9 @@ impl ExporterBase {
 
     fn finish_mp4_output(&mut self, output: PathBuf) -> Result<PathBuf, String> {
         let staged = self.staged_output.take();
-        self.finish_video_output(output, staged)
+        let output = self.finish_video_output(output, staged)?;
+        self.shown_edit.note(&output);
+        Ok(output)
     }
 }
 

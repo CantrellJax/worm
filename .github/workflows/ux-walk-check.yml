@@ -15,6 +15,7 @@ on:
       - packages/feedback-widget/**
       - crates/automation/**
       - crates/cloud-sharing/**
+      - crates/export/**
       - crates/fork-brand/**
       - crates/fork-cli-shim/**
       - crates/recording/**
@@ -36,6 +37,7 @@ on:
       - packages/feedback-widget/**
       - crates/automation/**
       - crates/cloud-sharing/**
+      - crates/export/**
       - crates/fork-brand/**
       - crates/fork-cli-shim/**
       - crates/recording/**
@@ -216,6 +218,8 @@ jobs:
           cargo +1.95.0 test --locked -p fork-cli-shim
           cargo +1.95.0 test --locked -p cap --bin cap walk::tests
           cargo +1.95.0 test --locked -p cap --bin cap automation::tests
+          cargo +1.95.0 test --locked -p cap --bin cap upload::tests
+          cargo +1.95.0 test --locked -p cap --bin cap an_export_into_the_project_is_noted_as_its_edit
           cargo +1.95.0 test --locked -p cap --bin cap record::tests::a_studio_recording_is_named_after_this_app
           cargo +1.95.0 test --locked -p cap --test fork_commands
           cargo +1.95.0 test --locked -p cap-automation
@@ -234,6 +238,7 @@ jobs:
           mkdir -p target/debug/Frameworks
           ln -sfn "$GITHUB_WORKSPACE/target/Frameworks/Spacedrive.framework" target/debug/Frameworks/Spacedrive.framework
           cargo +1.95.0 test --locked -p cap-recording requested_system_audio_failure_reaches_recording_watcher
+          cargo +1.95.0 test --locked -p cap-export --lib shown_edit::
       - name: Exercise menu and fork update protection
         run: |
           task_frameworks="apps/desktop-gpui/target/debug/Frameworks"
@@ -263,7 +268,8 @@ jobs:
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui ux_walk::notes::tests
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui deeplink::tests::parses_outside_walk_actions
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui deeplink::walk::tests
-          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui main_window::ux_walk::tests
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui main_window::ux_walk::
+          cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui capture_history::tests::get_link
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui automation::tests
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui session::
           cargo +1.95.0 test --manifest-path apps/desktop-gpui/Cargo.toml --locked --bin cap-gpui login_item::

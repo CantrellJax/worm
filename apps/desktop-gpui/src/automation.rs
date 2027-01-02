@@ -1633,9 +1633,10 @@ fn upload_render_profile() -> ExportProfile {
     }
 }
 
-fn needs_render_before_upload(project_path: &Path) -> bool {
+/// Whether the recording has no video of its latest edit, so that sharing it takes an export first.
+pub(crate) fn needs_render_before_upload(project_path: &Path) -> bool {
     cap_project::RecordingMeta::load_for_project(project_path)
-        .is_ok_and(|meta| meta.studio_meta().is_some() && !meta.output_path().is_file())
+        .is_ok_and(|meta| cap_export::shown_edit::current_video(&meta).is_none())
 }
 
 fn verify_before_delete(

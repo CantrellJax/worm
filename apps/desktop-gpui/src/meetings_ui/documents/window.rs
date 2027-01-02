@@ -168,6 +168,9 @@ pub fn open_quietly(cx: &mut App) {
 }
 
 fn open_with(doc_id: Option<String>, type_into: bool, activate: bool, cx: &mut App) {
+    if !crate::fork_policy::notes() {
+        return;
+    }
     crate::app_windows::hide_main_for_meeting_window(cx);
     if let Some(handle) = MeetingWindows::get(cx).documents {
         let revealed = handle.update(cx, |root, window, cx| {

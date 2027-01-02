@@ -139,6 +139,16 @@ fn is_final(status: &Value) -> bool {
     matches!(state(status), "ready" | "failed")
 }
 
+/// Not recording yet. Without a folder, "stopping" is a walk that was stopped before it began: the
+/// app is still closing what it had opened.
+fn is_starting(status: &Value) -> bool {
+    match state(status) {
+        "starting" => true,
+        "stopping" => status["folder"].is_null(),
+        _ => false,
+    }
+}
+
 fn unknown(id: &str) -> String {
     format!("No walk with id {id}.")
 }
@@ -293,7 +303,7 @@ async fn first_answer(
     let mut taken: Option<Instant> = None;
     loop {
         match read(directory, id) {
-            Some(status) if state(&status) != "starting" || begun.elapsed() >= timeout => {
+            Some(status) if !is_starting(&status) || begun.elapsed() >= timeout => {
                 return match status["error"].as_str() {
                     Some(error) if state(&status) == "failed" => Err(error.to_string()),
                     _ => Ok(status),
@@ -531,6 +541,24 @@ mod tests {
         answer(scratch.path(), "starting");
         let status = first_answer(scratch.path(), "run-1", &request, Duration::ZERO).await;
         assert_eq!(status.unwrap()["state"], "starting");
+    }
+
+    #[tokio::test]
+    async fn a_walk_being_called_off_is_not_reported_as_started() {
+        let scratch = tempfile::tempdir().unwrap();
+        let request = Request::leave(scratch.path(), "run-1").unwrap();
+        answer(scratch.path(), "stopping");
+        let waiting = first_answer(scratch.path(), "run-1", &request, Duration::from_secs(60));
+        tokio::pin!(waiting);
+        assert!(
+            tokio::time::timeout(POLL * 3, &mut waiting).await.is_err(),
+            "the app is still putting it away"
+        );
+        let stopped = json!({
+            "id": "run-1", "state": "failed", "error": "Stopped before it started."
+        });
+        std::fs::write(scratch.path().join("run-1.json"), stopped.to_string()).unwrap();
+        assert_eq!(waiting.await.unwrap_err(), "Stopped before it started.");
     }
 
     #[test]

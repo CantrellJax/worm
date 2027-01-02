@@ -273,6 +273,7 @@ async fn estimate(
     let _sample_guard = SampleGuard(timing.clone());
     let base = ExporterBase {
         project_path: editor.project_path.clone(),
+        shown_edit: crate::shown_edit::ShownEdit::new(editor.meta(), &project),
         recording_meta: editor.meta().clone(),
         project_config: project.clone(),
         studio_meta: editor

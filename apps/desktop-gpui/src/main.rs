@@ -723,6 +723,12 @@ fn main() {
             async {}
         })
         .detach();
+        cx.on_app_quit(|_| {
+            ux_walk::external::app_closing();
+            async {}
+        })
+        .detach();
+        ux_walk::external::app_opened();
 
         app_windows::init(window_handle, session, cx);
         // A login launch starts in the background when a tray can show Cap's

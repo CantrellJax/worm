@@ -8,7 +8,17 @@ use cap_project::{RecordingMeta, SharingMeta};
 
 use crate::upload::{ScreenshotShareOutcome, UploadResult, UploadedItem};
 
+#[cfg(test)]
+thread_local! {
+    /// A sharing server is set up, whatever the settings on this computer say.
+    pub(crate) static TEST_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub fn enabled() -> bool {
+    #[cfg(test)]
+    if TEST_ENABLED.get() {
+        return true;
+    }
     cap_cloud_sharing::load().is_ok_and(|settings| settings.enabled)
 }
 
@@ -131,6 +141,7 @@ async fn share_video(
     cancel: &AtomicBool,
 ) -> Result<String, String> {
     let (meta, _) = read_links(project_path)?;
+    let edit = cap_export::shown_edit::exported(&meta);
     let item = client
         .upload_file(
             &meta.output_path(),
@@ -143,7 +154,7 @@ async fn share_video(
     let shared = SharingMeta {
         id: item.id.clone(),
         link: item.link.clone(),
-        content_hash: None,
+        content_hash: edit,
     };
     let saved = change_links(project_path, |meta, links| {
         meta.upload = None;
@@ -367,6 +378,30 @@ mod tests {
         assert!(shares.lock().unwrap().live.is_empty());
         assert!(known(project.path()).is_empty());
         assert!(saved(project.path()).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_link_knows_the_edit_it_shows() {
+        let (client, _) = server();
+        let project = tempfile::tempdir().unwrap();
+        std::fs::create_dir(project.path().join("output")).unwrap();
+        std::fs::write(
+            project.path().join("recording-meta.json"),
+            r#"{"pretty_name":"Standup","display":{"path":"display.mp4","fps":30}}"#,
+        )
+        .unwrap();
+        let mut edit = cap_project::ProjectConfiguration::default();
+        edit.write(project.path()).unwrap();
+        let meta = RecordingMeta::load_for_project(project.path()).unwrap();
+        std::fs::write(meta.output_path(), b"video").unwrap();
+        cap_export::shown_edit::ShownEdit::new(&meta, &edit).note(&meta.output_path());
+
+        let link = share(&client, project.path()).await.unwrap();
+        let saved = || crate::recordings_overlay::saved_recording_link(project.path()).unwrap();
+        assert_eq!(saved(), Some(link));
+        edit.camera.hide = true;
+        edit.write(project.path()).unwrap();
+        assert_eq!(saved(), None);
     }
 
     #[tokio::test]

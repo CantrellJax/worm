@@ -298,7 +298,8 @@ pub fn scan(library: Option<Library>) -> Scan {
     let mut folders_loaded = false;
     if let Some(library) = library.as_ref() {
         let snapshot = crate::meetings_ui::documents::store::load_snapshot(library);
-        for meta in snapshot.docs.iter().chain(snapshot.trashed.iter()) {
+        let notes = snapshot.docs.iter().chain(snapshot.trashed.iter());
+        for meta in notes.filter(|_| crate::fork_policy::NOTES) {
             let item = doc_item(Some(library), meta);
             if let Some(meeting) = meta.meeting.as_ref()
                 && let Ok(dir) = library.doc_dir(&meta.id)

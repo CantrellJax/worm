@@ -87,10 +87,10 @@ pub fn read(id: &str) -> Option<Status> {
     read_in(&directory(), id)
 }
 
-/// Whether this walk is over already, as when it was stopped while it was still starting.
-pub fn ended(id: Option<&str>) -> bool {
-    id.and_then(read)
-        .is_some_and(|status| status.state.is_final())
+/// Whether this walk must not be recorded (any more). Asked by everything that prepares it and by
+/// the session when it takes it over; `stop::call_off` decides it.
+pub fn called_off(id: Option<&str>) -> bool {
+    id.and_then(read).is_some_and(|status| status.called_off())
 }
 
 /// The folder is the person's alone: requests to start walks are left in it.
@@ -155,6 +155,20 @@ impl Status {
         }
         self.updated_at_ms = now_millis();
         true
+    }
+
+    /// The walk will not be recorded, or not any more: what it has open is being closed. Without
+    /// a folder this is told apart from a recording that is stopping.
+    pub fn call_off(&mut self) -> bool {
+        if self.called_off() {
+            return false;
+        }
+        self.folder = None;
+        self.advance(State::Stopping, "Stopping before it starts…", None)
+    }
+
+    pub fn called_off(&self) -> bool {
+        self.state.is_final() || self.state == State::Stopping && self.folder.is_none()
     }
 
     /// The recorder asks the person something before it can start; `None` once they answered.
@@ -254,11 +268,23 @@ impl Permission {
             fork_brand::APP_NAME
         );
         write_in(&directory, &status)?;
+        ASKED_FOR.with_borrow_mut(|walks| walks.push((directory.clone(), id.into())));
         Ok(Self {
             directory,
             status,
             settled: false,
         })
+    }
+
+    /// The same permission, unless the walk was stopped while it waited.
+    pub fn unless_called_off(mut self) -> Result<Self, String> {
+        match self.ended() {
+            Some(stopped) => {
+                self.settled = true;
+                Err(stopped)
+            }
+            None => Ok(self),
+        }
     }
 
     /// The person is being asked about this one walk.
@@ -273,25 +299,22 @@ impl Permission {
     }
 
     fn begin_with(
-        mut self,
+        self,
         topic: &str,
         write: impl FnOnce(&Path, &Status) -> Result<(), String>,
     ) -> Result<String, String> {
-        if let Some(stopped) = self.ended() {
-            self.settled = true;
-            return Err(stopped);
-        }
-        let id = self.status.id.clone();
-        let starting = Status::starting(&id, self.status.mode, topic);
-        if let Err(error) = write(&self.directory, &starting) {
+        let mut permission = self.unless_called_off()?;
+        let id = permission.status.id.clone();
+        let starting = Status::starting(&id, permission.status.mode, topic);
+        if let Err(error) = write(&permission.directory, &starting) {
             let error = format!(
                 "{} could not save where this stands, so it did not start: {error}",
                 fork_brand::APP_NAME
             );
-            self.settle(&error);
+            permission.settle(&error);
             return Err(error);
         }
-        self.settled = true;
+        permission.settled = true;
         Ok(id)
     }
 
@@ -316,7 +339,7 @@ impl Permission {
     /// Set when the walk was stopped while it waited, which stands.
     fn ended(&self) -> Option<String> {
         read_in(&self.directory, &self.status.id)
-            .filter(|status| status.state.is_final())
+            .filter(Status::called_off)
             .map(|status| status.step)
     }
 
@@ -363,6 +386,51 @@ pub fn update(id: Option<&str>, change: impl FnOnce(&mut Status) -> bool) {
 
 pub fn fail(id: Option<&str>, error: &str) {
     update(id, |status| status.fail(error));
+}
+
+thread_local! {
+    /// The walks this app was asked for since it opened, by their status folder and id. Links and
+    /// quitting are both handled on the main thread.
+    static ASKED_FOR: std::cell::RefCell<Vec<(PathBuf, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The app has just opened and runs no walk. One that was called off before the app last closed
+/// unexpectedly is over, and its caller may still be waiting to hear it.
+pub fn app_opened() {
+    let Ok(files) = std::fs::read_dir(directory()) else {
+        return;
+    };
+    for file in files.flatten() {
+        if let Some(id) = file
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_suffix(".json"))
+        {
+            update(Some(id), |status| {
+                status.called_off() && status.fail(super::stop::STOPPED)
+            });
+        }
+    }
+}
+
+/// The app is quitting. Nobody will record the walks that have not begun, so they say so now.
+pub fn app_closing() {
+    for (directory, id) in ASKED_FOR.take() {
+        let Some(mut status) = read_in(&directory, &id) else {
+            continue;
+        };
+        let begun = status.state != State::Starting && !status.called_off();
+        if !begun
+            && status.fail(&format!(
+                "{} closed before the recording started.",
+                fork_brand::APP_NAME
+            ))
+            && let Err(error) = write_in(&directory, &status)
+        {
+            tracing::warn!(%error, "could not save outside walk status");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -416,6 +484,35 @@ mod tests {
         let interrupted = answer("interrupted");
         assert!(interrupted.contains("before you answered"), "{interrupted}");
         assert!(!interrupted.contains("not allowed"), "{interrupted}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn quitting_answers_every_walk_that_has_not_begun() {
+        let dir = scratch();
+        let waiting = |id| Permission::waiting(dir.clone(), id, Mode::Walk, "Pricing").unwrap();
+        let asked = waiting("asked");
+        for id in ["opening", "stopping", "recording"] {
+            waiting(id).begin("Pricing").unwrap();
+        }
+        let change = |id, change: &dyn Fn(&mut Status) -> bool| {
+            let mut status = read_in(&dir, id).unwrap();
+            assert!(change(&mut status));
+            write_in(&dir, &status).unwrap();
+        };
+        change("stopping", &|status| status.call_off());
+        change("recording", &|status| {
+            status.advance(State::Recording, "Recording", Some(&dir))
+        });
+        app_closing();
+        for id in ["asked", "opening", "stopping"] {
+            let status = read_in(&dir, id).unwrap();
+            assert_eq!(status.state, State::Failed, "{id}");
+            let error = status.error.unwrap();
+            assert!(error.contains("closed before the recording"), "{error}");
+        }
+        assert_eq!(read_in(&dir, "recording").unwrap().state, State::Recording);
+        drop(asked);
         std::fs::remove_dir_all(dir).ok();
     }
 

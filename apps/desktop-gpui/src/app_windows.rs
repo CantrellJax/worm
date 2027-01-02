@@ -7385,6 +7385,9 @@ pub fn begin_recording(mut config: StartConfig, cx: &mut App) {
     if session.read(cx).phase != Phase::Idle {
         return;
     }
+    if config.called_off() {
+        return;
+    }
     if session.read(cx).editor_recording_target().is_some() {
         config.mode = RecordingMode::Studio;
     }

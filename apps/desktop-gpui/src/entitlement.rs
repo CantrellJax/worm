@@ -9,11 +9,11 @@ pub(crate) const fn account_optional(ux_walk: bool, test: bool) -> bool {
 pub(crate) const NO_ACCOUNT_NEEDED: bool = account_optional(cfg!(feature = "ux-walk"), cfg!(test));
 
 #[cfg(all(test, feature = "ux-walk"))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{mode_choice::ModeChoice, settings_window::Page, store::AuthSnapshot};
 
-    const PAYWALL_WORDS: &[&str] = &[
+    pub(crate) const PAYWALL_WORDS: &[&str] = &[
         "cap pro",
         "pro plan",
         "upgrade",
@@ -137,6 +137,7 @@ mod tests {
             ("settings_pages.rs", 1),
             ("hotkeys.rs", 1),
             ("library_window/mod.rs", 3),
+            ("library_window/load.rs", 1),
             ("meetings/mod.rs", 1),
         ] {
             let path = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).join(file);
@@ -166,7 +167,7 @@ mod tests {
         );
     }
 
-    fn menu_labels(items: &[gpui::MenuItem], labels: &mut Vec<String>) {
+    pub(crate) fn menu_labels(items: &[gpui::MenuItem], labels: &mut Vec<String>) {
         for item in items {
             match item {
                 gpui::MenuItem::Separator => {}

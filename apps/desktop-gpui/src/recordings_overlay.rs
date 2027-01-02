@@ -1292,10 +1292,12 @@ impl Overlay {
     }
 }
 
+/// The link this recording already has, if what it shows is how the recording is edited now.
 pub(crate) fn saved_recording_link(bundle: &Path) -> Result<Option<String>, String> {
     let meta = RecordingMeta::load_for_project(bundle).map_err(|error| error.to_string())?;
     crate::upload::require_recording_uploadable(bundle, &meta)?;
-    Ok(meta.sharing.map(|sharing| sharing.link))
+    let current = cap_export::shown_edit::link_is_current(&meta);
+    Ok(meta.sharing.filter(|_| current).map(|sharing| sharing.link))
 }
 
 pub(crate) enum ShareOutcome {

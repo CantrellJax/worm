@@ -276,8 +276,7 @@ impl UploadArgs {
             if meta.studio_meta().is_none() {
                 instant_integrity::require_publishable_project(input)?;
             }
-            let output = meta.output_path();
-            if output.exists() {
+            if let Some(output) = cap_export::shown_edit::current_video(&meta) {
                 instant_integrity::require_uploadable_file(&output)?;
                 return Ok(output);
             }
@@ -287,8 +286,8 @@ impl UploadArgs {
                 return Ok(exported);
             }
             Err(format!(
-                "Project has no exported video at {}; run `cap export {}` first, or pass --export to export it automatically",
-                output.display(),
+                "Project has no exported video of its latest edit at {}; run `cap export {}` first, or pass --export to export it automatically",
+                meta.output_path().display(),
                 input.display()
             ))
         } else if input.exists() {
@@ -648,11 +647,43 @@ async fn upload_file(http: &Client, put_url: &str, path: &Path) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::{
-        VideoMeta, agent_upload_payload, check_page, create_video, shared_file_type,
-        uses_agent_upload,
+        OutputFormat, UploadArgs, VideoMeta, agent_upload_payload, check_page, create_video,
+        shared_file_type, uses_agent_upload,
     };
     use crate::credentials::AgentCredentialSource;
     use std::path::Path;
+
+    #[tokio::test]
+    async fn a_project_is_uploaded_only_as_it_is_edited_now() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("demo.cap");
+        std::fs::create_dir_all(project.join("output")).unwrap();
+        std::fs::write(
+            project.join("recording-meta.json"),
+            r#"{"pretty_name":"Demo","display":{"path":"display.mp4","fps":30}}"#,
+        )
+        .unwrap();
+        let mut edit = cap_project::ProjectConfiguration::default();
+        edit.write(&project).unwrap();
+        let meta = cap_project::RecordingMeta::load_for_project(&project).unwrap();
+        let video = meta.output_path();
+        std::fs::write(&video, b"video").unwrap();
+        cap_export::shown_edit::ShownEdit::new(&meta, &edit).note(&video);
+        let args = UploadArgs {
+            file: project.clone(),
+            name: None,
+            video_id: None,
+            export: false,
+            expires_in_days: None,
+            brand: None,
+            format: OutputFormat::Text,
+        };
+        assert_eq!(args.resolve_upload_file().await, Ok(video));
+        edit.camera.hide = true;
+        edit.write(&project).unwrap();
+        let error = args.resolve_upload_file().await.unwrap_err();
+        assert!(error.contains("its latest edit"), "{error}");
+    }
 
     #[test]
     fn pages_must_be_utf8_and_at_most_8_mib() {
