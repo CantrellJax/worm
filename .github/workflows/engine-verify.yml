@@ -68,7 +68,7 @@ concurrency:
 jobs:
   plan:
     name: Plan
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     outputs:
       run: ${{ steps.plan.outputs.run }}
@@ -180,7 +180,7 @@ jobs:
               echo "Engine or high-risk code changed in a draft: FAST tier; marking the pull request ready runs the FULL tier." | tee -a "$GITHUB_STEP_SUMMARY"
             else
               tier=full
-              echo "Engine or high-risk code changed: running the FULL tier." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "Engine or high-risk code changed: FULL tier for the suites this run plans." | tee -a "$GITHUB_STEP_SUMMARY"
             fi
           fi
           echo "tier=$tier" >> "$GITHUB_OUTPUT"
@@ -220,7 +220,7 @@ jobs:
     name: Deep review label
     needs: plan
     if: github.event_name == 'pull_request' && needs.plan.outputs.escalate == 'true'
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     permissions:
       pull-requests: write
@@ -258,7 +258,7 @@ jobs:
     name: Engine verify
     needs: [plan, verify]
     if: always()
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
