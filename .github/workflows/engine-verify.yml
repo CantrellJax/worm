@@ -87,6 +87,7 @@ jobs:
           RUSTUP_TOOLCHAIN: stable
         run: |
           python3 scripts/verify/plan.py test > /dev/null
+          python3 scripts/verify/shards.py test > /dev/null
           python3 scripts/verify/test_diff.py
           python3 scripts/verify/test_perf_build.py
           python3 scripts/verify/test_mtime.py
@@ -130,24 +131,26 @@ jobs:
           SUITES: ${{ inputs.suites }}
         run: |
           set -euo pipefail
+          # A file moved out of a crate changes that crate too.
+          names='[.filename, .previous_filename // empty] | join("\t")'
           files="$RUNNER_TEMP/changed.txt"
           scope=files
           max=300
           case "$EVENT" in
             pull_request)
-              gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' > "$files"
+              gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq ".[] | $names" > "$files"
               max=3000 ;;
             merge_group)
-              gh api "repos/$GITHUB_REPOSITORY/compare/$MQ_BASE...$MQ_HEAD" --jq '.files[].filename' > "$files" ;;
+              gh api "repos/$GITHUB_REPOSITORY/compare/$MQ_BASE...$MQ_HEAD" --jq ".files[] | $names" > "$files" ;;
             push)
               if [[ "$BEFORE" =~ ^0+$ ]]; then
                 scope=all
               else
-                gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename' > "$files"
+                gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq ".files[] | $names" > "$files"
               fi ;;
             *)
               if [[ -n "${BASE:-}" ]]; then
-                gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$GITHUB_SHA" --jq '.files[].filename' > "$files"
+                gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$GITHUB_SHA" --jq ".files[] | $names" > "$files"
                 max=3000
               else
                 scope=all

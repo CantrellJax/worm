@@ -257,8 +257,11 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
 /// - `CAP_VERIFY_CASE`: comma-separated globs; only matching cases run.
 /// - `CAP_VERIFY_SKIP`: comma-separated globs; matching cases are skipped
 ///   (the per-platform FAST tier trims in `scripts/verify/suites.json`).
-/// - `CAP_VERIFY_SHARD=i/n`: only cases whose id hashes to shard `i` (1-based)
-///   of `n` run, so one suite can be split across CI jobs case by case.
+/// - `CAP_VERIFY_SHARD=i/n`: only the cases of shard `i` (1-based) of `n` run,
+///   so one suite can be split across CI jobs case by case.
+///   `CAP_VERIFY_SHARD_PLAN` names the file that places them (written by
+///   `scripts/verify/shards.py`). Without one, a case goes to the shard its id
+///   hashes to.
 pub fn case_selected(id: &str) -> bool {
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
     let globs = |value: String| -> Vec<String> {
@@ -278,10 +281,65 @@ pub fn case_selected(id: &str) -> bool {
     {
         return false;
     }
-    match env("CAP_VERIFY_SHARD").and_then(|v| parse_shard(&v)) {
-        Some((index, count)) => shard_of(id, count) == index,
-        None => true,
+    shard().is_none_or(|shard| shard.place(id) == shard.index)
+}
+
+/// Whether this job may run a case under `group`, a glob the shard plan keeps
+/// whole. True for every job when no plan places it.
+pub fn shard_runs_group(group: &str) -> bool {
+    shard().is_none_or(|shard| shard.plan.get(group).is_none_or(|&s| s == shard.index))
+}
+
+struct Shard {
+    index: u64,
+    count: u64,
+    plan: BTreeMap<String, u64>,
+}
+
+impl Shard {
+    fn place(&self, id: &str) -> u64 {
+        if let Some(&shard) = self.plan.get(id) {
+            return shard;
+        }
+        self.plan
+            .iter()
+            .find(|(pattern, _)| pattern.contains('*') && glob_match(pattern, id))
+            .map_or_else(|| shard_of(id, self.count), |(_, &shard)| shard)
     }
+}
+
+fn shard() -> Option<&'static Shard> {
+    static SHARD: std::sync::OnceLock<Option<Shard>> = std::sync::OnceLock::new();
+    SHARD
+        .get_or_init(|| {
+            let (index, count) = parse_shard(&std::env::var("CAP_VERIFY_SHARD").ok()?)?;
+            let plan = match std::env::var("CAP_VERIFY_SHARD_PLAN") {
+                Ok(path) if !path.trim().is_empty() => std::fs::read_to_string(&path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|text| parse_shard_plan(&text, count))
+                    .unwrap_or_else(|e| panic!("CAP_VERIFY_SHARD_PLAN {path}: {e}")),
+                _ => BTreeMap::new(),
+            };
+            Some(Shard { index, count, plan })
+        })
+        .as_ref()
+}
+
+/// `<shard><TAB><case id or glob>` lines. A shard that does not exist is an
+/// error: its cases would run nowhere.
+fn parse_shard_plan(text: &str, count: u64) -> Result<BTreeMap<String, u64>, String> {
+    let mut plan = BTreeMap::new();
+    for line in text.lines().filter(|line| !line.is_empty()) {
+        let (shard, id) = line
+            .split_once('\t')
+            .and_then(|(shard, id)| Some((shard.parse().ok()?, id)))
+            .filter(|(shard, _)| (1..=count).contains(shard))
+            .ok_or_else(|| format!("bad line {line:?} for {count} shards"))?;
+        if plan.insert(id.to_string(), shard).is_some() {
+            return Err(format!("{id} is placed twice"));
+        }
+    }
+    Ok(plan)
 }
 
 fn parse_shard(value: &str) -> Option<(u64, u64)> {
@@ -1227,6 +1285,30 @@ mod tests {
         assert_eq!(parse_shard("2/3"), Some((2, 3)));
         assert_eq!(parse_shard("4/3"), None);
         assert_eq!(parse_shard("0/3"), None);
+    }
+
+    #[test]
+    fn a_shard_plan_places_every_case_once() {
+        let text = "3\texport/long/avf\n1\texport/recorded*\n2\texport/recorded/alone\n";
+        let shards: Vec<Shard> = (1..=3)
+            .map(|index| Shard {
+                index,
+                count: 3,
+                plan: parse_shard_plan(text, 3).unwrap(),
+            })
+            .collect();
+        assert_eq!(shards[0].place("export/long/avf"), 3);
+        assert_eq!(shards[0].place("export/recorded/new-case"), 1);
+        assert_eq!(shards[0].place("export/recorded/alone"), 2);
+        for i in 0..200 {
+            let id = format!("export/case-{i}/avf");
+            assert_eq!(shards[0].place(&id), shard_of(&id, 3));
+            assert_eq!(shards.iter().filter(|s| s.place(&id) == s.index).count(), 1);
+        }
+        assert!(parse_shard_plan("4\texport/long/avf\n", 3).is_err());
+        assert!(parse_shard_plan("0\texport/long/avf\n", 3).is_err());
+        assert!(parse_shard_plan("export/long/avf\n", 3).is_err());
+        assert!(parse_shard_plan("1\ta\n2\ta\n", 3).is_err());
     }
 
     #[test]
